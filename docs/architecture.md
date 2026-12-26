@@ -27,7 +27,7 @@
 Workspace Root (Cargo.toml, resolver = "3")
 ├── spacy-resf-segmenters (src/lib.rs, publishable library: spacy_segmenters)
 │     └── L5: bridge (doc_builder, tokenizer, extensions, registry)
-│           └── L4: langs (40 ISO catalog entries & explicit error router)
+│           └── L4: langs (40 ISO catalog, src/langs/a/{en,es,fr,it,pt,ca,ro,de,nl,da,nb,sv} & explicit error router)
 │                 └── L3: engines (RawSegmenter, pipeline driver, rule_pack, affix_fst, trie_dag, morph_lattice)
 │                       └── L2: lexicon (SafeDoubleArrayTrie, FstRuntime, BoundedResourceLoader)
 │                             └── L1: span, norm, chunk (RawMorphemeSpan, NormalizedView, ScriptChunker)
@@ -43,15 +43,22 @@ Workspace Root (Cargo.toml, resolver = "3")
 | `L0` | `src/limits.rs`, `src/diag.rs` | 입력·리소스·사전 항목·격자 간선 상한(`SegmenterLimits`) 검증 및 `explain()` 진단 레코드(`ExplainStep`) 포맷팅 | `std`, `spacy_infra::error` |
 | `L1` | `src/span.rs`, `src/norm.rs`, `src/chunk.rs` | 원문 바이트 스팬(`RawMorphemeSpan`) 단조성 검증, 구간별 단조 정규화 뷰(`NormalizedView`) 역투영, 선형 시간 문단·스크립트 청킹(`ScriptChunker`) | `L0`, `spacy_infra`, `spacy_core::Pos` |
 | `L2` | `src/lexicon/{mod,trie,fst,loader}.rs` | 불변 `Arc` 기반 `SafeDoubleArrayTrie`, 순수 Rust `FstRuntime`, 스트리밍 상한 강제 `BoundedResourceLoader` | `L0`~`L1`, `spacy_infra` |
-| `L3` | `src/engines/{mod,rule_pack,affix_fst,trie_dag,morph_lattice}.rs` | `RawSegmenter` 트레이트, `SegmentationGranularity`, Stage 0~3 파이프라인 드라이버, 4대 아키타입 엔진 계약 | `L0`~`L2`, `spacy_infra`, `spacy_core` (`Language` 의존 금지) |
-| `L4` | `src/langs/mod.rs` | 39개 언어군(40개 ISO 코드) 정적 카탈로그(`LANGUAGE_CATALOG`), `LANG_ALIASES` 해석, 이연(`Unimplemented`) 및 비활성·미등록(`E048`) 라우팅 | `L0`~`L3`, `spacy_infra`, `spacy_rules::resolve_lang_alias` |
-| `L5` | `src/bridge/{mod,doc_builder,tokenizer,extensions,registry}.rs`, `src/lib.rs` | Stage 4 `build_lossless_doc`, `SegmenterDocTokenizer`(`DocTokenizer`), `Token._.morphemes` 확장, 이중 레지스트리 등록 및 `blank` 파사드 | `L0`~`L4`, `spacy_infra`, `spacy_core`, `spacy_language`, `spacy_rules` |
+| `L3` | `src/engines/{mod,rule_pack,affix_fst,trie_dag,morph_lattice}.rs` | `RawSegmenter` 트레이트, `SegmentationGranularity`, Stage 0~3 파이프라인 드라이버, `RulePackSpec`·`RulePackLanguageSpec` 컴파일러 및 4대 아키타입 엔진 계약 | `L0`~`L2`, `spacy_infra`, `spacy_core`, `spacy_language::{defaults, tokenizer::SpecialCaseToken}` (`Language` 의존 금지) |
+| `L4` | `src/langs/mod.rs`, `src/langs/a/{mod,en,es,fr,it,pt,ca,ro,de,nl,da,nb,sv}.rs` | 39개 언어군(40개 ISO 코드) 정적 카탈로그(`LANGUAGE_CATALOG`), 활성 아키타입 A 12개 언어 스펙(`en` 위임 및 서유럽 11개 정적 규칙 팩), `LANG_ALIASES` 해석, 이연(`Unimplemented`) 및 비활성·미등록(`E048`) 라우팅 | `L0`~`L3`, `spacy_infra`, `spacy_core::lex_attrs`, `spacy_language::defaults`, `spacy_rules::{builtin_language_spec, resolve_lang_alias}` |
+| `L5` | `src/bridge/{mod,doc_builder,tokenizer,extensions,registry}.rs`, `src/lib.rs` | Stage 4 `build_lossless_doc`, `SegmenterDocTokenizer`(`DocTokenizer`), `Token._.morphemes` 확장, 활성 아키타입 A `LanguageSpec` 직접 등록 및 `blank` 파사드 | `L0`~`L4`, `spacy_infra`, `spacy_core`, `spacy_language`, `spacy_rules` |
 
 ## 3. Core Data Model, Pipeline Flow, and Error Model
 
-### 3.1 5단계 비파괴 분절 파이프라인 (`DQ-10`)
+### 3.1 아키타입 A 규칙 컴파일 경계 및 5단계 비파괴 분절 파이프라인 (`DQ-10`, `DQ-20`~`DQ-23`)
 
-모든 텍스트 분절 요청은 `run_segmentation_pipeline`과 `build_lossless_doc`을 거쳐 아래 5단계로 실행됩니다.
+본 크레이트는 언어군 특성에 따라 두 가지 실행 경계를 제공합니다.
+
+1. **아키타입 A 정적 규칙 컴파일 및 기본 `Tokenizer` 연동 (`DQ-20`~`DQ-23`)**:
+   - 공백·접사 정규식·특수 예외 기반 언어는 `RulePackSpec::into_defaults(&self) -> Result<LanguageDefaults>`를 통해 언어 중립 기본값(`LanguageDefaults::base()`) 위에 접두·접미·중접 정규식, 정적 예외 테이블(`StaticExceptionRule`), 불용어, 정규화 예외(`StaticNormEntry`), `LIKE_NUM` 술어(`LikeNumFn`)를 결정론적으로 조립합니다.
+   - `RulePackLanguageSpec::try_new`는 인스턴스 생성 시점에 모든 정규식 컴파일과 특수 예외 무결성(`E997`, `E031`, `E1005`)을 선행 검증하여 실패를 `SpacyError`로 전파하므로, 검증을 통과한 `LanguageSpec::defaults(&self)`는 런타임 패닉 없이 동작합니다.
+   - 기준선 영어(`en`)는 규칙 테이블을 중복 내장하지 않고 `spacy_rules::builtin_language_spec("en")`에 직접 위임합니다 (`DQ-22`). 프랑스어(`fr`)의 `TOKEN_MATCH` 패턴은 `regex-automata` NFA 크기 상한을 준수하면서도 수용 정규언어가 완전히 동치인 5군 분배법칙 인수분해 형태(`23,341` 유니코드 스칼라 · `24,180` UTF-8 바이트)로 수록합니다 (`DQ-21`).
+2. **아키타입 B~D 및 커스텀 `RawSegmenter` 5단계 비파괴 분절 파이프라인 (`DQ-10`)**:
+   - 교착어·비공백·형태소 격자 분절기와 사용자 정의 `RawSegmenter`는 `run_segmentation_pipeline`과 `build_lossless_doc`을 거쳐 아래 5단계로 실행됩니다.
 
 ```text
 Input (&str)
@@ -104,8 +111,8 @@ Input (&str)
 | --- | --- | --- | --- |
 | `spacy-resf-infra` (`spacy_infra`) | `MIT` | 통합 `SpacyError`, `Config`, `RegistryHub`, 경계 `zlib`·JSONL·MessagePack 직렬화 | `L0`~`L5` 에러 전파, `L2` `BoundedResourceLoader`, `L5` 레지스트리·직렬화 |
 | `spacy-resf-core` (`spacy_core`) | `MIT` | `Vocab`, `Doc`, `Token`, `Pos`, `Morphology`, `ExtValue` / `Underscore` | `L1`·`L3` `Pos` 태그, `L5` `doc_builder`·`extensions`·`tokenizer` |
-| `spacy-resf-language` (`spacy_language`) | `MIT` | `DocTokenizer`, `DocTokenizerFactory`, `LanguageDefaults`, `LanguageSpec`, `LanguageRegistry`, `Language` | `L5` (`src/bridge/*`) 전용으로 격리 (`L0`~`L3` 참조 금지) |
-| `spacy-resf-rules` (`spacy_rules`) | `MIT` | `LANG_ALIASES` 별칭 해석(`resolve_lang_alias`) 및 내장 규칙 파이프 팩토리(`builtin_factory_registry`) | `L4` (`src/langs/mod.rs`) 별칭 해석 및 `L5` (`src/bridge/registry.rs`) 파이프라인 조립 |
+| `spacy-resf-language` (`spacy_language`) | `MIT` | `DocTokenizer`, `DocTokenizerFactory`, `LanguageDefaults`, `LanguageSpec`, `SpecialCaseToken`, `LanguageRegistry`, `Language` | `L3`·`L4`는 `defaults` 및 `SpecialCaseToken`만 소비하며, `Language` 오케스트레이터는 `L5` (`src/bridge/*`) 전용으로 격리 |
+| `spacy-resf-rules` (`spacy_rules`) | `MIT` | `LANG_ALIASES` 별칭 해석(`resolve_lang_alias`), 영어 기준선 스펙(`builtin_language_spec("en")`) 및 내장 규칙 파이프 팩토리(`builtin_factory_registry`) | `L4` (`src/langs/mod.rs` 별칭 해석, `src/langs/a/en.rs` 영어 위임) 및 `L5` (`src/bridge/registry.rs` 파이프라인 조립) |
 
 ### 4.2 3단 Cargo Feature Flag 매트릭스 (`DQ-5`, `DQ-12`)
 
@@ -115,11 +122,11 @@ Input (&str)
 
 ## 5. Known Limitations and Deferred Scope
 
-현재 코드베이스에는 6계층 코어 아키텍처, 5단계 비파괴 오프셋 파이프라인, 안전 자료구조(`SafeDoubleArrayTrie`, `FstRuntime`, `BoundedResourceLoader`), 4대 아키타입 엔진 계약, `spacy-resf` 브리지 및 오프라인 검증 하네스 4종이 구현되어 있습니다. 개별 39개 언어군(40개 ISO 코드)의 언어별 규칙 테이블과 사전 통합은 아래 4개 이연 항목으로 관리되며, 구현 전 호출 시 무음 폴백 없이 `SpacyError::Unimplemented`를 반환합니다.
+현재 코드베이스에는 6계층 코어 아키텍처, 5단계 비파괴 오프셋 파이프라인, 안전 자료구조(`SafeDoubleArrayTrie`, `FstRuntime`, `BoundedResourceLoader`), 4대 아키타입 엔진 계약, 아키타입 A 규칙 컴파일러(`RulePackSpec` · `RulePackLanguageSpec`) 및 활성 12개 언어 규칙 팩(`en`, `es`, `fr`, `it`, `pt`, `ca`, `ro`, `de`, `nl`, `da`, `nb`, `sv`)이 구현되어 오프라인 골든 JSONL Parity 하네스로 검증됩니다 (`DQ-19`, `DQ-24`). 잔여 27개 언어군(28개 ISO 코드)의 언어별 규칙 테이블과 사전 통합은 아래 4개 이연 항목으로 관리되며, 구현 전 호출 시 무음 폴백 없이 `SpacyError::Unimplemented`를 반환합니다.
 
-| 이연 ID | 대상 아키타입 | 대상 언어 범위 | 현재 동작 계약 |
-| --- | --- | --- | --- |
-| `O-1` | `ArchetypeA` | 25개 공백·정규식·예외 규칙 언어 (`en`, `ca`, `da`, `nl`, `fr`, `de`, `it`, `nb`, `pt`, `ro`, `es`, `sv`, `bg`, `hr`, `cs`, `el`, `la`, `lt`, `mk`, `pl`, `ru`, `sk`, `sl`, `uk`, `bn`) | 피처 활성 시 `Unimplemented { deferred_id: "O-1" }`, 비활성 시 `E048` |
-| `O-2` | `ArchetypeC` | 3개 비공백·음절 결합 그래프 언어 (`th`, `zh`, `vi`) | 피처 활성 시 `Unimplemented { deferred_id: "O-2" }`, 비활성 시 `E048` |
-| `O-3` | `ArchetypeB` | 9개 교착어·접사/접어·FST 언어군 / 10개 ISO 코드 (`id`/`ms`, `tl`, `fa`, `ur`, `he`, `ar`, `tr`, `fi`, `hu`) | 피처 활성 시 `Unimplemented { deferred_id: "O-3" }`, 비활성 시 `E048` |
-| `O-4` | `ArchetypeD` | 2개 형태소 격자 언어 (`ko`, `ja`) | 피처 활성 시 `Unimplemented { deferred_id: "O-4" }`, 비활성 시 `E048` |
+| 이연 ID | 상태 | 대상 아키타입 | 잔여 이연 언어 범위 | 현재 동작 계약 |
+| --- | --- | --- | --- | --- |
+| `O-1` | `발화` | `ArchetypeA` | 잔여 13개 슬라브·발트·그리스·라틴·벵골어군 공백·정규식·예외 규칙 언어 (`bg`, `bn`, `cs`, `el`, `hr`, `la`, `lt`, `mk`, `pl`, `ru`, `sk`, `sl`, `uk`; `en` 및 서유럽 11개 언어는 구현 완료) | 잔여 13개 언어 피처 활성 시 `Unimplemented { deferred_id: "O-1" }`, 비활성 시 `E048` |
+| `O-2` | `살아 있음` | `ArchetypeC` | 3개 비공백·음절 결합 그래프 언어 (`th`, `zh`, `vi`) | 피처 활성 시 `Unimplemented { deferred_id: "O-2" }`, 비활성 시 `E048` |
+| `O-3` | `살아 있음` | `ArchetypeB` | 9개 교착어·접사/접어·FST 언어군 / 10개 ISO 코드 (`id`/`ms`, `tl`, `fa`, `ur`, `he`, `ar`, `tr`, `fi`, `hu`) | 피처 활성 시 `Unimplemented { deferred_id: "O-3" }`, 비활성 시 `E048` |
+| `O-4` | `살아 있음` | `ArchetypeD` | 2개 형태소 격자 언어 (`ko`, `ja`) | 피처 활성 시 `Unimplemented { deferred_id: "O-4" }`, 비활성 시 `E048` |

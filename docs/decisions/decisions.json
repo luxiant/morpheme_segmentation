@@ -145,6 +145,54 @@
       "basis": "개인 에이전트 규율과 임시 작업 카드를 공개 저장소에 노출하지 않으면서도 코드 내 DD 표지와 원장 검증 게이트가 어느 환경에서나 동일하게 통과하도록 보장하기 위함이다.",
       "source": "0-1 (2026-12-27)",
       "status": "active"
+    },
+    {
+      "id": "DQ-19",
+      "title": "이연 O-1 발화 및 아키타입 A 2단계(1-1/1-2) 순차 활성화 경계",
+      "statement": "Arc 1 개막과 함께 이연 항목 O-1의 상태를 발화로 전환한다. 1-1 페이즈에서는 기준선 영어(en)와 서유럽 11개 언어(es, fr, it, pt, ca, ro, de, nl, da, nb, sv) 총 12개 언어를 우선 구현하여 활성화하고, 1-2 페이즈로 분할된 아키타입 A 잔여 13개 언어(pl, cs, sk, hr, sl, ru, uk, bg, mk, lt, el, la, bn)는 1-1 완료 시점까지 무음 폴백 없이 기존과 동일하게 Err(SpacyError::Unimplemented { deferred_id: \"O-1\" })를 반환한다.",
+      "basis": "공통 규칙 컴파일러와 정규식 방언 호환성 세칙을 서유럽 12개 언어에서 먼저 검증한 뒤 키릴·그리스·라틴·벵골 등 특수 문자와 외부 훅이 걸린 13개 언어로 안전하게 확장하기 위함이다.",
+      "source": "1-1 (2026-12-27)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-20",
+      "title": "아키타입 A 규칙 팩의 오프라인 추출 및 컴파일 타임 정적 Rust 테이블 구축",
+      "statement": "아키타입 A 언어별 규칙(prefixes, suffixes, infixes, tokenizer_exceptions, url_match, token_match, stop_words, norm_exceptions)은 런타임 파일 파싱이나 build.rs 코드 생성을 사용하지 않고, MIT 라이선스 원본 규칙을 오프라인으로 추출하여 결정론적으로 정렬된 정적 Rust 테이블 모듈(src/langs/a/<iso>.rs)로 컴파일한다.",
+      "basis": "추가 런타임 I/O와 외부 파서 의존성을 배제하고, Cargo lang-<iso> 피처 플래그에 따른 컴파일 타임 미사용 코드 제거와 빠른 LanguageDefaults 생성을 보장하기 위함이다.",
+      "source": "1-1 (2026-12-27)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-21",
+      "title": "Python re와 Rust fancy-regex 간 정규식 방언 차이의 명시적 판정 원칙",
+      "statement": "Python re 기반 원본 규칙 패턴을 spacy-resf-language(fancy-regex 백엔드)용 정적 패턴으로 이식할 때 방언 차이(예: \\UXXXXXXXX 유니코드 이스케이프, 문자 클래스 구문, Lookbehind 제약 등)가 발견되면 임의로 규칙을 생략하거나 단순화하지 않는다. 발견된 모든 방언 차이는 실측 보고를 거쳐 의미가 보존되는 명시적 치환 세칙으로 확정한 뒤 반영한다.",
+      "basis": "정규식 엔진 문법 차이로 인해 특정 언어의 접두·접미·중접 분절 규칙이 조용히 탈락하거나 잘못 컴파일되는 회귀를 원천 차단하기 위함이다.",
+      "source": "1-1 (2026-12-27)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-22",
+      "title": "기준선 영어(en)의 spacy-resf-rules 직접 위임 및 중복 금지 계약",
+      "statement": "영어(en)는 spacy-resf-rules 크레이트에 이미 검증된 LanguageSpec 구현이 존재하므로 규칙 테이블을 spacy-resf-segmenters에 중복 복사하지 않는다. lang-en 피처가 활성화되면 spacy_segmenters의 영어 진입점과 register_segmenter_languages가 spacy_rules::lang의 기존 en 스펙에 직접 위임하며, 본체와 동일한 토큰화 결과를 회귀 테스트로 보증한다.",
+      "basis": "영어 규칙의 단일 정본(SSOT)을 spacy-resf-rules로 유지하여 본체와 새틀라이트 간 영어 분절 동작이 어긋나는 문제를 방지하기 위함이다.",
+      "source": "1-1 (2026-12-27)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-23",
+      "title": "RulePackSpec에서 LanguageDefaults로의 컴파일러 및 RulePackLanguageSpec 브리지 계약",
+      "statement": "src/engines/rule_pack.rs는 정적 규칙 사양 RulePackSpec을 spacy_language::defaults::LanguageDefaults로 변환하는 컴파일러(RulePackSpec::into_defaults)와 공통 LanguageSpec 래퍼인 RulePackLanguageSpec을 제공한다. L5 브리지(register_segmenter_languages, blank, blank_with_options)는 활성화된 아키타입 A 언어를 별도 우회 래퍼 없이 spacy-resf-language 기본 Tokenizer 파이프라인에 직접 연결한다.",
+      "basis": "아키타입 A 25개 언어가 spacy-resf-language의 기본 규칙 토크나이저, 특수 예외, 직렬화 및 explain 진단 경로를 100% 네이티브하게 활용하도록 통합하기 위함이다.",
+      "source": "1-1 (2026-12-27)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-24",
+      "title": "아키타입 A 오프라인 골든 Parity 픽스처 구축 및 3중 통합 회귀 검증 기준",
+      "statement": "1-1 대상 영어(en)와 서유럽 11개 언어(es, fr, it, pt, ca, ro, de, nl, da, nb, sv) 각각에 대해 MIT 라이선스 원본 토크나이저 단위 테스트에서 추출한 오프라인 골든 JSONL 픽스처(tests/fixtures/parity/<iso>.jsonl)를 구축한다. 모든 활성 언어는 tests/parity_harness.rs에서 토큰 경계 일치, Doc::text() == input 무손실 원문 복원, 그리고 Sentencizer·DocBin 라운드트립을 통과해야 한다.",
+      "basis": "Python 런타임이 없는 순수 오프라인 Rust 테스트 환경에서도 각 언어의 축약어·접어·약어·구두점 분절 정확성과 파이프라인 호환성을 결정론적으로 검증하기 위함이다.",
+      "source": "1-1 (2026-12-27)",
+      "status": "active"
     }
   ]
 }

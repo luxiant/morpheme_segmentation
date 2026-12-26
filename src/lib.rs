@@ -25,11 +25,11 @@
 //! | --- | --- | --- | --- |
 //! | `default` | Yes | Enables `archetype-a` and `bundled-dicts` | Core `spacy-resf-*` crates only |
 //! | `bundled-dicts` | Yes | Enables permissive embedded core lexicons (up to 2 MiB per language) | None |
-//! | `archetype-a` | Yes | Enables `engines::rule_pack` contracts (25 whitespace/regex languages) | None |
+//! | `archetype-a` | Yes | Enables `engines::rule_pack` compiler (`RulePackSpec`, `RulePackLanguageSpec`) | None |
 //! | `archetype-b` | No | Enables `engines::affix_fst` contracts (9 agglutinative/clitic language groups) | None |
 //! | `archetype-c` | No | Enables `engines::trie_dag` contracts (3 unspaced/syllable graph languages) | None |
 //! | `archetype-d` | No | Enables `engines::morph_lattice` contracts (Korean and Japanese lattice engines) | None |
-//! | `lang-<iso>` | No | Selects an individual language (`lang-en`, `lang-ko`, `lang-ja`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
+//! | `lang-<iso>` | No | Selects an individual language (`lang-en`, `lang-fr`, `lang-de`, `lang-ko`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
 //! | `all-languages` | No | Enables all 40 `lang-*` flags across all 39 language groups | Core `spacy-resf-*` crates only |
 //!
 //! # Quick Start
@@ -107,9 +107,14 @@
 //!   [`LanguageRegistry`](spacy_language::LanguageRegistry) and
 //!   [`RegistryHub`](spacy_infra::registry::RegistryHub) instances, or call [`blank`] /
 //!   [`blank_with_options`] for self-contained setup.
-//! - Deferred language packs never fall back silently to whitespace splitting; requesting an
-//!   unimplemented pack returns [`SpacyError::Unimplemented`](spacy_infra::error::SpacyError::Unimplemented),
-//!   while disabled or unknown ISO codes return [`SpacyError::Domain`](spacy_infra::error::SpacyError::Domain) (`E048`).
+//! - Active rule-pack language modules (`en`, `es`, `fr`, `it`, `pt`, `ca`, `ro`, `de`, `nl`,
+//!   `da`, `nb`, and `sv`) instantiate validated `spacy-resf-language` tokenizers directly via
+//!   [`blank`] or [`register_segmenter_languages`] when their corresponding `lang-<iso>` Cargo
+//!   features are enabled.
+//! - Deferred language packs (`28` remaining cataloged ISO codes) never fall back silently to
+//!   whitespace splitting; requesting an unimplemented pack returns
+//!   [`SpacyError::Unimplemented`](spacy_infra::error::SpacyError::Unimplemented), while disabled
+//!   or unknown ISO codes return [`SpacyError::Domain`](spacy_infra::error::SpacyError::Domain) (`E048`).
 
 #![deny(unsafe_code)]
 
@@ -140,11 +145,17 @@ pub use bridge::{
 };
 pub use chunk::{ScriptChunker, ScriptGroup};
 pub use diag::ExplainStep;
+#[cfg(feature = "archetype-a")]
+pub use engines::rule_pack::{
+    LikeNumFn, RulePackLanguageSpec, RulePackSpec, StaticExceptionRule, StaticExceptionToken,
+    StaticNormEntry,
+};
 pub use engines::{
     EngineArchetype, RawSegmenter, SegmentationGranularity, run_segmentation_pipeline,
 };
 pub use langs::{
-    LANGUAGE_CATALOG, LanguageCatalogEntry, create_raw_segmenter, lookup_catalog_entry,
+    LANGUAGE_CATALOG, LanguageCatalogEntry, create_language_spec, create_raw_segmenter,
+    lookup_catalog_entry,
 };
 pub use lexicon::{
     BoundedResourceLoader, FstOutput, FstRuntime, FstState, FstTransition, MAX_BUNDLED_DICT_BYTES,

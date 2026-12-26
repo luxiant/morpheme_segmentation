@@ -10,12 +10,15 @@ use spacy_core::vocab::Vocab;
 use spacy_infra::error::SpacyError;
 use spacy_language::tokenizer::DocTokenizer;
 use spacy_segmenters::{
-    RawSegmenter, SegmentationGranularity, SegmenterDocTokenizer, SegmenterLimits,
+    LANGUAGE_CATALOG, RawSegmenter, SegmentationGranularity, SegmenterDocTokenizer,
+    SegmenterLimits, blank,
 };
 
 // DD:F-3 — Verify Doc::text() == input across empty, whitespace, diacritic, ZWNJ, Jamo, fullwidth, and emoji inputs.
 // DD:DQ-10 — Exercise Stage 0-4 pipeline including Cow::Borrowed fast path and Pos::Space emission.
 // DD:DQ-17 — Run offline Unicode and input-bound invariant tests using a deterministic dummy normalizer.
+// DD:DQ-21 — Verify lossless UTF-8 reconstruction across Western European diacritics, apostrophes, colons, and emojis.
+// DD:DQ-24 — Verify Doc::text() == input and non-empty token invariants across all enabled Archetype A languages.
 
 #[test]
 fn empty_and_whitespace_only_inputs_preserve_exact_text() {
@@ -114,4 +117,37 @@ fn exceeding_max_input_bytes_by_one_returns_invalid_input_error() {
     let err = tokenizer.tokenize(over_by_one).unwrap_err();
     assert!(matches!(err, SpacyError::InvalidInput(_)));
     assert!(!err.to_string().contains("DD:"));
+}
+
+#[test]
+fn enabled_archetype_a_languages_preserve_lossless_unicode_text_and_non_empty_tokens() {
+    let inputs = [
+        "",
+        " ",
+        "   \t\r\n  ",
+        "   Leading and   consecutive\nnewlines\tand\u{3000}ideographic spaces.  ",
+        "«L'home d'aujourd'hui» — 20°C, 25%, col·legi, ș.a.m.d., Ärzt:in, 13. mai, EU:s 🦀👨‍👩‍👧‍👦\r\n\tfin!",
+    ];
+
+    for entry in LANGUAGE_CATALOG {
+        if entry.is_feature_enabled && entry.is_implemented {
+            let nlp = blank(entry.lang_code).unwrap();
+            for input in inputs {
+                let doc = nlp.call(input).unwrap();
+                assert_eq!(
+                    doc.text(),
+                    input,
+                    "lossless text mismatch for '{}' on {input:?}",
+                    entry.lang_code
+                );
+                for tok in doc.iter() {
+                    assert!(
+                        !tok.text().is_empty(),
+                        "empty token emitted for '{}' on {input:?}",
+                        entry.lang_code
+                    );
+                }
+            }
+        }
+    }
 }

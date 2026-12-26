@@ -39,16 +39,16 @@ The default build compiles pure-Rust core infrastructure alongside the Archetype
 | --- | --- | --- | --- |
 | `default` | Yes | Enables `archetype-a` and `bundled-dicts` | Core `spacy-resf-*` crates only |
 | `bundled-dicts` | Yes | Permits embedded permissive lexicons (capped at 2 MiB uncompressed per language) | None |
-| `archetype-a` | Yes | Whitespace, regex affix, and exception rule-pack engine contracts (25 languages) | None |
+| `archetype-a` | Yes | Whitespace, regex affix, and exception rule-pack compiler (`RulePackSpec`, `RulePackLanguageSpec`) | None |
 | `archetype-b` | No | Agglutinative affix-stripping, clitic compatibility, and pure-Rust FST contracts (9 language groups) | None |
 | `archetype-c` | No | Double-Array Trie DAG and clean-room SCRDR syllable tree contracts (3 languages) | None |
 | `archetype-d` | No | Candidate morpheme lattice and `i64` heuristic/matrix Viterbi scorer contracts (`ko`, `ja`) | None |
-| `lang-<iso>` | No | Enables a specific ISO language gate (`lang-en`, `lang-ko`, `lang-ja`, `lang-ms` -> `lang-id`, etc.) | Enables matching `archetype-*` |
+| `lang-<iso>` | No | Enables a specific ISO language gate (`lang-en`, `lang-fr`, `lang-de`, `lang-ko`, `lang-ms` -> `lang-id`, etc.) | Enables matching `archetype-*` |
 | `all-languages` | No | Enables all 40 `lang-*` flags across all 39 language groups | Core `spacy-resf-*` crates only |
 
 ## Quick Start
 
-Attach any custom or engine-backed [`RawSegmenter`] to a `spacy-resf` `Language` pipeline while preserving lossless original offsets and `Token._.morphemes` extension metadata:
+Enable individual language features (for example `features = ["lang-fr", "lang-de"]`) to construct pre-validated rule-pack pipelines directly with [`blank`], or attach a custom [`RawSegmenter`] via [`language_with_segmenter`]:
 
 ```rust
 use std::sync::Arc;
@@ -91,6 +91,13 @@ impl RawSegmenter for SimpleWhitespaceSegmenter {
 }
 
 fn main() -> Result<()> {
+    #[cfg(feature = "lang-fr")]
+    {
+        let fr = spacy_segmenters::blank("fr")?;
+        let doc = fr.call("Qu'est-ce que l'avion d'aujourd'hui?")?;
+        assert_eq!(doc.text(), "Qu'est-ce que l'avion d'aujourd'hui?");
+    }
+
     let nlp = language_with_segmenter(
         "xx",
         Arc::new(SimpleWhitespaceSegmenter),
@@ -110,7 +117,7 @@ The workspace enforces a unidirectional acyclic hierarchy across two Cargo crate
 ```text
 spacy-resf-segmenters (src/lib.rs)
   └── L5 bridge (doc_builder, tokenizer, extensions, registry)
-        └── L4 langs (40 ISO catalog & explicit error routing)
+        └── L4 langs (40 ISO catalog, active rule packs in langs/a/*, & explicit error routing)
               └── L3 engines (RawSegmenter, rule_pack, affix_fst, trie_dag, morph_lattice)
                     └── L2 lexicon (SafeDoubleArrayTrie, FstRuntime, BoundedResourceLoader)
                           └── L1 span, norm, chunk
@@ -119,21 +126,22 @@ spacy-resf-segmenters (src/lib.rs)
 
 | Crate | Layer / Role | Publishable |
 | --- | --- | --- |
-| `spacy-resf-segmenters` | Six-layer lossless segmentation pipeline, lexicon runtimes, and `spacy-resf` bridge | Yes |
+| `spacy-resf-segmenters` | Six-layer lossless segmentation pipeline, static rule packs, lexicon runtimes, and `spacy-resf` bridge | Yes |
 | `xtask` | Dependency-free pure-Rust decision ledger validator and six-stage CI runner | No |
 
 ## Scope, Limitations, and Local Verification
 
 | Category | Items |
 | --- | --- |
-| Supported | Five-stage lossless segmentation pipeline (`ScriptChunker`, `NormalizedView`, `RawSegmenter`, `build_lossless_doc`), `SafeDoubleArrayTrie`, `FstRuntime`, `BoundedResourceLoader`, Archetype A–D structural contracts, `SegmenterDocTokenizer`, `Token._.morphemes` extension (`E090` collision check), `LanguageRegistry` / `RegistryHub` integration, and offline JSONL parity and throughput harnesses |
-| Deferred | Concrete per-language rule tables and embedded lexicons across the 39 cataloged language groups (currently return `SpacyError::Unimplemented` when enabled or domain error `E048` when feature-disabled, without silent whitespace fallback) |
+| Supported | Active rule-pack tokenizers for 12 languages (`en`, `es`, `fr`, `it`, `pt`, `ca`, `ro`, `de`, `nl`, `da`, `nb`, `sv`) via `blank("<iso>")` and `LanguageRegistry`, `RulePackSpec` / `RulePackLanguageSpec` static rule compiler, five-stage lossless segmentation pipeline (`ScriptChunker`, `NormalizedView`, `RawSegmenter`, `build_lossless_doc`), `SafeDoubleArrayTrie`, `FstRuntime`, `BoundedResourceLoader`, `SegmenterDocTokenizer`, `Token._.morphemes` extension (`E090` collision check), and offline JSONL parity and throughput harnesses |
+| Deferred | Remaining 13 whitespace/affix rule-pack languages (`bg`, `bn`, `cs`, `el`, `hr`, `la`, `lt`, `mk`, `pl`, `ru`, `sk`, `sl`, `uk`) alongside agglutinative/FST, unspaced/syllable graph, and Korean/Japanese morphological lattice packs (28 cataloged ISO codes total, returning `SpacyError::Unimplemented` when feature-enabled or domain error `E048` when feature-disabled, without silent whitespace fallback) |
 | Not Supported | Neural network tokenizers, runtime parameter training (`L-BFGS`), `unsafe` memory-mapped (`mmap`) resource loaders, and bundled copyleft (`AGPL`/`GPL`/`LGPL`) or non-commercial/share-alike (`CC BY-NC-SA`/`CC BY-SA`) dictionaries |
 
-Run the canonical six-stage workspace verification suite and throughput benchmark locally:
+Run the canonical six-stage workspace verification suite, single-language feature checks, and throughput benchmark locally:
 
 ```bash
 cargo xtask ci
+cargo test --no-default-features --features "lang-fr"
 cargo bench --bench throughput
 ```
 

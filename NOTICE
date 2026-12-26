@@ -10,9 +10,12 @@ Core Runtime Dependencies and Upstream Baseline
 - spacy-resf (https://github.com/luxiant/spacy)
   License: MIT License
 
-- spaCy (https://github.com/explosion/spaCy)
-  Copyright (C) 2016-2024 ExplosionAI GmbH, 2016 spaCy GmbH, 2015 Matthew Honnibal
+- spaCy v3.8.21 (https://github.com/explosion/spaCy)
+  Copyright (C) 2016-2025 ExplosionAI GmbH, 2016 spaCy GmbH, 2015 Matthew Honnibal
   License: MIT License
+  Scope: Language-specific punctuation, tokenizer exception, stop-word, and
+  LIKE_NUM tables adapted from `spacy/lang/*`, and offline golden tokenizer
+  parity test cases adapted from `spacy/tests/lang/*`.
 
 ================================================================================
 Permissive Reference Implementations and Eligible Upstream Sources
@@ -78,6 +81,11 @@ permissively licensed projects:
 - Jieba (https://github.com/fxsjy/jieba)
   Copyright (c) 2013 Sun Junyi
   License: MIT License
+
+- pragmatic_segmenter (https://github.com/diasks2/pragmatic_segmenter)
+  Copyright (c) 2016 Kevin Dias
+  License: MIT License (Dutch abbreviation entries incorporated via
+  `spacy/lang/nl`)
 
 ================================================================================
 License Boundary Notice

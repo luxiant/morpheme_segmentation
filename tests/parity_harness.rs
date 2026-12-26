@@ -7,15 +7,19 @@ use std::path::Path;
 use std::sync::Arc;
 
 use common::DummyNormalizingSegmenter;
+use spacy_core::tokens::DocBin;
 use spacy_core::tokens::doc::Doc;
 use spacy_core::tokens::underscore::ExtValue;
 use spacy_core::vocab::Vocab;
 use spacy_infra::error::{Result, SpacyError};
 use spacy_infra::serde::read_jsonl;
+use spacy_language::language::AddPipeOptions;
 use spacy_language::tokenizer::DocTokenizer;
 use spacy_segmenters::SegmenterDocTokenizer;
 
 // DD:DQ-17 — Load offline JSONL parity fixtures and report exact byte-offset diffs on mismatch.
+// DD:DQ-22 — Verify delegated English blank pipeline matches upstream spacy-resf-rules tokenization.
+// DD:DQ-24 — Verify all 12 active Archetype A languages against offline spaCy v3.8.21 JSONL parity fixtures.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParityFixture {
@@ -210,4 +214,132 @@ fn parity_diff_formatter_reports_exact_byte_offsets_on_divergence() {
     assert!(diff.contains("token[1]"));
     assert!(diff.contains("actual bytes 6..11"));
     assert!(diff.contains("expected bytes 6..9"));
+}
+
+#[allow(dead_code)]
+fn run_language_parity_suite(lang_code: &str, min_records: usize) {
+    let fixture_rel = format!("tests/fixtures/parity/{lang_code}.jsonl");
+    let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR")).join(&fixture_rel);
+    let fixtures = load_parity_fixtures(&fixture_path).unwrap();
+    assert!(
+        fixtures.len() >= min_records,
+        "expected at least {min_records} records in {fixture_rel}, found {}",
+        fixtures.len()
+    );
+
+    let mut nlp = spacy_segmenters::blank(lang_code).unwrap();
+    nlp.add_pipe("sentencizer", AddPipeOptions::default())
+        .unwrap();
+
+    let mut bin = DocBin::new();
+    for (idx, case) in fixtures.iter().enumerate() {
+        assert_eq!(case.upstream_version, "spacy-3.8.21");
+        let doc = nlp.call(&case.input).unwrap();
+        if let Some(diff) = verify_parity_case(&doc, case) {
+            panic!("{lang_code} fixture #{idx} failed parity verification:\n{diff}");
+        }
+        let sents = doc.sents().unwrap();
+        if !doc.is_empty() && doc.iter().any(|t| !t.is_space()) {
+            assert!(
+                !sents.is_empty(),
+                "{lang_code} fixture #{idx} produced zero sentences for non-space input"
+            );
+        }
+        bin.add(&doc).unwrap();
+    }
+
+    let payload = bin.to_bytes().unwrap();
+    let restored = DocBin::from_bytes(&payload)
+        .unwrap()
+        .get_docs(Arc::clone(nlp.vocab()))
+        .unwrap();
+    assert_eq!(restored.len(), fixtures.len());
+    for (restored_doc, case) in restored.iter().zip(fixtures.iter()) {
+        assert_eq!(restored_doc.text(), case.input);
+        assert_eq!(restored_doc.len(), case.expected_tokens.len());
+    }
+}
+
+#[cfg(feature = "lang-en")]
+#[test]
+fn parity_en_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("en", 20);
+
+    let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parity/en.jsonl");
+    let fixtures = load_parity_fixtures(&fixture_path).unwrap();
+    let sat_nlp = spacy_segmenters::blank("en").unwrap();
+    let rules_nlp = spacy_rules::blank("en").unwrap();
+    for case in &fixtures {
+        let sat_doc = sat_nlp.call(&case.input).unwrap();
+        let rules_doc = rules_nlp.call(&case.input).unwrap();
+        let sat_toks: Vec<&str> = sat_doc.iter().map(|t| t.text()).collect();
+        let rules_toks: Vec<&str> = rules_doc.iter().map(|t| t.text()).collect();
+        assert_eq!(sat_toks, rules_toks);
+    }
+}
+
+#[cfg(feature = "lang-es")]
+#[test]
+fn parity_es_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("es", 20);
+}
+
+#[cfg(feature = "lang-fr")]
+#[test]
+fn parity_fr_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("fr", 20);
+}
+
+#[cfg(feature = "lang-it")]
+#[test]
+fn parity_it_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("it", 20);
+}
+
+#[cfg(feature = "lang-pt")]
+#[test]
+fn parity_pt_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("pt", 20);
+}
+
+#[cfg(feature = "lang-ca")]
+#[test]
+fn parity_ca_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("ca", 20);
+}
+
+#[cfg(feature = "lang-ro")]
+#[test]
+fn parity_ro_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("ro", 20);
+}
+
+#[cfg(feature = "lang-de")]
+#[test]
+fn parity_de_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("de", 20);
+}
+
+#[cfg(feature = "lang-nl")]
+#[test]
+fn parity_nl_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("nl", 20);
+}
+
+#[cfg(feature = "lang-da")]
+#[test]
+fn parity_da_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("da", 20);
+}
+
+#[cfg(feature = "lang-nb")]
+#[test]
+fn parity_nb_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("nb", 20);
+}
+
+#[cfg(feature = "lang-sv")]
+#[test]
+fn parity_sv_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("sv", 20);
 }

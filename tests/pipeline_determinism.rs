@@ -28,6 +28,10 @@ use spacy_segmenters::{
 // DD:DQ-13 — Verify explicit Unimplemented { deferred_id } (O-1..O-4) and E048 errors without internal marker leakage.
 // DD:DQ-14 — Verify Sentencizer/Matcher integration, RegistryHub registration, serializable branching, and E090.
 // DD:DQ-17 — Validate offline end-to-end pipeline determinism and extension round-trips.
+// DD:DQ-19 — Confirm 12 implemented Archetype A packs construct pipelines while 13 remaining packs preserve O-1.
+// DD:DQ-22 — Confirm blank("en") matches upstream spacy-resf-rules en norms, stop words, and like_num flags.
+// DD:DQ-23 — Validate LIKE_NUM bindings, Sentencizer, and DocBin round-trips on compiled RulePackLanguageSpec languages.
+// DD:DQ-24 — Validate end-to-end Sentencizer and DocBin round-trips across all enabled Archetype A languages.
 
 #[test]
 fn pipeline_integrates_sentencizer_matcher_docbin_and_explain() {
@@ -252,9 +256,10 @@ fn registries_deferred_o1_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
         assert!(!err2.to_string().contains("DD:"));
     }
 
-    // Verify O-1, O-2, O-3, and O-4 deferred errors directly on representative catalog entries.
-    for (iso, expected_deferred) in [("en", "O-1"), ("th", "O-2"), ("tr", "O-3"), ("ko", "O-4")] {
+    // Verify O-1, O-2, O-3, and O-4 deferred errors directly on representative deferred catalog entries.
+    for (iso, expected_deferred) in [("pl", "O-1"), ("th", "O-2"), ("tr", "O-3"), ("ko", "O-4")] {
         let entry = lookup_catalog_entry(iso).unwrap();
+        assert!(!entry.is_implemented);
         assert_eq!(entry.deferred_id, expected_deferred);
         let err = match entry.instantiate_enabled() {
             Ok(_) => panic!("expected deferred error for {iso}"),
@@ -267,31 +272,179 @@ fn registries_deferred_o1_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
         assert!(!err.to_string().contains("DD:"));
     }
 
-    // Across the full 40-entry catalog, every enabled language returns Unimplemented(deferred_id)
-    // and every disabled language returns Domain(E048).
+    // Across the full 40-entry catalog:
+    // - Disabled languages return Domain(E048).
+    // - Enabled and implemented languages construct a working Language pipeline via blank().
+    // - Enabled and still-deferred languages return Unimplemented(deferred_id).
     for entry in LANGUAGE_CATALOG {
-        let blank_err = blank(entry.lang_code).unwrap_err();
-        let raw_err = match create_raw_segmenter(entry.lang_code) {
-            Ok(_) => panic!("expected error while {} is deferred", entry.lang_code),
-            Err(e) => e,
-        };
-        assert!(!blank_err.to_string().contains("DD:"));
-        assert!(!raw_err.to_string().contains("DD:"));
-
         if entry.is_feature_enabled {
             assert!(lang_reg.contains(entry.lang_code));
-            assert!(matches!(
-                blank_err,
-                SpacyError::Unimplemented { deferred_id } if deferred_id == entry.deferred_id
-            ));
-            assert!(matches!(
-                raw_err,
-                SpacyError::Unimplemented { deferred_id } if deferred_id == entry.deferred_id
-            ));
+            if entry.is_implemented {
+                let nlp = blank(entry.lang_code).unwrap();
+                assert_eq!(nlp.lang(), entry.lang_code);
+                let doc = nlp.call("Hello, world!").unwrap();
+                assert_eq!(doc.text(), "Hello, world!");
+            } else {
+                let blank_err = blank(entry.lang_code).unwrap_err();
+                let raw_err = match create_raw_segmenter(entry.lang_code) {
+                    Ok(_) => panic!("expected error while {} is deferred", entry.lang_code),
+                    Err(e) => e,
+                };
+                assert!(!blank_err.to_string().contains("DD:"));
+                assert!(!raw_err.to_string().contains("DD:"));
+                assert!(matches!(
+                    blank_err,
+                    SpacyError::Unimplemented { deferred_id } if deferred_id == entry.deferred_id
+                ));
+                assert!(matches!(
+                    raw_err,
+                    SpacyError::Unimplemented { deferred_id } if deferred_id == entry.deferred_id
+                ));
+            }
         } else {
             assert!(!lang_reg.contains(entry.lang_code));
+            let blank_err = blank(entry.lang_code).unwrap_err();
+            let raw_err = match create_raw_segmenter(entry.lang_code) {
+                Ok(_) => panic!(
+                    "expected E048 while {} feature is disabled",
+                    entry.lang_code
+                ),
+                Err(e) => e,
+            };
+            assert!(!blank_err.to_string().contains("DD:"));
+            assert!(!raw_err.to_string().contains("DD:"));
             assert_eq!(blank_err.code(), Some("E048"));
             assert_eq!(raw_err.code(), Some("E048"));
+        }
+    }
+}
+
+#[test]
+fn remaining_13_archetype_a_languages_preserve_o1_deferred_contract() {
+    let remaining_o1 = [
+        "pl", "cs", "sk", "hr", "sl", "ru", "uk", "bg", "mk", "lt", "el", "la", "bn",
+    ];
+    assert_eq!(remaining_o1.len(), 13);
+
+    for iso in remaining_o1 {
+        let entry = lookup_catalog_entry(iso).unwrap();
+        assert!(
+            !entry.is_implemented,
+            "{iso} must remain deferred until 1-2"
+        );
+        assert_eq!(entry.deferred_id, "O-1");
+
+        let direct_err = match entry.instantiate_enabled() {
+            Ok(_) => panic!("expected O-1 deferred error for {iso}"),
+            Err(e) => e,
+        };
+        assert!(matches!(
+            direct_err,
+            SpacyError::Unimplemented { deferred_id: "O-1" }
+        ));
+        assert!(!direct_err.to_string().contains("DD:"));
+
+        let blank_err = blank(iso).unwrap_err();
+        if entry.is_feature_enabled {
+            assert!(matches!(
+                blank_err,
+                SpacyError::Unimplemented { deferred_id: "O-1" }
+            ));
+        } else {
+            assert_eq!(blank_err.code(), Some("E048"));
+        }
+    }
+}
+
+#[test]
+fn active_archetype_a_languages_roundtrip_sentencizer_docbin_and_like_num() {
+    for entry in LANGUAGE_CATALOG {
+        if entry.is_feature_enabled && entry.is_implemented {
+            let mut nlp = blank(entry.lang_code).unwrap();
+            nlp.add_pipe("sentencizer", AddPipeOptions::default())
+                .unwrap();
+
+            let sample = "First test sentence! Second sentence 100.";
+            let doc = nlp.call(sample).unwrap();
+            assert_eq!(doc.text(), sample);
+            assert_eq!(doc.sents().unwrap().len(), 2);
+
+            let mut bin = DocBin::new();
+            bin.add(&doc).unwrap();
+            let restored = DocBin::from_bytes(&bin.to_bytes().unwrap())
+                .unwrap()
+                .get_docs(Arc::clone(nlp.vocab()))
+                .unwrap();
+            assert_eq!(restored.len(), 1);
+            assert_eq!(restored[0].text(), sample);
+            assert_eq!(restored[0].sents().unwrap().len(), 2);
+        }
+    }
+
+    let like_num_cases: &[(&str, &[&str], &[&str])] = &[
+        (
+            "es",
+            &["10", "1/2", "dos", "veintiséis", "billón", "ONCE"],
+            &["perro", ","],
+        ),
+        (
+            "fr",
+            &["10", "1/2", "onze", "ONZIÈME", "quatre-vingt"],
+            &["chien", ","],
+        ),
+        (
+            "pt",
+            &["10", "1/2", "onze", "QUADRAGÉSIMO", "1º", "2ª"],
+            &["livro", ","],
+        ),
+        (
+            "ca",
+            &["10", "1/2", "un", "dos", "bilió", "dotze"],
+            &["gos", ","],
+        ),
+        (
+            "ro",
+            &["10", "1/2", "doi", "doisprezece", "milion"],
+            &["carte", ","],
+        ),
+        (
+            "nl",
+            &["10", "1/2", "elf", "ELFDE", "twintigste"],
+            &["fiets", ","],
+        ),
+        (
+            "da",
+            &["10", "1/2", "elleve", "FØRSTE", "treoghalvfemsindstyvende"],
+            &["hund", ","],
+        ),
+        (
+            "sv",
+            &["10", "1/2", "elva", "ELVA", "miljard"],
+            &["hund", ","],
+        ),
+    ];
+
+    for &(iso, positives, negatives) in like_num_cases {
+        let entry = lookup_catalog_entry(iso).unwrap();
+        if entry.is_feature_enabled {
+            let nlp = blank(iso).unwrap();
+            for &pos in positives {
+                let word = pos.trim();
+                let doc = nlp.call(word).unwrap();
+                assert_eq!(doc.len(), 1, "expected single token for {iso}:{word:?}");
+                assert!(
+                    doc.get(0).unwrap().like_num(),
+                    "expected like_num == true for {iso}:{word:?}"
+                );
+            }
+            for &neg in negatives {
+                let doc = nlp.call(neg).unwrap();
+                assert_eq!(doc.len(), 1);
+                assert!(
+                    !doc.get(0).unwrap().like_num(),
+                    "expected like_num == false for {iso}:{neg:?}"
+                );
+            }
         }
     }
 }

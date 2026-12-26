@@ -19,12 +19,17 @@ use spacy_rules::{builtin_factory_registry, resolve_lang_alias};
 
 use crate::bridge::extensions::register_morpheme_extensions;
 use crate::bridge::tokenizer::SegmenterDocTokenizer;
-use crate::engines::{RawSegmenter, SegmentationGranularity};
-use crate::langs::{LANGUAGE_CATALOG, create_raw_segmenter};
+use crate::engines::{EngineArchetype, RawSegmenter, SegmentationGranularity};
+use crate::langs::{
+    LANGUAGE_CATALOG, create_language_spec, create_raw_segmenter, lookup_catalog_entry,
+};
 use crate::limits::SegmenterLimits;
 
 // DD:DQ-13 — Propagate E048 for disabled/unknown language codes and Unimplemented { deferred_id } for deferred packs.
 // DD:DQ-14 — Provide register_segmenter_languages, register_segmenter_registries, blank, and blank_with_options.
+// DD:DQ-19 — Activate implemented 1-1 Archetype A languages while preserving O-1 deferred errors on remaining packs.
+// DD:DQ-22 — Delegate enabled lang-en directly to spacy-resf-rules EnLanguage without rule duplication.
+// DD:DQ-23 — Register active Archetype A LanguageSpec instances directly for native spacy-resf-language Tokenizer use.
 
 /// Canonical `@tokenizers` factory identifier registered in [`RegistryHub`].
 pub const SEGMENTER_TOKENIZER_FACTORY: &str = "spacy_segmenters.SegmenterTokenizer.v1";
@@ -68,18 +73,26 @@ impl LanguageSpec for SegmenterLanguageSpec {
     }
 }
 
-/// Registers [`SegmenterLanguageSpec`] entries for all Cargo feature-enabled languages into `registry`.
+/// Registers [`LanguageSpec`] entries for all Cargo feature-enabled languages into `registry`.
 ///
-/// Replaces any pre-existing specification sharing the same canonical ISO code via
-/// [`LanguageRegistry::register_or_replace`].
+/// Implemented Archetype A languages register their native rule-pack [`LanguageSpec`] (with
+/// `"en"` delegating directly to [`spacy_rules::EnLanguage`]), while deferred and Archetype B–D
+/// entries bind [`SegmenterLanguageSpec`]. Replaces any pre-existing specification sharing the
+/// same canonical ISO code via [`LanguageRegistry::register_or_replace`].
 ///
 /// # Errors
 ///
-/// Propagates [`SpacyError::Registry`] if `registry` rejects a language code.
+/// Propagates [`SpacyError`] if a rule-pack validation fails or `registry` rejects a language code.
 pub fn register_segmenter_languages(registry: &mut LanguageRegistry) -> Result<()> {
     for entry in LANGUAGE_CATALOG {
         if entry.is_feature_enabled {
-            registry.register_or_replace(Arc::new(SegmenterLanguageSpec::new(entry.lang_code)))?;
+            if entry.archetype == EngineArchetype::ArchetypeA && entry.is_implemented {
+                let spec = create_language_spec(entry.lang_code)?;
+                registry.register_or_replace(spec)?;
+            } else {
+                registry
+                    .register_or_replace(Arc::new(SegmenterLanguageSpec::new(entry.lang_code)))?;
+            }
         }
     }
     Ok(())
@@ -220,12 +233,22 @@ pub fn blank(lang: &str) -> Result<Language> {
 /// - Returns [`SpacyError::Domain`] (`E048`) if `lang` is unregistered or disabled in Cargo features.
 /// - Returns [`SpacyError::Domain`] (`E958` / `E150`) on config or vocabulary language conflicts.
 /// - Returns [`SpacyError::Unimplemented`] when the target language pack is deferred.
-pub fn blank_with_options(lang: &str, options: BlankOptions<'_>) -> Result<Language> {
+pub fn blank_with_options(lang: &str, mut options: BlankOptions<'_>) -> Result<Language> {
+    let canonical_target = resolve_lang_alias(lang);
     let owned_lang_reg = match options.lang_registry {
         Some(_) => None,
         None => {
             let mut reg = LanguageRegistry::new();
-            register_segmenter_languages(&mut reg)?;
+            if let Some(entry) = lookup_catalog_entry(canonical_target)
+                && entry.is_feature_enabled
+            {
+                if entry.archetype == EngineArchetype::ArchetypeA && entry.is_implemented {
+                    let spec = create_language_spec(entry.lang_code)?;
+                    reg.register_or_replace(spec)?;
+                } else {
+                    reg.register_or_replace(Arc::new(SegmenterLanguageSpec::new(entry.lang_code)))?;
+                }
+            }
             Some(reg)
         }
     };
@@ -276,6 +299,31 @@ pub fn blank_with_options(lang: &str, options: BlankOptions<'_>) -> Result<Langu
     } else {
         resolve_lang_alias(lang)
     };
+
+    if let Some(ref mut user_cfg) = options.config
+        && let Ok(ConfigValue::String(cfg_lang)) = user_cfg.get_value("nlp.lang")
+        && !cfg_lang.is_empty()
+    {
+        let resolved_cfg_lang = if effective_lang_reg.contains(cfg_lang) {
+            cfg_lang.as_str()
+        } else {
+            resolve_lang_alias(cfg_lang)
+        };
+        if resolved_cfg_lang != effective_lang {
+            return Err(SpacyError::domain(
+                "E958",
+                format!(
+                    "Language code defined in config ({cfg_lang}) does not match language code of requested blank language '{effective_lang}'."
+                ),
+            ));
+        }
+        if cfg_lang != effective_lang {
+            let normalized = String::from(effective_lang);
+            if let Some(ConfigValue::Section(nlp_sec)) = user_cfg.root_mut().get_mut("nlp") {
+                nlp_sec.insert("lang", ConfigValue::String(normalized));
+            }
+        }
+    }
 
     let mut nlp = spacy_language::blank_with_options(
         effective_lang,
@@ -451,5 +499,71 @@ fn parse_optional_usize(section: &ResolvedSection, key: &str) -> Result<Option<u
         Some(other) => Err(SpacyError::Config(format!(
             "[nlp.tokenizer] expected non-negative integer for '{key}', found {other:?}"
         ))),
+    }
+}
+
+#[cfg(all(test, feature = "lang-en"))]
+mod en_bridge_tests {
+    use super::*;
+    use spacy_language::language::AddPipeOptions;
+
+    #[test]
+    fn blank_en_and_eng_alias_use_native_tokenizer_and_match_spacy_rules_en() {
+        let mut sat_nlp = blank("en").unwrap();
+        let alias_nlp = blank("eng").unwrap();
+        let mut upstream_nlp = spacy_rules::blank("en").unwrap();
+
+        assert_eq!(sat_nlp.lang(), "en");
+        assert_eq!(alias_nlp.lang(), "en");
+        assert!(sat_nlp.default_tokenizer().is_some());
+        assert!(sat_nlp.tokenizer_as::<SegmenterDocTokenizer>().is_none());
+
+        sat_nlp
+            .add_pipe("sentencizer", AddPipeOptions::default())
+            .unwrap();
+        upstream_nlp
+            .add_pipe("sentencizer", AddPipeOptions::default())
+            .unwrap();
+
+        let text = "Dr. Smith couldn't wait! He left the U.S. at 9a.m. for London.";
+        let sat_doc = sat_nlp.call(text).unwrap();
+        let alias_doc = alias_nlp.call(text).unwrap();
+        let up_doc = upstream_nlp.call(text).unwrap();
+
+        assert_eq!(sat_doc.text(), text);
+        assert_eq!(alias_doc.text(), text);
+        assert_eq!(sat_doc.len(), up_doc.len());
+        assert_eq!(alias_doc.len(), up_doc.len());
+        assert_eq!(
+            sat_doc.sents().unwrap().len(),
+            up_doc.sents().unwrap().len()
+        );
+
+        let sat_tokens: Vec<&str> = sat_doc.iter().map(|t| t.text()).collect();
+        let up_tokens: Vec<&str> = up_doc.iter().map(|t| t.text()).collect();
+        assert_eq!(sat_tokens, up_tokens);
+
+        // Matching alias in user config normalizes to "en", whereas conflicting code returns E958.
+        let alias_cfg = Config::from_str("[nlp]\nlang = \"eng\"\n").unwrap();
+        let cfg_nlp = blank_with_options(
+            "en",
+            BlankOptions {
+                config: Some(alias_cfg),
+                ..BlankOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(cfg_nlp.lang(), "en");
+
+        let mismatch_cfg = Config::from_str("[nlp]\nlang = \"fr\"\n").unwrap();
+        let err = blank_with_options(
+            "en",
+            BlankOptions {
+                config: Some(mismatch_cfg),
+                ..BlankOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), Some("E958"));
     }
 }
