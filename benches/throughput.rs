@@ -1,0 +1,137 @@
+//! Dependency-free throughput benchmark (`harness = false`) reporting Words Per Second (`WPS`)
+//! and Documents Per Second (`DPS`) via `std::time::Instant`.
+
+#![deny(unsafe_code)]
+
+// DD:DQ-17 — Measure offline WPS and DPS throughput with std::time::Instant without external benchmark crates.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use spacy_core::parts_of_speech::Pos;
+use spacy_core::vocab::Vocab;
+use spacy_infra::error::Result;
+use spacy_language::tokenizer::DocTokenizer;
+use spacy_segmenters::{
+    EditSegment, NormalizedView, RawMorphemeSpan, RawSegmenter, SegmentationGranularity,
+    SegmenterDocTokenizer, SegmenterLimits,
+};
+
+struct BenchNormalizingSegmenter;
+
+impl RawSegmenter for BenchNormalizingSegmenter {
+    fn lang_code(&self) -> &str {
+        "xx"
+    }
+
+    fn normalize<'a>(&self, chunk: &'a str) -> Result<NormalizedView<'a>> {
+        if !chunk
+            .chars()
+            .any(|c| matches!(c, '\u{064B}'..='\u{065F}' | '\u{200C}' | '\u{FF10}'..='\u{FF5A}'))
+        {
+            return Ok(NormalizedView::identity(chunk));
+        }
+
+        let mut norm = String::with_capacity(chunk.len());
+        let mut edits = Vec::new();
+        for (orig_start, ch) in chunk.char_indices() {
+            let orig_end = orig_start + ch.len_utf8();
+            let n_start = norm.len();
+            if matches!(ch, '\u{064B}'..='\u{065F}') {
+                edits.push(EditSegment::new(orig_start..orig_end, n_start..n_start));
+            } else if ch == '\u{200C}' {
+                norm.push(' ');
+                edits.push(EditSegment::new(orig_start..orig_end, n_start..norm.len()));
+            } else if ('\u{FF21}'..='\u{FF3A}').contains(&ch) {
+                let folded = char::from_u32(u32::from(ch) - 0xFF21 + u32::from(b'A')).unwrap_or(ch);
+                norm.push(folded);
+                edits.push(EditSegment::new(orig_start..orig_end, n_start..norm.len()));
+            } else {
+                norm.push(ch);
+                edits.push(EditSegment::new(orig_start..orig_end, n_start..norm.len()));
+            }
+        }
+        NormalizedView::from_edits(chunk, norm, edits)
+    }
+
+    fn segment_normalized(
+        &self,
+        view: &NormalizedView<'_>,
+        _granularity: SegmentationGranularity,
+        _limits: &SegmenterLimits,
+    ) -> Result<Vec<RawMorphemeSpan>> {
+        let s = view.as_str();
+        let mut spans = Vec::new();
+        let mut start: Option<usize> = None;
+        for (idx, ch) in s.char_indices() {
+            if ch.is_whitespace() {
+                if let Some(st) = start.take() {
+                    spans.push(
+                        RawMorphemeSpan::new(view.project_to_original(st..idx)?, "WORD")
+                            .with_upos(Pos::Noun),
+                    );
+                }
+            } else if start.is_none() {
+                start = Some(idx);
+            }
+        }
+        if let Some(st) = start {
+            spans.push(
+                RawMorphemeSpan::new(view.project_to_original(st..s.len())?, "WORD")
+                    .with_upos(Pos::Noun),
+            );
+        }
+        Ok(spans)
+    }
+}
+
+const SAMPLE_DOCS: &[&str] = &[
+    "Pure safe Rust rule-based word and morpheme segmentation preserves exact UTF-8 byte offsets.",
+    "السَّلَامُ عَلَيْكُمْ می\u{200C}روم به کتاب\u{200C}خانه 東京\u{3000}ＡＩテスト 한국어 형태소 파이프라인",
+    "Lock-free immutable Arc double-array tries and integer lattice scorers ensure deterministic output.",
+];
+
+const WARMUP_ROUNDS: usize = 10;
+const BENCH_ROUNDS: usize = 200;
+
+fn main() {
+    let vocab = Arc::new(Vocab::new());
+    let tokenizer = SegmenterDocTokenizer::new(vocab, Arc::new(BenchNormalizingSegmenter));
+
+    for _ in 0..WARMUP_ROUNDS {
+        for &text in SAMPLE_DOCS {
+            if let Ok(doc) = tokenizer.tokenize(text) {
+                std::hint::black_box(doc.len());
+            }
+        }
+    }
+
+    let mut total_docs = 0usize;
+    let mut total_words = 0usize;
+    let started = Instant::now();
+
+    for _ in 0..BENCH_ROUNDS {
+        for &text in SAMPLE_DOCS {
+            match tokenizer.tokenize(text) {
+                Ok(doc) => {
+                    total_docs += 1;
+                    total_words += doc.len();
+                }
+                Err(err) => {
+                    eprintln!("benchmark tokenization failed: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
+
+    let elapsed = started.elapsed();
+    let secs = elapsed.as_secs_f64().max(1e-9);
+    let dps = (total_docs as f64) / secs;
+    let wps = (total_words as f64) / secs;
+
+    println!(
+        "spacy-resf-segmenters throughput: docs={total_docs}, tokens={total_words}, elapsed_ms={:.2}, DPS={dps:.1}, WPS={wps:.1}",
+        secs * 1000.0
+    );
+}

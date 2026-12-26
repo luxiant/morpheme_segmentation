@@ -1,0 +1,38 @@
+{
+  "register": "deferred",
+  "schema_version": "1.0",
+  "entries": [
+    {
+      "id": "O-1",
+      "title": "Arc 1 아키타입 A 공백·정규식·예외 규칙 팩 25개 언어 구현",
+      "reason": "Arc 0(0-1)은 공통 5단계 파이프라인 골격, 브리지, 오프라인 검증 하네스 구축에 집중하며 개별 언어 규칙 팩 추출과 구현은 Arc 1 범위로 분리되어 있다.",
+      "reopen_trigger": "Arc 1(1-1) 개막 시",
+      "state": "살아 있음",
+      "source": "0-1 (2026-12-27)"
+    },
+    {
+      "id": "O-2",
+      "title": "Arc 2 아키타입 C 비공백·음절 결합 Trie-DAG 엔진 및 3개 언어(th, zh, vi) 구현",
+      "reason": "아키타입 C 전용 Double-Array Trie 탐색기, 태국어 TCC 상태기계, 중국어 DAG DP, 베트남어 클린룸 SCRDR 트리 구현은 Arc 2 범위로 분리되어 있다.",
+      "reopen_trigger": "Arc 2 개막 시",
+      "state": "살아 있음",
+      "source": "0-1 (2026-12-27)"
+    },
+    {
+      "id": "O-3",
+      "title": "Arc 3 아키타입 B 교착어·접사/FST 엔진 및 9개 언어(id/ms, tl, fa, ur, he, ar, tr, fi, hu) 구현",
+      "reason": "아키타입 B 전용 접사 박리 상태기계, 셈어군 클리틱 호환성 엔진, 순수 Rust FST 런타임 및 외부 FST 로더 구현은 Arc 3 범위로 분리되어 있다.",
+      "reopen_trigger": "Arc 3 개막 시",
+      "state": "살아 있음",
+      "source": "0-1 (2026-12-27)"
+    },
+    {
+      "id": "O-4",
+      "title": "Arc 4 아키타입 D 한국어·일본어(ko, ja) 형태소 격자 엔진 구현",
+      "reason": "한국어 자모·불규칙 활용·Okt/mecab-ko 격자 및 일본어 Sudachi/JUMAN 격자·StaticMatrixScorer 구현은 Arc 4 범위로 분리되어 있다.",
+      "reopen_trigger": "Arc 4 개막 시",
+      "state": "살아 있음",
+      "source": "0-1 (2026-12-27)"
+    }
+  ]
+}

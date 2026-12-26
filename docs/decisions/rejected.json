@@ -1,0 +1,30 @@
+{
+  "register": "rejected",
+  "schema_version": "1.0",
+  "entries": [
+    {
+      "id": "rej:copyleft-crate-license",
+      "title": "크레이트 배포 라이선스로 LGPL 또는 GPL 채택",
+      "reason": "Rust의 기본 정적 링킹 구조에서 LGPL과 GPL은 외부 상용 사용자에게 소스 공개 또는 오브젝트 재링킹 의무를 전파하여 도입 장벽을 만들며, AGPL-3.0 참조 자산(HebMorph)까지 포괄하지도 못하므로 기각한다.",
+      "source": "0-1 (2026-12-27)"
+    },
+    {
+      "id": "rej:copyleft-noncommercial-bundling",
+      "title": "카피레프트(AGPL/GPL/LGPL) 및 비상업·SA(CC BY-NC-SA/CC BY-SA) 자산의 직접 번들링",
+      "reason": "HebMorph(AGPL-3.0), PyArabic(GPL-3.0), emMorph(GPL-3.0 및 CC BY-NC-SA), Omorfi(GPL-3.0-only), VnCoreNLP/VLSP 2013, pymorphy3 외부 사전(CC BY-SA), PyThaiNLP 위키백과 코퍼스(CC BY-SA)를 크레이트에 직접 내장하면 Apache-2.0 배포 라이선스와 충돌하므로 영구 기각한다.",
+      "source": "0-1 (2026-12-27)"
+    },
+    {
+      "id": "rej:neural-and-dynamic-ml",
+      "title": "신경망 모델 추론, 런타임 학습기(L-BFGS 등) 및 비결정적 확률 분절기 편입",
+      "reason": "본 크레이트는 외부 ML 런타임과 신경망 가중치 없이 순수 규칙·사전·정적 정수 테이블만으로 결정론적 분절을 제공하는 것이 핵심 불변식(F-2)이므로, 신경망 토크나이저와 C++ 학습기(mecab-ko lbfgs 등) 편입을 영구 기각한다.",
+      "source": "0-1 (2026-12-27)"
+    },
+    {
+      "id": "rej:unsafe-mmap-loader",
+      "title": "unsafe 메모리 매핑(mmap) 기반 외부 사전·FST 로딩",
+      "reason": "파일 메모리 매핑은 외부 파일 변경에 따른 미정의 동작(UB) 위험이 있어 unsafe 코드를 요구하므로, #![deny(unsafe_code)] 불변식(F-4)을 유지하기 위해 mmap 방식을 기각하고 BoundedResourceLoader 기반 불변 Arc 버퍼 적재만 허용한다.",
+      "source": "0-1 (2026-12-27)"
+    }
+  ]
+}

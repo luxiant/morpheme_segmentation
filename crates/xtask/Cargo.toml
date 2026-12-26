@@ -1,0 +1,14 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+publish = false
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+description = "Internal workspace ledger validator and six-stage CI runner for spacy-resf-segmenters."
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"

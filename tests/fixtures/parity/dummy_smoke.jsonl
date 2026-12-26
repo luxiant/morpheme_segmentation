@@ -1,0 +1,6 @@
+{"input":"Hello, world!","expected_tokens":["Hello",",","world","!"],"expected_spaces":[false,true,false,false],"expected_lemmas":["hello",",","world","!"],"upstream_version":"dummy-normalizer-0.1.0"}
+{"input":"ㅋㅋㅋㅋ 안녕!","expected_tokens":["ㅋㅋㅋㅋ","안녕","!"],"expected_spaces":[true,false,false],"expected_lemmas":["ㅋㅋ","안녕","!"],"upstream_version":"dummy-normalizer-0.1.0"}
+{"input":"السَّلَامُ عَلَيْكُمْ","expected_tokens":["السَّلَامُ","عَلَيْكُمْ"],"expected_spaces":[true,false],"expected_lemmas":["السلام","عليكم"],"upstream_version":"dummy-normalizer-0.1.0"}
+{"input":"می\u200cروم","expected_tokens":["می","\u200c","روم"],"expected_spaces":[false,false,false],"expected_lemmas":["می","","روم"],"upstream_version":"dummy-normalizer-0.1.0"}
+{"input":"ＡＩ\u3000２０２６!","expected_tokens":["ＡＩ","\u3000","２０２６","!"],"expected_spaces":[false,false,false,false],"expected_lemmas":["ai","","2026","!"],"upstream_version":"dummy-normalizer-0.1.0"}
+{"input":"  Rust  ","expected_tokens":["  ","Rust","  "],"expected_spaces":[false,false,false],"expected_lemmas":["","rust",""],"upstream_version":"dummy-normalizer-0.1.0"}
