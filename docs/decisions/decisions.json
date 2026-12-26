@@ -193,6 +193,14 @@
       "basis": "Python 런타임이 없는 순수 오프라인 Rust 테스트 환경에서도 각 언어의 축약어·접어·약어·구두점 분절 정확성과 파이프라인 호환성을 결정론적으로 검증하기 위함이다.",
       "source": "1-1 (2026-12-27)",
       "status": "active"
+    },
+    {
+      "id": "DQ-25",
+      "title": "1-1 STOP-0 실측 기반 서유럽 규칙 팩·어휘 속성 및 선검증 경계 세칙",
+      "statement": "DQ-21, DQ-22, DQ-23의 구현 세칙을 다음과 같이 확정한다. 첫째, 프랑스어(fr) token_match는 regex-automata 기본 10 MiB NFA 상한 초과와 1.45 MB 중복 컴파일을 방지하기 위해 수용 정규언어가 100% 동치인 5군 분배법칙 인수분해 형태(23,341 유니코드 스칼라 문자, 24,180 UTF-8 바이트, 대형 문자 클래스 8개, (?iu) 플래그 유지)로 수록하며, nb·ro의 list_icons() 리터럴 \\u00B0 제거, ca·es·nl의 list_units()에서 % 제외 후 merge_chars 결합, de·nb 접미 마침표의 0-9 제외, sv 콜론 중접의 ALPHA_UPPER 한정, da(i.) 및 sv(i., m.)의 BASE_EXCEPTIONS 2토큰 분리 덮어쓰기, ro의 _make_ro_variants 발음부호 전개를 정적 규칙 테이블에 반영한다. 둘째, RulePackSpec에 선택적 함수 포인터 슬롯 like_num: Option<fn(&str) -> bool>을 포함하여 서유럽 8개 언어(es, fr, pt, ca, ro, nl, da, sv)의 AttrId::LikeNum 게터를 원본 lex_attrs.py와 동일하게 바인딩한다. 셋째, spacy-resf v1.0.0 실물 API에 정합하도록 RulePackSpec::into_defaults와 RulePackLanguageSpec::try_new에서 정규식 컴파일, 특수 예외(E997/E031/E1005), LexAttrGetters 바인딩을 선검증해 Result로 전파하며, 언어 코드 설정은 LanguageDefaults::base() 후 defaults.lang과 config의 nlp.lang 갱신으로, Language 생성은 Language::new·Language::from_defaults_with_vocab·spacy_language::blank_with_options로, 영어(en) 위임은 spacy_rules::EnLanguage 및 spacy_rules::builtin_language_spec(\"en\")으로 연결한다.",
+      "basis": "1-1 STOP-0에서 실측한 spaCy v3.8.21 서유럽 11개 언어 규칙, fancy-regex 0.21.0 NFA 크기 제약, 그리고 spacy-resf v1.0.0 공개 API 시그니처와 구현 코드가 빈틈없이 일치하도록 보증하기 위함이다.",
+      "source": "1-1 (2026-12-27)",
+      "status": "active"
     }
   ]
 }
