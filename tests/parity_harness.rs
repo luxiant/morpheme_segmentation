@@ -19,7 +19,8 @@ use spacy_segmenters::SegmenterDocTokenizer;
 
 // DD:DQ-17 — Load offline JSONL parity fixtures and report exact byte-offset diffs on mismatch.
 // DD:DQ-22 — Verify delegated English blank pipeline matches upstream spacy-resf-rules tokenization.
-// DD:DQ-24 — Verify all 12 active Archetype A languages against offline spaCy v3.8.21 JSONL parity fixtures.
+// DD:DQ-24 — Verify Western European Archetype A languages against offline spaCy v3.8.21 JSONL parity fixtures.
+// DD:DQ-30 — Verify all 25 Archetype A languages (including 13 Slavic, Baltic, Greek, Latin, and Bengali packs) against offline JSONL parity fixtures.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParityFixture {
@@ -342,4 +343,82 @@ fn parity_nb_matches_upstream_spacy_fixtures() {
 #[test]
 fn parity_sv_matches_upstream_spacy_fixtures() {
     run_language_parity_suite("sv", 20);
+}
+
+#[cfg(feature = "lang-pl")]
+#[test]
+fn parity_pl_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("pl", 20);
+}
+
+#[cfg(feature = "lang-cs")]
+#[test]
+fn parity_cs_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("cs", 20);
+}
+
+#[cfg(feature = "lang-sk")]
+#[test]
+fn parity_sk_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("sk", 20);
+}
+
+#[cfg(feature = "lang-hr")]
+#[test]
+fn parity_hr_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("hr", 20);
+}
+
+#[cfg(feature = "lang-sl")]
+#[test]
+fn parity_sl_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("sl", 20);
+}
+
+#[cfg(feature = "lang-ru")]
+#[test]
+fn parity_ru_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("ru", 20);
+}
+
+#[cfg(feature = "lang-uk")]
+#[test]
+fn parity_uk_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("uk", 20);
+}
+
+#[cfg(feature = "lang-bg")]
+#[test]
+fn parity_bg_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("bg", 20);
+}
+
+#[cfg(feature = "lang-mk")]
+#[test]
+fn parity_mk_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("mk", 20);
+}
+
+#[cfg(feature = "lang-lt")]
+#[test]
+fn parity_lt_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("lt", 20);
+}
+
+#[cfg(feature = "lang-el")]
+#[test]
+fn parity_el_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("el", 20);
+}
+
+#[cfg(feature = "lang-la")]
+#[test]
+fn parity_la_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("la", 20);
+}
+
+#[cfg(feature = "lang-bn")]
+#[test]
+fn parity_bn_matches_upstream_spacy_fixtures() {
+    run_language_parity_suite("bn", 20);
 }

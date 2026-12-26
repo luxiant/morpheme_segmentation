@@ -4,21 +4,32 @@
 //! and registers `"spacy_segmenters.SegmenterTokenizer.v1"` under `"tokenizers"` in an explicit
 //! `spacy_infra::registry::RegistryHub` without global mutable singletons.
 
+use std::fmt;
 use std::sync::Arc;
 
+#[cfg(feature = "archetype-a")]
+use spacy_core::tokens::token::Token;
 use spacy_core::vocab::Vocab;
 use spacy_infra::config::{Config, ConfigSection, ConfigValue, ResolvedSection};
 use spacy_infra::error::{Result, SpacyError};
 use spacy_infra::registry::{FactoryOutput, RegistryHub};
 use spacy_language::defaults::{LanguageDefaults, LanguageSpec};
 use spacy_language::lang::LanguageRegistry;
+#[cfg(feature = "archetype-a")]
+use spacy_language::language::PipePosition;
 use spacy_language::language::{DocTokenizerFactory, Language, LanguageMeta};
 use spacy_language::pipeline::FactoryRegistry;
+#[cfg(feature = "archetype-a")]
+use spacy_language::pipeline::{FactoryMeta, FunctionPipe};
 use spacy_language::tokenizer::DocTokenizer;
 use spacy_rules::{builtin_factory_registry, resolve_lang_alias};
 
 use crate::bridge::extensions::register_morpheme_extensions;
+#[cfg(feature = "archetype-a")]
+use crate::bridge::extensions::{MORPHEMES_EXTENSION_NAME, annotate_doc_with_paradigm_analyzer};
 use crate::bridge::tokenizer::SegmenterDocTokenizer;
+#[cfg(feature = "archetype-a")]
+use crate::engines::rule_pack::MorphParadigmAnalyzer;
 use crate::engines::{EngineArchetype, RawSegmenter, SegmentationGranularity};
 use crate::langs::{
     LANGUAGE_CATALOG, create_language_spec, create_raw_segmenter, lookup_catalog_entry,
@@ -27,9 +38,10 @@ use crate::limits::SegmenterLimits;
 
 // DD:DQ-13 — Propagate E048 for disabled/unknown language codes and Unimplemented { deferred_id } for deferred packs.
 // DD:DQ-14 — Provide register_segmenter_languages, register_segmenter_registries, blank, and blank_with_options.
-// DD:DQ-19 — Activate implemented 1-1 Archetype A languages while preserving O-1 deferred errors on remaining packs.
+// DD:DQ-26 — Register all 25 active Archetype A LanguageSpec implementations directly without O-1 fallback.
 // DD:DQ-22 — Delegate enabled lang-en directly to spacy-resf-rules EnLanguage without rule duplication.
 // DD:DQ-23 — Register active Archetype A LanguageSpec instances directly for native spacy-resf-language Tokenizer use.
+// DD:DQ-28 — Accept optional Arc<dyn MorphParadigmAnalyzer> on BlankOptions and wire post-tokenization annotation.
 
 /// Canonical `@tokenizers` factory identifier registered in [`RegistryHub`].
 pub const SEGMENTER_TOKENIZER_FACTORY: &str = "spacy_segmenters.SegmenterTokenizer.v1";
@@ -160,7 +172,7 @@ fn build_segmenter_tokenizer_factory(section: &ResolvedSection) -> Result<Factor
 }
 
 /// Options configuring [`blank_with_options`] and [`language_with_segmenter`].
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct BlankOptions<'a> {
     /// Optional pre-existing shared [`Vocab`] (`E150` if language conflicts).
     pub vocab: Option<Arc<Vocab>>,
@@ -174,12 +186,36 @@ pub struct BlankOptions<'a> {
     pub limits: SegmenterLimits,
     /// When `true`, automatically registers `Token._.morphemes` on the pipeline's [`Vocab`].
     pub register_extensions: bool,
+    /// Optional morphological paradigm analyzer projecting candidates into `Token._.morphemes`.
+    #[cfg(feature = "archetype-a")]
+    pub paradigm_analyzer: Option<Arc<dyn MorphParadigmAnalyzer>>,
     /// Optional caller-managed [`LanguageRegistry`].
     pub lang_registry: Option<&'a LanguageRegistry>,
     /// Optional caller-managed [`FactoryRegistry`] (defaults to `spacy-rules` built-in factories).
     pub factory_registry: Option<&'a FactoryRegistry>,
     /// Optional caller-managed [`RegistryHub`].
     pub registry_hub: Option<&'a RegistryHub>,
+}
+
+impl fmt::Debug for BlankOptions<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut s = f.debug_struct("BlankOptions");
+        s.field("vocab", &self.vocab)
+            .field("config", &self.config)
+            .field("meta", &self.meta)
+            .field("granularity", &self.granularity)
+            .field("limits", &self.limits)
+            .field("register_extensions", &self.register_extensions);
+        #[cfg(feature = "archetype-a")]
+        {
+            let analyzer_lang = self.paradigm_analyzer.as_ref().map(|a| a.lang_code());
+            s.field("paradigm_analyzer_lang", &analyzer_lang);
+        }
+        s.field("lang_registry", &self.lang_registry)
+            .field("factory_registry", &self.factory_registry)
+            .field("registry_hub", &self.registry_hub)
+            .finish()
+    }
 }
 
 impl<'a> BlankOptions<'a> {
@@ -207,6 +243,15 @@ impl<'a> BlankOptions<'a> {
     #[must_use]
     pub const fn with_register_extensions(mut self, register_extensions: bool) -> Self {
         self.register_extensions = register_extensions;
+        self
+    }
+
+    /// Attaches an optional [`MorphParadigmAnalyzer`] that populates `Token._.morphemes`
+    /// during pipeline execution.
+    #[cfg(feature = "archetype-a")]
+    #[must_use]
+    pub fn with_paradigm_analyzer(mut self, analyzer: Arc<dyn MorphParadigmAnalyzer>) -> Self {
+        self.paradigm_analyzer = Some(analyzer);
         self
     }
 }
@@ -354,7 +399,39 @@ pub fn blank_with_options(lang: &str, mut options: BlankOptions<'_>) -> Result<L
         register_morpheme_extensions(nlp.vocab(), false)?;
     }
 
+    #[cfg(feature = "archetype-a")]
+    if let Some(analyzer) = options.paradigm_analyzer {
+        attach_paradigm_analyzer_pipe(&mut nlp, analyzer)?;
+    }
+
     Ok(nlp)
+}
+
+#[cfg(feature = "archetype-a")]
+fn attach_paradigm_analyzer_pipe(
+    nlp: &mut Language,
+    analyzer: Arc<dyn MorphParadigmAnalyzer>,
+) -> Result<()> {
+    let analyzer_lang = analyzer.lang_code();
+    if !analyzer_lang.is_empty() && analyzer_lang != nlp.lang() {
+        return Err(SpacyError::InvalidInput(format!(
+            "paradigm analyzer language '{analyzer_lang}' does not match pipeline language '{}'",
+            nlp.lang()
+        )));
+    }
+    if !Token::has_extension(nlp.vocab(), MORPHEMES_EXTENSION_NAME)? {
+        register_morpheme_extensions(nlp.vocab(), false)?;
+    }
+    let pipe = FunctionPipe::new("morph_paradigm_analyzer", move |doc| {
+        annotate_doc_with_paradigm_analyzer(doc, analyzer.as_ref())
+    });
+    let meta = FactoryMeta::new("morph_paradigm_analyzer").with_assigns(["token._.morphemes"]);
+    nlp.add_pipe_instance(
+        "morph_paradigm_analyzer",
+        Box::new(pipe),
+        meta,
+        PipePosition::Last,
+    )
 }
 
 struct CustomDirectLanguageSpec {
@@ -440,6 +517,12 @@ pub fn language_with_segmenter(
     );
     nlp.set_doc_tokenizer(Box::new(tokenizer));
     sync_segmenter_tokenizer_config(&mut nlp, lang, granularity)?;
+
+    #[cfg(feature = "archetype-a")]
+    if let Some(analyzer) = options.paradigm_analyzer {
+        attach_paradigm_analyzer_pipe(&mut nlp, analyzer)?;
+    }
+
     Ok(nlp)
 }
 
@@ -565,5 +648,64 @@ mod en_bridge_tests {
         )
         .unwrap_err();
         assert_eq!(err.code(), Some("E958"));
+    }
+
+    struct DummyEnParadigmAnalyzer {
+        code: &'static str,
+    }
+
+    impl MorphParadigmAnalyzer for DummyEnParadigmAnalyzer {
+        fn lang_code(&self) -> &'static str {
+            self.code
+        }
+
+        fn analyze_token(
+            &self,
+            surface: &str,
+            _left_context: Option<&str>,
+            _right_context: Option<&str>,
+        ) -> Result<Vec<crate::engines::rule_pack::MorphParadigmCandidate>> {
+            if surface == "leaves" {
+                Ok(vec![
+                    crate::engines::rule_pack::MorphParadigmCandidate::new(
+                        "leave",
+                        Some(spacy_core::Pos::Verb),
+                        900,
+                        "dummy:en_verb",
+                    ),
+                    crate::engines::rule_pack::MorphParadigmCandidate::new(
+                        "leaf",
+                        Some(spacy_core::Pos::Noun),
+                        800,
+                        "dummy:en_noun",
+                    ),
+                ])
+            } else {
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    #[test]
+    fn blank_with_options_runs_attached_paradigm_analyzer_and_rejects_lang_mismatch() {
+        let nlp = blank_with_options(
+            "en",
+            BlankOptions::new()
+                .with_register_extensions(true)
+                .with_paradigm_analyzer(Arc::new(DummyEnParadigmAnalyzer { code: "en" })),
+        )
+        .unwrap();
+        let doc = nlp.call("She leaves.").unwrap();
+        let records = crate::bridge::extensions::get_token_morphemes(doc.get(1).unwrap()).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].lemma.as_deref(), Some("leave"));
+        assert_eq!(records[1].lemma.as_deref(), Some("leaf"));
+
+        let bad = blank_with_options(
+            "en",
+            BlankOptions::new()
+                .with_paradigm_analyzer(Arc::new(DummyEnParadigmAnalyzer { code: "ru" })),
+        );
+        assert!(matches!(bad, Err(SpacyError::InvalidInput(_))));
     }
 }

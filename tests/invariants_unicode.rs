@@ -18,7 +18,9 @@ use spacy_segmenters::{
 // DD:DQ-10 — Exercise Stage 0-4 pipeline including Cow::Borrowed fast path and Pos::Space emission.
 // DD:DQ-17 — Run offline Unicode and input-bound invariant tests using a deterministic dummy normalizer.
 // DD:DQ-21 — Verify lossless UTF-8 reconstruction across Western European diacritics, apostrophes, colons, and emojis.
-// DD:DQ-24 — Verify Doc::text() == input and non-empty token invariants across all enabled Archetype A languages.
+// DD:DQ-24 — Verify Doc::text() == input and non-empty token invariants across enabled Western European languages.
+// DD:DQ-29 — Verify lossless reconstruction across Greek polytonic, Latin optional enclitic splits, and Bengali NormalizedView edits.
+// DD:DQ-30 — Verify Doc::text() == input and non-empty token invariants across all 25 Archetype A languages.
 
 #[test]
 fn empty_and_whitespace_only_inputs_preserve_exact_text() {
@@ -127,6 +129,9 @@ fn enabled_archetype_a_languages_preserve_lossless_unicode_text_and_non_empty_to
         "   \t\r\n  ",
         "   Leading and   consecutive\nnewlines\tand\u{3000}ideographic spaces.  ",
         "«L'home d'aujourd'hui» — 20°C, 25%, col·legi, ș.a.m.d., Ärzt:in, 13. mai, EU:s 🦀👨‍👩‍👧‍👦\r\n\tfin!",
+        "Рекоменду\u{0301}я и. о. т. д. яйца\u{0300} 100%; BTC-jev 10. decembra, žemiausią n-tosios ?!",
+        "μῆνιν ἄειδε, θεά, Πηληϊάδεω Ἀχιλῆος· 500χλμ. Senatus populusque Romanus nobiscum Kal. Ian.",
+        "ডঃ খালেদ বললেন ঢাকায় ৩৫ ডিগ্রি সে.। কাঁঠাল-এর ৩*৩=৬?",
     ];
 
     for entry in LANGUAGE_CATALOG {
@@ -150,4 +155,131 @@ fn enabled_archetype_a_languages_preserve_lossless_unicode_text_and_non_empty_to
             }
         }
     }
+}
+
+#[cfg(feature = "lang-la")]
+#[test]
+fn latin_optional_enclitic_segmentation_preserves_lossless_doc_and_protects_exceptions() {
+    use spacy_segmenters::{
+        LatinEncliticOptions, NormalizedView, build_lossless_doc, segment_latin_enclitic_spans,
+        split_latin_enclitic,
+    };
+
+    // Baseline spaCy Latin pipeline keeps enclitics attached while splitting -cum contractions.
+    let nlp = blank("la").unwrap();
+    let baseline_input = "Senatus populusque Romanus nobiscum.";
+    let baseline_doc = nlp.call(baseline_input).unwrap();
+    assert_eq!(baseline_doc.text(), baseline_input);
+    let baseline_tokens: Vec<&str> = baseline_doc.iter().map(|t| t.text()).collect();
+    assert_eq!(
+        baseline_tokens,
+        vec!["Senatus", "populusque", "Romanus", "nobis", "cum", "."]
+    );
+
+    // Optional clean-room enclitic splitter splits -que/-ne/-ve and protects exception forms.
+    let opts = LatinEncliticOptions::new().with_extra_exception("Galliaque");
+    assert_eq!(
+        split_latin_enclitic("populusque", &opts),
+        Some(("populus", "que"))
+    );
+    assert_eq!(
+        split_latin_enclitic("POPVLVSQVE", &opts),
+        Some(("POPVLVS", "QVE"))
+    );
+    assert_eq!(
+        split_latin_enclitic("videsne", &opts),
+        Some(("vides", "ne"))
+    );
+    assert_eq!(split_latin_enclitic("plusve", &opts), Some(("plus", "ve")));
+    assert_eq!(split_latin_enclitic("plusue", &opts), Some(("plus", "ue")));
+    assert_eq!(split_latin_enclitic("galliaqve", &opts), None);
+
+    for protected in [
+        "neque", "atque", "ATQVE", "ubique", "vbique", "itaque", "plerique", "quisque", "quaeque",
+        "quodque", "undique", "utique", "vtiqve", "sine", "bene", "paene", "sane", "ve", "VE",
+        "ue",
+    ] {
+        assert_eq!(
+            split_latin_enclitic(protected, &opts),
+            None,
+            "expected {protected} to remain unsplit"
+        );
+    }
+
+    let raw = "  Senatus populusque Romanus,\r\n\tatque ubique videsne plusve?! ";
+    let view = NormalizedView::identity(raw);
+    let spans = segment_latin_enclitic_spans(&view, &opts, &SegmenterLimits::default()).unwrap();
+    let doc = build_lossless_doc(Arc::new(Vocab::new()), raw, &spans).unwrap();
+    assert_eq!(doc.text(), raw);
+    for tok in doc.iter() {
+        assert!(!tok.text().is_empty());
+    }
+}
+
+#[cfg(feature = "lang-bn")]
+#[test]
+fn bengali_normalize_view_projects_abugida_edits_to_lossless_doc_without_moses_expansion() {
+    use spacy_segmenters::{
+        BengaliNormalizeOptions, RawMorphemeSpan, bn_normalize_view,
+        bn_normalize_view_with_options, build_lossless_doc,
+    };
+
+    let limits = SegmenterLimits::default();
+
+    // Unmodified Bengali text (including em-dash '—') takes zero-allocation Cow::Borrowed fast path.
+    let unmodified = "বাংলা — একটি মধুর ভাষা।";
+    let fast_view = bn_normalize_view(unmodified, &limits).unwrap();
+    assert!(!fast_view.is_modified());
+    assert_eq!(fast_view.as_str(), unmodified);
+
+    // Nukta decomposition, two-part dependent vowel composition, ZWNJ/ZWJ removal, NBSP folding,
+    // visarga normalization, and virama normalization preserve exact lossless original text.
+    let raw = "  ড়\u{200C}ঢ়\u{200D}য়\u{00A0}ক\u{09C7}\u{09BE}ক\u{09C7}\u{09D7} ড: গান|\u{09E5}\r\n";
+    let view = bn_normalize_view(raw, &limits).unwrap();
+    assert!(view.is_modified());
+    assert_eq!(
+        view.as_str(),
+        "  ড\u{09BC}ঢ\u{09BC}য\u{09BC} কোকৌ ডঃ গান।॥\r\n"
+    );
+
+    let mut spans = Vec::new();
+    let norm = view.as_str();
+    let mut start = None;
+    for (idx, ch) in norm.char_indices() {
+        if ch.is_whitespace() {
+            if let Some(s) = start.take() {
+                spans.push(RawMorphemeSpan::new(
+                    view.project_to_original(s..idx).unwrap(),
+                    "BN_NORM",
+                ));
+            }
+        } else if start.is_none() {
+            start = Some(idx);
+        }
+    }
+    if let Some(s) = start {
+        spans.push(RawMorphemeSpan::new(
+            view.project_to_original(s..norm.len()).unwrap(),
+            "BN_NORM",
+        ));
+    }
+
+    let doc = build_lossless_doc(Arc::new(Vocab::new()), raw, &spans).unwrap();
+    assert_eq!(doc.text(), raw);
+    for tok in doc.iter() {
+        assert!(!tok.text().is_empty());
+    }
+
+    // Optional nukta stripping also projects back to exact original UTF-8 spans.
+    let nukta_stripped = bn_normalize_view_with_options(
+        raw,
+        &BengaliNormalizeOptions::new().with_remove_nuktas(true),
+        &limits,
+    )
+    .unwrap();
+    assert_eq!(nukta_stripped.as_str(), "  ডঢয কোকৌ ডঃ গান।॥\r\n");
+    let first_orig = nukta_stripped
+        .project_to_original(2..2 + "ডঢয".len())
+        .unwrap();
+    assert_eq!(&raw[first_orig], "ড়\u{200C}ঢ়\u{200D}য়");
 }

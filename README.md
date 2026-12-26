@@ -39,11 +39,11 @@ The default build compiles pure-Rust core infrastructure alongside the Archetype
 | --- | --- | --- | --- |
 | `default` | Yes | Enables `archetype-a` and `bundled-dicts` | Core `spacy-resf-*` crates only |
 | `bundled-dicts` | Yes | Permits embedded permissive lexicons (capped at 2 MiB uncompressed per language) | None |
-| `archetype-a` | Yes | Whitespace, regex affix, and exception rule-pack compiler (`RulePackSpec`, `RulePackLanguageSpec`) | None |
+| `archetype-a` | Yes | Whitespace, regex affix, and exception rule-pack compiler (`RulePackSpec`, `RulePackLanguageSpec`, `MorphParadigmAnalyzer`) across 25 languages | None |
 | `archetype-b` | No | Agglutinative affix-stripping, clitic compatibility, and pure-Rust FST contracts (9 language groups) | None |
 | `archetype-c` | No | Double-Array Trie DAG and clean-room SCRDR syllable tree contracts (3 languages) | None |
 | `archetype-d` | No | Candidate morpheme lattice and `i64` heuristic/matrix Viterbi scorer contracts (`ko`, `ja`) | None |
-| `lang-<iso>` | No | Enables a specific ISO language gate (`lang-en`, `lang-fr`, `lang-de`, `lang-ko`, `lang-ms` -> `lang-id`, etc.) | Enables matching `archetype-*` |
+| `lang-<iso>` | No | Enables a specific ISO language gate (`lang-en`, `lang-fr`, `lang-ru`, `lang-la`, `lang-bn`, `lang-ms` -> `lang-id`, etc.) | Enables matching `archetype-*` |
 | `all-languages` | No | Enables all 40 `lang-*` flags across all 39 language groups | Core `spacy-resf-*` crates only |
 
 ## Quick Start
@@ -133,8 +133,8 @@ spacy-resf-segmenters (src/lib.rs)
 
 | Category | Items |
 | --- | --- |
-| Supported | Active rule-pack tokenizers for 12 languages (`en`, `es`, `fr`, `it`, `pt`, `ca`, `ro`, `de`, `nl`, `da`, `nb`, `sv`) via `blank("<iso>")` and `LanguageRegistry`, `RulePackSpec` / `RulePackLanguageSpec` static rule compiler, five-stage lossless segmentation pipeline (`ScriptChunker`, `NormalizedView`, `RawSegmenter`, `build_lossless_doc`), `SafeDoubleArrayTrie`, `FstRuntime`, `BoundedResourceLoader`, `SegmenterDocTokenizer`, `Token._.morphemes` extension (`E090` collision check), and offline JSONL parity and throughput harnesses |
-| Deferred | Remaining 13 whitespace/affix rule-pack languages (`bg`, `bn`, `cs`, `el`, `hr`, `la`, `lt`, `mk`, `pl`, `ru`, `sk`, `sl`, `uk`) alongside agglutinative/FST, unspaced/syllable graph, and Korean/Japanese morphological lattice packs (28 cataloged ISO codes total, returning `SpacyError::Unimplemented` when feature-enabled or domain error `E048` when feature-disabled, without silent whitespace fallback) |
+| Supported | Active rule-pack tokenizers for all 25 whitespace, affix, and exception rule-pack languages (`bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`, `fr`, `hr`, `it`, `la`, `lt`, `mk`, `nb`, `nl`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`, `uk`) via `blank("<iso>")` and `LanguageRegistry`; `RulePackSpec` / `RulePackLanguageSpec` static rule compiler (`BasePunctuationPreset`, base-exception filtering, `LIKE_NUM` and `IS_CURRENCY` lexical attributes); pluggable `MorphParadigmAnalyzer` candidate projection onto `Token._.morphemes`; optional Classical Latin enclitic splitting (`LatinEncliticOptions`) and non-destructive Bengali abugida normalization (`bn_normalize_view`); five-stage lossless segmentation pipeline (`ScriptChunker`, `NormalizedView`, `RawSegmenter`, `build_lossless_doc`); `SafeDoubleArrayTrie`, `FstRuntime`, `BoundedResourceLoader`, `SegmenterDocTokenizer`, and offline JSONL parity and throughput harnesses |
+| Deferred | Remaining 14 language groups (15 cataloged ISO codes: `ar`, `fa`, `fi`, `he`, `hu`, `id`/`ms`, `ja`, `ko`, `th`, `tl`, `tr`, `ur`, `vi`, `zh`) covering agglutinative/FST, unspaced/syllable graph, and Korean/Japanese morphological lattice packs (returning `SpacyError::Unimplemented` when feature-enabled or domain error `E048` when feature-disabled, without silent whitespace fallback) |
 | Not Supported | Neural network tokenizers, runtime parameter training (`L-BFGS`), `unsafe` memory-mapped (`mmap`) resource loaders, and bundled copyleft (`AGPL`/`GPL`/`LGPL`) or non-commercial/share-alike (`CC BY-NC-SA`/`CC BY-SA`) dictionaries |
 
 Run the canonical six-stage workspace verification suite, single-language feature checks, and throughput benchmark locally:

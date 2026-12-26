@@ -1,5 +1,5 @@
 //! End-to-end `spacy-resf` pipeline integration, `DocBin` round-trip, multi-thread determinism,
-//! `Token._.morphemes` extension (`E090`), and deferred (`O-1`..`O-4`) / disabled (`E048`) tests.
+//! `Token._.morphemes` extension, and deferred or feature-disabled language error tests.
 
 mod common;
 
@@ -17,21 +17,26 @@ use spacy_language::language::AddPipeOptions;
 use spacy_language::tokenizer::DocTokenizer;
 use spacy_rules::{Matcher, TokenPattern};
 use spacy_segmenters::{
-    BlankOptions, LANGUAGE_CATALOG, MorphemeRecord, SEGMENTER_TOKENIZER_FACTORY,
-    SegmentationGranularity, SegmenterDocTokenizer, SegmenterLimits, blank, create_raw_segmenter,
-    get_token_morphemes, language_with_segmenter, lookup_catalog_entry,
+    BlankOptions, EngineArchetype, LANGUAGE_CATALOG, MorphemeRecord, SEGMENTER_TOKENIZER_FACTORY,
+    SegmentationGranularity, SegmenterDocTokenizer, SegmenterLimits, blank, create_language_spec,
+    create_raw_segmenter, get_token_morphemes, language_with_segmenter, lookup_catalog_entry,
     register_morpheme_extensions, register_segmenter_languages, register_segmenter_registries,
     set_token_morphemes,
 };
 
 // DD:F-4 — Verify byte-identical multi-threaded inference and DocBin serialization across OS threads.
-// DD:DQ-13 — Verify explicit Unimplemented { deferred_id } (O-1..O-4) and E048 errors without internal marker leakage.
+// DD:DQ-13 — Verify explicit Unimplemented { deferred_id } (O-2..O-4) and E048 errors without internal marker leakage.
 // DD:DQ-14 — Verify Sentencizer/Matcher integration, RegistryHub registration, serializable branching, and E090.
 // DD:DQ-17 — Validate offline end-to-end pipeline determinism and extension round-trips.
-// DD:DQ-19 — Confirm 12 implemented Archetype A packs construct pipelines while 13 remaining packs preserve O-1.
+// DD:DQ-19 — Confirm implemented Archetype A packs construct native pipelines via blank and LanguageRegistry.
 // DD:DQ-22 — Confirm blank("en") matches upstream spacy-resf-rules en norms, stop words, and like_num flags.
 // DD:DQ-23 — Validate LIKE_NUM bindings, Sentencizer, and DocBin round-trips on compiled RulePackLanguageSpec languages.
-// DD:DQ-24 — Validate end-to-end Sentencizer and DocBin round-trips across all enabled Archetype A languages.
+// DD:DQ-24 — Validate end-to-end Sentencizer and DocBin round-trips across Western European Archetype A languages.
+// DD:DQ-26 — Confirm all 25 Archetype A languages are implemented with zero O-1 Unimplemented errors while O-2..O-4 remain active.
+// DD:DQ-27 — Validate LIKE_NUM and Slovenian IS_CURRENCY lexical attributes across Slavic and Baltic rule packs.
+// DD:DQ-28 — Validate deterministic MorphParadigmAnalyzer candidate projection onto Token._.morphemes for ru and uk Docs.
+// DD:DQ-29 — Validate Greek, Latin (including Roman numeral LIKE_NUM), and Bengali pipeline determinism.
+// DD:DQ-30 — Validate end-to-end Sentencizer and DocBin round-trips across all 25 Archetype A languages.
 
 #[test]
 fn pipeline_integrates_sentencizer_matcher_docbin_and_explain() {
@@ -234,7 +239,7 @@ fn tokenizer_serializability_branches_between_in_memory_and_external_modes() {
 }
 
 #[test]
-fn registries_deferred_o1_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
+fn registries_deferred_o2_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
     let mut hub = RegistryHub::new();
     register_segmenter_registries(&mut hub).unwrap();
     assert!(hub.contains("tokenizers", SEGMENTER_TOKENIZER_FACTORY));
@@ -256,8 +261,8 @@ fn registries_deferred_o1_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
         assert!(!err2.to_string().contains("DD:"));
     }
 
-    // Verify O-1, O-2, O-3, and O-4 deferred errors directly on representative deferred catalog entries.
-    for (iso, expected_deferred) in [("pl", "O-1"), ("th", "O-2"), ("tr", "O-3"), ("ko", "O-4")] {
+    // Verify remaining O-2, O-3, and O-4 deferred errors directly on representative deferred catalog entries.
+    for (iso, expected_deferred) in [("th", "O-2"), ("tr", "O-3"), ("ko", "O-4")] {
         let entry = lookup_catalog_entry(iso).unwrap();
         assert!(!entry.is_implemented);
         assert_eq!(entry.deferred_id, expected_deferred);
@@ -320,44 +325,66 @@ fn registries_deferred_o1_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
 }
 
 #[test]
-fn remaining_13_archetype_a_languages_preserve_o1_deferred_contract() {
-    let remaining_o1 = [
-        "pl", "cs", "sk", "hr", "sl", "ru", "uk", "bg", "mk", "lt", "el", "la", "bn",
-    ];
-    assert_eq!(remaining_o1.len(), 13);
+fn all_25_archetype_a_languages_eliminate_o1_unimplemented_errors() {
+    let archetype_a_entries: Vec<_> = LANGUAGE_CATALOG
+        .iter()
+        .filter(|e| e.archetype == EngineArchetype::ArchetypeA)
+        .collect();
+    assert_eq!(archetype_a_entries.len(), 25);
 
-    for iso in remaining_o1 {
-        let entry = lookup_catalog_entry(iso).unwrap();
+    for entry in archetype_a_entries {
         assert!(
-            !entry.is_implemented,
-            "{iso} must remain deferred until 1-2"
+            entry.is_implemented,
+            "Archetype A language '{}' must be implemented",
+            entry.lang_code
         );
-        assert_eq!(entry.deferred_id, "O-1");
 
-        let direct_err = match entry.instantiate_enabled() {
-            Ok(_) => panic!("expected O-1 deferred error for {iso}"),
+        // Implemented Archetype A entries reject RawSegmenter instantiation with InvalidInput, never O-1.
+        let raw_inst_err = match entry.instantiate_enabled() {
+            Ok(_) => panic!(
+                "expected InvalidInput on RawSegmenter path for Archetype A '{}'",
+                entry.lang_code
+            ),
             Err(e) => e,
         };
-        assert!(matches!(
-            direct_err,
-            SpacyError::Unimplemented { deferred_id: "O-1" }
-        ));
-        assert!(!direct_err.to_string().contains("DD:"));
+        assert!(matches!(raw_inst_err, SpacyError::InvalidInput(_)));
+        assert!(!raw_inst_err.to_string().contains("DD:"));
 
-        let blank_err = blank(iso).unwrap_err();
         if entry.is_feature_enabled {
-            assert!(matches!(
-                blank_err,
-                SpacyError::Unimplemented { deferred_id: "O-1" }
-            ));
+            let spec = create_language_spec(entry.lang_code).unwrap();
+            assert_eq!(spec.lang_code(), entry.lang_code);
+
+            let nlp = blank(entry.lang_code).unwrap();
+            assert_eq!(nlp.lang(), entry.lang_code);
         } else {
+            let spec_err = match create_language_spec(entry.lang_code) {
+                Ok(_) => panic!(
+                    "expected E048 for disabled Archetype A '{}'",
+                    entry.lang_code
+                ),
+                Err(e) => e,
+            };
+            assert_eq!(spec_err.code(), Some("E048"));
+
+            let blank_err = blank(entry.lang_code).unwrap_err();
             assert_eq!(blank_err.code(), Some("E048"));
+        }
+    }
+
+    // Confirm zero remaining deferred entries anywhere in LANGUAGE_CATALOG carry O-1.
+    for entry in LANGUAGE_CATALOG {
+        if !entry.is_implemented {
+            assert_ne!(
+                entry.deferred_id, "O-1",
+                "deferred entry '{}' must not reference closed O-1",
+                entry.lang_code
+            );
         }
     }
 }
 
 #[test]
-fn active_archetype_a_languages_roundtrip_sentencizer_docbin_and_like_num() {
+fn active_archetype_a_languages_roundtrip_sentencizer_docbin_like_num_and_is_currency() {
     for entry in LANGUAGE_CATALOG {
         if entry.is_feature_enabled && entry.is_implemented {
             let mut nlp = blank(entry.lang_code).unwrap();
@@ -422,6 +449,61 @@ fn active_archetype_a_languages_roundtrip_sentencizer_docbin_and_like_num() {
             &["10", "1/2", "elva", "ELVA", "miljard"],
             &["hund", ","],
         ),
+        (
+            "pl",
+            &["10", "1/2", "jeden", "jedenaście", "tysiąc", "DWADZIEŚCIA"],
+            &["pies", ","],
+        ),
+        (
+            "cs",
+            &["10", "1/2", "jedna", "jedenáct", "tisíc", "DVA"],
+            &["pes", ","],
+        ),
+        (
+            "sk",
+            &["10", "1/2", "jeden", "jedenásť", "tisíc", "DVA"],
+            &["pes", ","],
+        ),
+        (
+            "sl",
+            &["10", "1/2", "štirinajst", "četrti", "milijon", "DESET"],
+            &["miza", ","],
+        ),
+        (
+            "ru",
+            &["10", "1/2", "один", "одиннадцать", "первый", "ДЕСЯТЬ"],
+            &["дом", ","],
+        ),
+        (
+            "uk",
+            &["10", "1/2", "один", "одинадцять", "тисяча", "мільйон"],
+            &["ОДИН", "будинок"],
+        ),
+        (
+            "bg",
+            &["10", "1/2", "един", "единадесет", "хиляда", "МИЛИОН"],
+            &["къща", ","],
+        ),
+        (
+            "mk",
+            &["10", "1/2", "еден", "единаесет", "илјада", "првиот"],
+            &["куќа", ","],
+        ),
+        (
+            "lt",
+            &["10", "1/2", "vienas", "vienuolika", "tūkstantis", "ANTRAS"],
+            &["namas", ","],
+        ),
+        (
+            "el",
+            &["10", "1/2", "ένα", "έντεκα", "χιλιάδες", "ΕΊΚΟΣΙ"],
+            &["σπίτι", ","],
+        ),
+        (
+            "la",
+            &["10", "MMXXVI", "IIII", "ix", "quattuor", "TERTIUS"],
+            &["canis", ","],
+        ),
     ];
 
     for &(iso, positives, negatives) in like_num_cases {
@@ -447,4 +529,164 @@ fn active_archetype_a_languages_roundtrip_sentencizer_docbin_and_like_num() {
             }
         }
     }
+
+    // Verify Slovenian IS_CURRENCY lexical attribute binding when lang-sl is enabled.
+    let sl_entry = lookup_catalog_entry("sl").unwrap();
+    if sl_entry.is_feature_enabled {
+        let sl_nlp = blank("sl").unwrap();
+        for currency_tok in ["evrov", "dolar", "€"] {
+            let doc = sl_nlp.call(currency_tok).unwrap();
+            assert_eq!(doc.len(), 1);
+            assert!(
+                doc.get(0).unwrap().is_currency(),
+                "expected is_currency == true for sl:{currency_tok:?}"
+            );
+        }
+        for non_currency in ["EVROV", "miza"] {
+            let doc = sl_nlp.call(non_currency).unwrap();
+            assert_eq!(doc.len(), 1);
+            assert!(
+                !doc.get(0).unwrap().is_currency(),
+                "expected is_currency == false for sl:{non_currency:?}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "lang-ru")]
+#[test]
+fn russian_pipeline_projects_morph_paradigm_analyzer_candidates_deterministically() {
+    use spacy_core::Pos;
+    use spacy_segmenters::{
+        MorphParadigmAnalyzer, MorphParadigmCandidate, annotate_doc_with_paradigm_analyzer,
+        blank_with_options,
+    };
+
+    struct DummyRuParadigm;
+
+    impl MorphParadigmAnalyzer for DummyRuParadigm {
+        fn lang_code(&self) -> &'static str {
+            "ru"
+        }
+
+        fn analyze_token(
+            &self,
+            surface: &str,
+            _left_context: Option<&str>,
+            right_context: Option<&str>,
+        ) -> spacy_infra::error::Result<Vec<MorphParadigmCandidate>> {
+            match surface {
+                "стали" => {
+                    let verb_score = if right_context == Some("работать") {
+                        920
+                    } else {
+                        500
+                    };
+                    Ok(vec![
+                        MorphParadigmCandidate::new("сталь", Some(Pos::Noun), 650, "ru:noun_gen")
+                            .with_feat("Case", "Gen"),
+                        MorphParadigmCandidate::new(
+                            "стать",
+                            Some(Pos::Verb),
+                            verb_score,
+                            "ru:verb_past",
+                        )
+                        .with_feat("Tense", "Past"),
+                    ])
+                }
+                _ => Ok(Vec::new()),
+            }
+        }
+    }
+
+    let nlp = blank_with_options(
+        "ru",
+        BlankOptions::new().with_paradigm_analyzer(Arc::new(DummyRuParadigm)),
+    )
+    .unwrap();
+    let input = "Люди стали работать и. о. директора.";
+    let doc1 = nlp.call(input).unwrap();
+    assert_eq!(doc1.text(), input);
+
+    let mut doc2 = blank("ru").unwrap().call(input).unwrap();
+    annotate_doc_with_paradigm_analyzer(&mut doc2, &DummyRuParadigm).unwrap();
+
+    let m1 = get_token_morphemes(doc1.get(1).unwrap()).unwrap();
+    let m2 = get_token_morphemes(doc2.get(1).unwrap()).unwrap();
+    assert_eq!(m1, m2);
+    assert_eq!(m1.len(), 2);
+    assert_eq!(m1[0].lemma.as_deref(), Some("стать"));
+    assert_eq!(m1[0].upos.as_deref(), Some("VERB"));
+    assert_eq!(m1[1].lemma.as_deref(), Some("сталь"));
+    assert_eq!(m1[1].upos.as_deref(), Some("NOUN"));
+    assert_eq!(&doc1.text()[m1[0].byte_span.clone()], "стали");
+}
+
+#[cfg(feature = "lang-uk")]
+#[test]
+fn ukrainian_pipeline_projects_morph_paradigm_analyzer_candidates_deterministically() {
+    use spacy_core::Pos;
+    use spacy_segmenters::{
+        MorphParadigmAnalyzer, MorphParadigmCandidate, annotate_doc_with_paradigm_analyzer,
+        blank_with_options,
+    };
+
+    struct DummyUkParadigm;
+
+    impl MorphParadigmAnalyzer for DummyUkParadigm {
+        fn lang_code(&self) -> &'static str {
+            "uk"
+        }
+
+        fn analyze_token(
+            &self,
+            surface: &str,
+            _left_context: Option<&str>,
+            right_context: Option<&str>,
+        ) -> spacy_infra::error::Result<Vec<MorphParadigmCandidate>> {
+            match surface {
+                "стали" => {
+                    let verb_score = if right_context == Some("працювати") {
+                        930
+                    } else {
+                        500
+                    };
+                    Ok(vec![
+                        MorphParadigmCandidate::new("сталь", Some(Pos::Noun), 610, "uk:noun_gen")
+                            .with_feat("Case", "Gen"),
+                        MorphParadigmCandidate::new(
+                            "стати",
+                            Some(Pos::Verb),
+                            verb_score,
+                            "uk:verb_past",
+                        )
+                        .with_feat("Tense", "Past"),
+                    ])
+                }
+                _ => Ok(Vec::new()),
+            }
+        }
+    }
+
+    let nlp = blank_with_options(
+        "uk",
+        BlankOptions::new().with_paradigm_analyzer(Arc::new(DummyUkParadigm)),
+    )
+    .unwrap();
+    let input = "Люди стали працювати в університеті ім. Шевченка.";
+    let doc1 = nlp.call(input).unwrap();
+    assert_eq!(doc1.text(), input);
+
+    let mut doc2 = blank("uk").unwrap().call(input).unwrap();
+    annotate_doc_with_paradigm_analyzer(&mut doc2, &DummyUkParadigm).unwrap();
+
+    let m1 = get_token_morphemes(doc1.get(1).unwrap()).unwrap();
+    let m2 = get_token_morphemes(doc2.get(1).unwrap()).unwrap();
+    assert_eq!(m1, m2);
+    assert_eq!(m1.len(), 2);
+    assert_eq!(m1[0].lemma.as_deref(), Some("стати"));
+    assert_eq!(m1[0].upos.as_deref(), Some("VERB"));
+    assert_eq!(m1[1].lemma.as_deref(), Some("сталь"));
+    assert_eq!(m1[1].upos.as_deref(), Some("NOUN"));
+    assert_eq!(&doc1.text()[m1[0].byte_span.clone()], "стали");
 }

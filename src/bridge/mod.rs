@@ -12,6 +12,8 @@ pub mod registry;
 pub mod tokenizer;
 
 pub use doc_builder::build_lossless_doc;
+#[cfg(feature = "archetype-a")]
+pub use extensions::annotate_doc_with_paradigm_analyzer;
 pub use extensions::{
     MORPHEMES_EXTENSION_NAME, MorphemeRecord, get_token_morphemes, morphemes_from_ext_value,
     morphemes_to_ext_value, register_morpheme_extensions, set_token_morphemes,

@@ -7,14 +7,20 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+#[cfg(feature = "archetype-a")]
+use spacy_core::Pos;
 use spacy_core::tokens::doc::Doc;
 use spacy_core::tokens::token::Token;
 use spacy_core::tokens::underscore::{ExtValue, ExtensionSpec};
 use spacy_core::vocab::Vocab;
 use spacy_infra::error::{Result, SpacyError};
 
+#[cfg(feature = "archetype-a")]
+use crate::engines::rule_pack::MorphParadigmAnalyzer;
+
 // DD:DQ-8 — Store sub-word morpheme sequences on Token._.morphemes across WordWithMorph and CliticSplit modes.
 // DD:DQ-14 — Register Token._.morphemes on Vocab and propagate E090 when force == false collides.
+// DD:DQ-28 — Project deterministic MorphParadigmAnalyzer candidates onto Token._.morphemes.
 
 /// Canonical `Token` custom extension attribute name (`Token._.morphemes`).
 pub const MORPHEMES_EXTENSION_NAME: &str = "morphemes";
@@ -270,4 +276,205 @@ pub fn set_token_morphemes(
 pub fn get_token_morphemes(token: Token<'_>) -> Result<Vec<MorphemeRecord>> {
     let raw = token.ext().get(MORPHEMES_EXTENSION_NAME)?;
     morphemes_from_ext_value(&raw)
+}
+
+/// Projects [`MorphParadigmAnalyzer`] candidates for every non-whitespace token in `doc`
+/// onto `Token._.morphemes` in deterministic descending-score order.
+///
+/// Automatically registers `Token._.morphemes` on `doc.vocab()` if not already present,
+/// passes adjacent non-whitespace token surfaces as `(left_context, right_context)`, and
+/// breaks candidate score ties deterministically by `(lemma, upos, feats, rule_tag)`.
+///
+/// # Errors
+///
+/// Propagates any [`SpacyError`] returned by `analyzer`, extension registration, or [`MorphemeRecord`] encoding.
+#[cfg(feature = "archetype-a")]
+pub fn annotate_doc_with_paradigm_analyzer(
+    doc: &mut Doc,
+    analyzer: &dyn MorphParadigmAnalyzer,
+) -> Result<()> {
+    if !Token::has_extension(doc.vocab(), MORPHEMES_EXTENSION_NAME)? {
+        register_morpheme_extensions(doc.vocab(), false)?;
+    }
+
+    struct TokenSnapshot {
+        surface: String,
+        byte_span: Range<usize>,
+        is_space: bool,
+    }
+
+    let mut snapshots = Vec::with_capacity(doc.len());
+    let mut byte_cursor = 0usize;
+    for tok in doc.iter() {
+        let surface = tok.text();
+        let start = byte_cursor;
+        let end = start + surface.len();
+        byte_cursor += tok.text_with_ws().len();
+        snapshots.push(TokenSnapshot {
+            surface: String::from(surface),
+            byte_span: start..end,
+            is_space: tok.is_space(),
+        });
+    }
+
+    for idx in 0..snapshots.len() {
+        if snapshots[idx].is_space {
+            set_token_morphemes(doc, idx, &[])?;
+            continue;
+        }
+
+        let left_context = snapshots[..idx]
+            .iter()
+            .rev()
+            .find(|s| !s.is_space)
+            .map(|s| s.surface.as_str());
+        let right_context = snapshots[idx + 1..]
+            .iter()
+            .find(|s| !s.is_space)
+            .map(|s| s.surface.as_str());
+
+        let mut candidates =
+            analyzer.analyze_token(&snapshots[idx].surface, left_context, right_context)?;
+        candidates.sort_by(|a, b| {
+            b.score_milli
+                .cmp(&a.score_milli)
+                .then_with(|| a.lemma.cmp(&b.lemma))
+                .then_with(|| {
+                    a.upos
+                        .map(Pos::as_str)
+                        .unwrap_or("")
+                        .cmp(b.upos.map(Pos::as_str).unwrap_or(""))
+                })
+                .then_with(|| a.feats.cmp(&b.feats))
+                .then_with(|| a.rule_tag.cmp(b.rule_tag))
+        });
+
+        let mut records = Vec::with_capacity(candidates.len());
+        for cand in candidates {
+            let feats = cand
+                .feats
+                .into_iter()
+                .map(|(k, v)| (String::from(k), String::from(v)))
+                .collect();
+            records.push(MorphemeRecord {
+                surface: snapshots[idx].surface.clone(),
+                lemma: Some(String::from(cand.lemma)),
+                upos: cand
+                    .upos
+                    .filter(|&p| p != Pos::NoTag)
+                    .map(|p| String::from(p.as_str())),
+                feats,
+                byte_span: snapshots[idx].byte_span.clone(),
+                rule_tag: String::from(cand.rule_tag),
+            });
+        }
+
+        set_token_morphemes(doc, idx, &records)?;
+    }
+
+    Ok(())
+}
+
+#[cfg(all(test, feature = "archetype-a"))]
+mod tests {
+    use super::*;
+    use crate::engines::rule_pack::MorphParadigmCandidate;
+    use std::sync::Arc;
+
+    struct DummyRussianParadigmAnalyzer;
+
+    impl MorphParadigmAnalyzer for DummyRussianParadigmAnalyzer {
+        fn lang_code(&self) -> &'static str {
+            "ru"
+        }
+
+        fn analyze_token(
+            &self,
+            surface: &str,
+            left_context: Option<&str>,
+            right_context: Option<&str>,
+        ) -> Result<Vec<MorphParadigmCandidate>> {
+            match surface {
+                "Люди" => Ok(vec![
+                    MorphParadigmCandidate::new("человек", Some(Pos::Noun), 1000, "dummy:noun")
+                        .with_feat("Case", "Nom")
+                        .with_feat("Number", "Plur"),
+                ]),
+                "стали" => {
+                    // Return lower-scored reading first to verify deterministic descending sort,
+                    // and boost VERB when followed by an infinitive context ("работать").
+                    let verb_score = if right_context == Some("работать") {
+                        950
+                    } else {
+                        500
+                    };
+                    let noun_score = if left_context == Some("из") {
+                        950
+                    } else {
+                        600
+                    };
+                    Ok(vec![
+                        MorphParadigmCandidate::new(
+                            "сталь",
+                            Some(Pos::Noun),
+                            noun_score,
+                            "dummy:homonym_noun",
+                        )
+                        .with_feat("Case", "Gen")
+                        .with_feat("Gender", "Fem"),
+                        MorphParadigmCandidate::new(
+                            "стать",
+                            Some(Pos::Verb),
+                            verb_score,
+                            "dummy:homonym_verb",
+                        )
+                        .with_feat("Number", "Plur")
+                        .with_feat("Tense", "Past"),
+                    ])
+                }
+                "работать" => Ok(vec![
+                    MorphParadigmCandidate::new("работать", Some(Pos::Verb), 1000, "dummy:inf")
+                        .with_feat("VerbForm", "Inf"),
+                ]),
+                _ => Ok(Vec::new()),
+            }
+        }
+    }
+
+    #[test]
+    fn dummy_paradigm_analyzer_projects_deterministic_candidates_onto_token_morphemes() {
+        let vocab = Arc::new(Vocab::new());
+        // Include double space to verify Pos::Space tokens are skipped in left/right context.
+        let mut doc = Doc::from_words(
+            vocab,
+            &["Люди", " ", "стали", "работать"],
+            Some(&[true, false, true, false]),
+        )
+        .unwrap();
+        assert_eq!(doc.text(), "Люди  стали работать");
+
+        let analyzer = DummyRussianParadigmAnalyzer;
+        assert_eq!(analyzer.lang_code(), "ru");
+        annotate_doc_with_paradigm_analyzer(&mut doc, &analyzer).unwrap();
+
+        let m0 = get_token_morphemes(doc.get(0).unwrap()).unwrap();
+        assert_eq!(m0.len(), 1);
+        assert_eq!(m0[0].lemma.as_deref(), Some("человек"));
+        assert_eq!(m0[0].upos.as_deref(), Some("NOUN"));
+        assert_eq!(&doc.text()[m0[0].byte_span.clone()], "Люди");
+
+        // Space token receives empty morphemes list.
+        let m_space = get_token_morphemes(doc.get(1).unwrap()).unwrap();
+        assert!(m_space.is_empty());
+
+        // "стали" sees right_context == Some("работать") across preceding space token, ranking VERB (950) > NOUN (600).
+        let m2 = get_token_morphemes(doc.get(2).unwrap()).unwrap();
+        assert_eq!(m2.len(), 2);
+        assert_eq!(m2[0].lemma.as_deref(), Some("стать"));
+        assert_eq!(m2[0].upos.as_deref(), Some("VERB"));
+        assert_eq!(m2[0].rule_tag, "dummy:homonym_verb");
+        assert_eq!(m2[1].lemma.as_deref(), Some("сталь"));
+        assert_eq!(m2[1].upos.as_deref(), Some("NOUN"));
+        assert_eq!(&doc.text()[m2[0].byte_span.clone()], "стали");
+    }
 }

@@ -13,9 +13,9 @@ Core Runtime Dependencies and Upstream Baseline
 - spaCy v3.8.21 (https://github.com/explosion/spaCy)
   Copyright (C) 2016-2025 ExplosionAI GmbH, 2016 spaCy GmbH, 2015 Matthew Honnibal
   License: MIT License
-  Scope: Language-specific punctuation, tokenizer exception, stop-word, and
-  LIKE_NUM tables adapted from `spacy/lang/*`, and offline golden tokenizer
-  parity test cases adapted from `spacy/tests/lang/*`.
+  Scope: Language-specific punctuation, tokenizer exception, stop-word,
+  LIKE_NUM, and IS_CURRENCY tables adapted from `spacy/lang/*`, and offline
+  golden tokenizer parity test cases adapted from `spacy/tests/lang/*`.
 
 ================================================================================
 Permissive Reference Implementations and Eligible Upstream Sources
@@ -65,10 +65,17 @@ permissively licensed projects:
 - CLTK — Classical Language Toolkit (https://github.com/cltk/cltk)
   Copyright (c) 2013 Kyle P. Johnson
   License: MIT License
+  Scope: Reference for Classical Latin enclitic (`-que`, `-ne`, `-ve`)
+  segmentation design and lexicalized exception handling, implemented
+  clean-room in `src/langs/a/la.rs`.
 
 - Indic NLP Library (https://github.com/anoopkunchukuttan/indic_nlp_library)
   Copyright (c) 2013-present Anoop Kunchukuttan
   License: MIT License
+  Scope: Bengali character normalization mappings (zero-width/control character
+  removal, precomposed nukta consonant decomposition, two-part dependent vowel
+  composition, poorna virama, and visarga normalization) adapted for
+  piecewise monotonic reverse projection in `src/langs/a/bn.rs`.
 
 - Sastrawi (https://github.com/sastrawi/sastrawi)
   Copyright (c) 2015 Andy Librian

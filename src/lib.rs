@@ -107,12 +107,13 @@
 //!   [`LanguageRegistry`](spacy_language::LanguageRegistry) and
 //!   [`RegistryHub`](spacy_infra::registry::RegistryHub) instances, or call [`blank`] /
 //!   [`blank_with_options`] for self-contained setup.
-//! - Active rule-pack language modules (`en`, `es`, `fr`, `it`, `pt`, `ca`, `ro`, `de`, `nl`,
-//!   `da`, `nb`, and `sv`) instantiate validated `spacy-resf-language` tokenizers directly via
-//!   [`blank`] or [`register_segmenter_languages`] when their corresponding `lang-<iso>` Cargo
-//!   features are enabled.
-//! - Deferred language packs (`28` remaining cataloged ISO codes) never fall back silently to
-//!   whitespace splitting; requesting an unimplemented pack returns
+//! - Active rule-pack language modules (`bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`,
+//!   `fr`, `hr`, `it`, `la`, `lt`, `mk`, `nb`, `nl`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`,
+//!   and `uk` — 25 languages total) instantiate validated `spacy-resf-language` tokenizers
+//!   directly via [`blank`] or [`register_segmenter_languages`] when their corresponding
+//!   `lang-<iso>` Cargo features are enabled.
+//! - Deferred language packs (`15` remaining cataloged ISO codes across `14` language groups)
+//!   never fall back silently to whitespace splitting; requesting an unimplemented pack returns
 //!   [`SpacyError::Unimplemented`](spacy_infra::error::SpacyError::Unimplemented), while disabled
 //!   or unknown ISO codes return [`SpacyError::Domain`](spacy_infra::error::SpacyError::Domain) (`E048`).
 
@@ -137,6 +138,8 @@ pub mod limits;
 pub mod norm;
 pub mod span;
 
+#[cfg(feature = "archetype-a")]
+pub use bridge::annotate_doc_with_paradigm_analyzer;
 pub use bridge::{
     BlankOptions, MORPHEMES_EXTENSION_NAME, MorphemeRecord, SEGMENTER_TOKENIZER_FACTORY,
     SegmenterDocTokenizer, SegmenterLanguageSpec, blank, blank_with_options, build_lossless_doc,
@@ -147,12 +150,19 @@ pub use chunk::{ScriptChunker, ScriptGroup};
 pub use diag::ExplainStep;
 #[cfg(feature = "archetype-a")]
 pub use engines::rule_pack::{
-    LikeNumFn, RulePackLanguageSpec, RulePackSpec, StaticExceptionRule, StaticExceptionToken,
-    StaticNormEntry,
+    BaseExceptionFilterFn, BasePunctuationPreset, IsCurrencyFn, LikeNumFn, MorphParadigmAnalyzer,
+    MorphParadigmCandidate, RulePackLanguageSpec, RulePackSpec, StaticExceptionRule,
+    StaticExceptionToken, StaticNormEntry,
 };
 pub use engines::{
     EngineArchetype, RawSegmenter, SegmentationGranularity, run_segmentation_pipeline,
 };
+#[cfg(feature = "lang-bn")]
+pub use langs::a::bn::{
+    BengaliNormalizeOptions, bn_normalize_view, bn_normalize_view_with_options,
+};
+#[cfg(feature = "lang-la")]
+pub use langs::a::la::{LatinEncliticOptions, segment_latin_enclitic_spans, split_latin_enclitic};
 pub use langs::{
     LANGUAGE_CATALOG, LanguageCatalogEntry, create_language_spec, create_raw_segmenter,
     lookup_catalog_entry,

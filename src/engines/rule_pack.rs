@@ -1,18 +1,21 @@
 //! Archetype A whitespace, regular-expression affix, and exception rule-pack compiler
-//! ([`RulePackSpec`] and [`RulePackLanguageSpec`]).
+//! ([`RulePackSpec`] and [`RulePackLanguageSpec`]) plus paradigm analyzer hooks
+//! ([`MorphParadigmAnalyzer`] and [`MorphParadigmCandidate`]).
 //!
 //! Compiles static, offline-extracted prefix, suffix, infix, special-case exception,
-//! normalization, stop-word, and `LIKE_NUM` tables into validated
+//! normalization, stop-word, `LIKE_NUM`, and `IS_CURRENCY` tables into validated
 //! [`LanguageDefaults`] instances without coupling Layer 3 to `spacy_language::Language`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use spacy_core::Pos;
 use spacy_core::attrs::AttrId;
 use spacy_core::lex_attrs;
 use spacy_infra::config::ConfigValue;
 use spacy_infra::error::{Result, SpacyError};
 use spacy_language::defaults::{
-    LanguageDefaults, LanguageSpec, base_exceptions, lookup_base_norm, tokenizer_infixes,
+    LanguageDefaults, LanguageSpec, base_exceptions, combining_diacritics_tokenizer_infixes,
+    combining_diacritics_tokenizer_suffixes, lookup_base_norm, tokenizer_infixes,
     tokenizer_prefixes, tokenizer_suffixes, url_pattern,
 };
 use spacy_language::tokenizer::SpecialCaseToken;
@@ -20,10 +23,94 @@ use spacy_language::tokenizer::SpecialCaseToken;
 // DD:DQ-9 — Keep Layer 3 rule-pack specifications and compilers independent of spacy_language::Language.
 // DD:DQ-20 — Represent offline-extracted Archetype A language rules as deterministic compile-time static Rust tables.
 // DD:DQ-23 — Compile RulePackSpec into pre-validated LanguageDefaults and expose RulePackLanguageSpec.
+// DD:DQ-27 — Support BasePunctuationPreset, conditional BASE_EXCEPTIONS filtering, and lexical attribute bindings on RulePackSpec.
+// DD:DQ-28 — Define immutable Send + Sync MorphParadigmAnalyzer trait and MorphParadigmCandidate in Layer 3.
 // DD:O-1 — Provide shared Archetype A rule compiler infrastructure across the 25 target languages.
 
 /// Function pointer signature for language-specific `LIKE_NUM` lexical attribute predicates.
 pub type LikeNumFn = fn(&str) -> bool;
+
+/// Function pointer signature for language-specific `IS_CURRENCY` lexical attribute predicates.
+pub type IsCurrencyFn = fn(&str) -> bool;
+
+/// Function pointer signature filtering language-neutral `BASE_EXCEPTIONS` keys (`true` excludes the key).
+pub type BaseExceptionFilterFn = fn(&str) -> bool;
+
+/// Base punctuation affix preset used when assembling [`RulePackSpec`] defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum BasePunctuationPreset {
+    /// Standard language-neutral `BaseDefaults` suffixes and infixes.
+    #[default]
+    Standard,
+    /// Extended combining-diacritic suffixes and infixes (`U+0300..=U+036F`, used by `ru`, `uk`, `bg`).
+    CombiningDiacritics,
+}
+
+/// Morphological paradigm candidate emitted by a [`MorphParadigmAnalyzer`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MorphParadigmCandidate {
+    /// Canonical dictionary base form (`LEMMA`) of the analyzed word.
+    pub lemma: Box<str>,
+    /// Optional Universal Dependencies part-of-speech tag.
+    pub upos: Option<Pos>,
+    /// Deterministically ordered Universal Dependencies morphological feature key-value pairs.
+    pub feats: BTreeMap<Box<str>, Box<str>>,
+    /// Deterministic fixed-point integer score in milli-units (`1000 == 1.0`).
+    pub score_milli: i64,
+    /// Diagnostic identifier naming the paradigm rule or lexicon source.
+    pub rule_tag: &'static str,
+}
+
+impl MorphParadigmCandidate {
+    /// Creates a [`MorphParadigmCandidate`] with empty morphological features.
+    #[must_use]
+    pub fn new(
+        lemma: impl Into<Box<str>>,
+        upos: Option<Pos>,
+        score_milli: i64,
+        rule_tag: &'static str,
+    ) -> Self {
+        Self {
+            lemma: lemma.into(),
+            upos,
+            feats: BTreeMap::new(),
+            score_milli,
+            rule_tag,
+        }
+    }
+
+    /// Inserts a morphological feature key-value pair (`key=value`) onto this candidate.
+    #[must_use]
+    pub fn with_feat(mut self, key: impl Into<Box<str>>, value: impl Into<Box<str>>) -> Self {
+        self.feats.insert(key.into(), value.into());
+        self
+    }
+}
+
+/// Immutable, thread-safe morphological paradigm extension hook for highly inflected
+/// Archetype A languages (such as Russian `ru` and Ukrainian `uk`).
+///
+/// # Thread Safety & Determinism
+///
+/// Implementations must satisfy `Send + Sync` without hidden mutable state that could alter
+/// candidate outputs across threads, and must score readings using fixed-point `i64` milli-units.
+pub trait MorphParadigmAnalyzer: Send + Sync {
+    /// Returns the canonical ISO language code handled by this analyzer (for example `"ru"` or `"uk"`).
+    fn lang_code(&self) -> &'static str;
+
+    /// Analyzes `surface` given optional adjacent non-whitespace token surfaces
+    /// (`left_context`, `right_context`) and returns candidate paradigm readings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError`] if bounded resource constraints or invariant checks fail.
+    fn analyze_token(
+        &self,
+        surface: &str,
+        left_context: Option<&str>,
+        right_context: Option<&str>,
+    ) -> Result<Vec<MorphParadigmCandidate>>;
+}
 
 /// Compile-time sub-token descriptor inside a [`StaticExceptionRule`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,8 +188,10 @@ impl StaticNormEntry {
 /// replace the tables they customize.
 #[derive(Debug, Clone)]
 pub struct RulePackSpec {
-    /// Canonical ISO language code (for example `"es"`, `"fr"`, `"de"`).
+    /// Canonical ISO language code (for example `"es"`, `"fr"`, `"ru"`).
     pub lang_code: &'static str,
+    /// Base punctuation affix preset (`Standard` or `CombiningDiacritics`).
+    pub punctuation_preset: BasePunctuationPreset,
     /// Prefix regular-expression fragments anchored at token start.
     pub prefixes: Vec<String>,
     /// Suffix regular-expression fragments anchored at token end.
@@ -111,6 +200,8 @@ pub struct RulePackSpec {
     pub infixes: Vec<String>,
     /// Whether to seed `tokenizer_exceptions` with the 176 language-neutral `BASE_EXCEPTIONS`.
     pub include_base_exceptions: bool,
+    /// Optional predicate excluding matching keys from `BASE_EXCEPTIONS` before layering language rules.
+    pub exclude_base_exception: Option<BaseExceptionFilterFn>,
     /// Compile-time static tokenizer special-case rules layered over `BASE_EXCEPTIONS`.
     pub static_exceptions: &'static [StaticExceptionRule],
     /// Additional owned tokenizer special-case rules layered over [`Self::static_exceptions`].
@@ -127,19 +218,37 @@ pub struct RulePackSpec {
     pub url_match: Option<String>,
     /// Optional language-specific `LIKE_NUM` predicate bound to [`AttrId::LikeNum`].
     pub like_num: Option<LikeNumFn>,
+    /// Optional language-specific `IS_CURRENCY` predicate bound to [`AttrId::IsCurrency`].
+    pub is_currency: Option<IsCurrencyFn>,
 }
 
 impl RulePackSpec {
-    /// Creates a [`RulePackSpec`] initialized with language-neutral `BaseDefaults` punctuation,
-    /// `BASE_EXCEPTIONS` inclusion, and `url_pattern()`.
+    /// Creates a [`RulePackSpec`] initialized with language-neutral `BaseDefaults` punctuation
+    /// ([`BasePunctuationPreset::Standard`]), `BASE_EXCEPTIONS` inclusion, and `url_pattern()`.
     #[must_use]
     pub fn new(lang_code: &'static str) -> Self {
+        Self::with_preset(lang_code, BasePunctuationPreset::Standard)
+    }
+
+    /// Creates a [`RulePackSpec`] initialized with the specified [`BasePunctuationPreset`],
+    /// `BASE_EXCEPTIONS` inclusion, and `url_pattern()`.
+    #[must_use]
+    pub fn with_preset(lang_code: &'static str, preset: BasePunctuationPreset) -> Self {
+        let (suffixes, infixes) = match preset {
+            BasePunctuationPreset::Standard => (tokenizer_suffixes(), tokenizer_infixes()),
+            BasePunctuationPreset::CombiningDiacritics => (
+                combining_diacritics_tokenizer_suffixes(),
+                combining_diacritics_tokenizer_infixes(),
+            ),
+        };
         Self {
             lang_code,
+            punctuation_preset: preset,
             prefixes: tokenizer_prefixes(),
-            suffixes: tokenizer_suffixes(),
-            infixes: tokenizer_infixes(),
+            suffixes,
+            infixes,
             include_base_exceptions: true,
+            exclude_base_exception: None,
             static_exceptions: &[],
             exceptions: BTreeMap::new(),
             static_stop_words: &[],
@@ -148,6 +257,7 @@ impl RulePackSpec {
             token_match: None,
             url_match: Some(url_pattern()),
             like_num: None,
+            is_currency: None,
         }
     }
 
@@ -156,10 +266,12 @@ impl RulePackSpec {
     pub fn empty(lang_code: &'static str) -> Self {
         Self {
             lang_code,
+            punctuation_preset: BasePunctuationPreset::Standard,
             prefixes: Vec::new(),
             suffixes: Vec::new(),
             infixes: Vec::new(),
             include_base_exceptions: false,
+            exclude_base_exception: None,
             static_exceptions: &[],
             exceptions: BTreeMap::new(),
             static_stop_words: &[],
@@ -168,14 +280,17 @@ impl RulePackSpec {
             token_match: None,
             url_match: None,
             like_num: None,
+            is_currency: None,
         }
     }
 
     /// Compiles and validates this specification into a [`LanguageDefaults`] container.
     ///
     /// Assembles language-neutral [`LanguageDefaults::base`] settings with language-specific
-    /// affixes, exceptions, stop words, `NORM` overrides, `LIKE_NUM` predicate, and `[nlp] lang`
-    /// configuration, then eagerly builds a [`Vocab`](spacy_core::vocab::Vocab) and
+    /// affixes (upgrading untouched standard suffixes/infixes when [`Self::punctuation_preset`]
+    /// is [`BasePunctuationPreset::CombiningDiacritics`]), filtered `BASE_EXCEPTIONS`, custom
+    /// exceptions, stop words, `NORM` overrides, `LIKE_NUM` / `IS_CURRENCY` predicates, and
+    /// `[nlp] lang` configuration, then eagerly builds a [`Vocab`](spacy_core::vocab::Vocab) and
     /// [`Tokenizer`](spacy_language::tokenizer::Tokenizer) to validate every regular expression
     /// and special-case invariant up front.
     ///
@@ -205,13 +320,33 @@ impl RulePackSpec {
         defaults.config.apply_overrides(&cfg_overrides)?;
 
         defaults.prefixes.clone_from(&self.prefixes);
-        defaults.suffixes.clone_from(&self.suffixes);
-        defaults.infixes.clone_from(&self.infixes);
+        match self.punctuation_preset {
+            BasePunctuationPreset::Standard => {
+                defaults.suffixes.clone_from(&self.suffixes);
+                defaults.infixes.clone_from(&self.infixes);
+            }
+            BasePunctuationPreset::CombiningDiacritics => {
+                if self.suffixes == tokenizer_suffixes() {
+                    defaults.suffixes = combining_diacritics_tokenizer_suffixes();
+                } else {
+                    defaults.suffixes.clone_from(&self.suffixes);
+                }
+                if self.infixes == tokenizer_infixes() {
+                    defaults.infixes = combining_diacritics_tokenizer_infixes();
+                } else {
+                    defaults.infixes.clone_from(&self.infixes);
+                }
+            }
+        }
         defaults.token_match.clone_from(&self.token_match);
         defaults.url_match.clone_from(&self.url_match);
 
         let mut combined_exceptions = if self.include_base_exceptions {
-            base_exceptions()
+            let mut base = base_exceptions();
+            if let Some(should_exclude) = self.exclude_base_exception {
+                base.retain(|key, _| !should_exclude(key.as_str()));
+            }
+            base
         } else {
             BTreeMap::new()
         };
@@ -242,6 +377,12 @@ impl RulePackSpec {
             defaults
                 .lex_attr_getters
                 .set_bool_getter(AttrId::LikeNum, like_num_fn)?;
+        }
+
+        if let Some(is_currency_fn) = self.is_currency {
+            defaults
+                .lex_attr_getters
+                .set_bool_getter(AttrId::IsCurrency, is_currency_fn)?;
         }
 
         if !self.norm_exceptions.is_empty() {
@@ -449,5 +590,82 @@ mod tests {
             disallowed_attr.into_defaults().unwrap_err().code(),
             Some("E1005")
         );
+    }
+
+    fn exclude_dot_and_8_paren(key: &str) -> bool {
+        key.ends_with('.') || key == "8)"
+    }
+
+    fn sample_is_currency(text: &str) -> bool {
+        matches!(text, "evro" | "dolar") || lex_attrs::is_currency(text)
+    }
+
+    #[test]
+    fn preset_combining_diacritics_base_exception_filter_and_is_currency_work() {
+        // CombiningDiacritics splits trailing period and infixes after stress-accented Cyrillic letters.
+        let mut std_spec = RulePackSpec::new("ru");
+        assert_eq!(std_spec.punctuation_preset, BasePunctuationPreset::Standard);
+        let std_defaults = std_spec.into_defaults().unwrap();
+        assert_eq!(std_defaults.suffixes.len(), 83);
+        assert_eq!(std_defaults.infixes.len(), 8);
+
+        std_spec.punctuation_preset = BasePunctuationPreset::CombiningDiacritics;
+        let comb_defaults = std_spec.into_defaults().unwrap();
+        assert_eq!(comb_defaults.suffixes.len(), 84);
+        assert_eq!(comb_defaults.infixes.len(), 12);
+
+        let via_ctor = RulePackSpec::with_preset("uk", BasePunctuationPreset::CombiningDiacritics)
+            .into_defaults()
+            .unwrap();
+        assert_eq!(via_ctor.suffixes, comb_defaults.suffixes);
+        assert_eq!(via_ctor.infixes, comb_defaults.infixes);
+
+        let vocab = comb_defaults.create_vocab().unwrap();
+        let tok = comb_defaults.create_tokenizer(vocab).unwrap();
+        let doc = tok
+            .tokenize("Хлібі\u{0301}в не було\u{0301}. жару\u{0301}-самого\u{0301}")
+            .unwrap();
+        let tokens: Vec<&str> = doc.iter().map(|t| t.text()).collect();
+        assert_eq!(
+            tokens,
+            vec![
+                "Хлібі\u{0301}в",
+                "не",
+                "було\u{0301}",
+                ".",
+                "жару\u{0301}",
+                "-",
+                "самого\u{0301}",
+            ]
+        );
+
+        // Conditional BASE_EXCEPTIONS exclusion + custom static layer + IS_CURRENCY binding.
+        const CUSTOM_LT_EXC: &[StaticExceptionRule] = &[StaticExceptionRule::new(
+            "n-tosios",
+            &[StaticExceptionToken::orth("n-tosios")],
+        )];
+        let mut lt_spec = RulePackSpec::new("lt");
+        lt_spec.exclude_base_exception = Some(exclude_dot_and_8_paren);
+        lt_spec.static_exceptions = CUSTOM_LT_EXC;
+        lt_spec.is_currency = Some(sample_is_currency);
+
+        let lt_defaults = lt_spec.into_defaults().unwrap();
+        // 176 BASE_EXCEPTIONS - 36 period-ending - 1 ("8)") + 1 ("n-tosios") = 140.
+        assert_eq!(lt_defaults.tokenizer_exceptions.len(), 140);
+        assert!(!lt_defaults.tokenizer_exceptions.contains_key("8)"));
+        assert!(!lt_defaults.tokenizer_exceptions.contains_key("km."));
+        assert!(lt_defaults.tokenizer_exceptions.contains_key("n-tosios"));
+
+        let lt_vocab = lt_defaults.create_vocab().unwrap();
+        assert!(lt_vocab.get_str("evro").unwrap().is_currency());
+        assert!(lt_vocab.get_str("€").unwrap().is_currency());
+        assert!(!lt_vocab.get_str("knyga").unwrap().is_currency());
+
+        let cand = MorphParadigmCandidate::new("стать", Some(Pos::Verb), 900, "dummy:verb")
+            .with_feat("Tense", "Past")
+            .with_feat("Number", "Plur");
+        assert_eq!(&*cand.lemma, "стать");
+        assert_eq!(cand.upos, Some(Pos::Verb));
+        assert_eq!(cand.feats.get("Tense").map(AsRef::as_ref), Some("Past"));
     }
 }

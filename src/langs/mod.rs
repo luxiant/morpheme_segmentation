@@ -16,7 +16,7 @@ use crate::engines::{EngineArchetype, RawSegmenter};
 
 // DD:DQ-12 — Map 39 language families (40 ISO codes including id/ms sharing) to Cargo lang-* features.
 // DD:DQ-13 — Return SpacyError::Unimplemented { deferred_id } for enabled deferred languages and E048 for disabled/unknown codes.
-// DD:DQ-19 — Route implemented 1-1 Archetype A languages to LanguageSpec while keeping O-1 on remaining 13 packs.
+// DD:DQ-26 — Activate all 25 Archetype A languages in LANGUAGE_CATALOG while preserving O-2..O-4 on Archetypes B..D.
 
 /// Static catalog descriptor for a single target ISO language code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,12 +72,7 @@ impl LanguageCatalogEntry {
                 self.lang_code, self.archetype
             )));
         }
-        if !self.is_implemented {
-            return Err(SpacyError::Unimplemented {
-                deferred_id: self.deferred_id,
-            });
-        }
-        a::create_archetype_a_spec(self.lang_code, self.deferred_id)
+        a::create_archetype_a_spec(self.lang_code)
     }
 }
 
@@ -99,7 +94,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-1",
         feature_name: "lang-bg",
         is_feature_enabled: cfg!(feature = "lang-bg"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "bn",
@@ -108,7 +103,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-1",
         feature_name: "lang-bn",
         is_feature_enabled: cfg!(feature = "lang-bn"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "ca",
@@ -126,7 +121,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-1",
         feature_name: "lang-cs",
         is_feature_enabled: cfg!(feature = "lang-cs"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "da",
@@ -153,7 +148,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-1",
         feature_name: "lang-el",
         is_feature_enabled: cfg!(feature = "lang-el"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "en",
@@ -216,7 +211,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-1",
         feature_name: "lang-hr",
         is_feature_enabled: cfg!(feature = "lang-hr"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "hu",
@@ -270,7 +265,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-1",
         feature_name: "lang-la",
         is_feature_enabled: cfg!(feature = "lang-la"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "lt",
@@ -279,7 +274,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-1",
         feature_name: "lang-lt",
         is_feature_enabled: cfg!(feature = "lang-lt"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "mk",
@@ -288,7 +283,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-1",
         feature_name: "lang-mk",
         is_feature_enabled: cfg!(feature = "lang-mk"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "ms",
@@ -324,7 +319,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-1",
         feature_name: "lang-pl",
         is_feature_enabled: cfg!(feature = "lang-pl"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "pt",
@@ -351,7 +346,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-1",
         feature_name: "lang-ru",
         is_feature_enabled: cfg!(feature = "lang-ru"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "sk",
@@ -360,7 +355,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-1",
         feature_name: "lang-sk",
         is_feature_enabled: cfg!(feature = "lang-sk"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "sl",
@@ -369,7 +364,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-1",
         feature_name: "lang-sl",
         is_feature_enabled: cfg!(feature = "lang-sl"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "sv",
@@ -414,7 +409,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-1",
         feature_name: "lang-uk",
         is_feature_enabled: cfg!(feature = "lang-uk"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "ur",
