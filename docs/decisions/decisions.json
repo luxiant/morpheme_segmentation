@@ -241,6 +241,14 @@
       "basis": "Arc 1 종결 시점에 25개 언어 전체의 정확성, 결정론, 파이프라인 호환성을 순수 오프라인 Rust 테스트 환경에서 일괄 보증하기 위함이다.",
       "source": "1-2 (2026-12-27)",
       "status": "active"
+    },
+    {
+      "id": "DQ-31",
+      "title": "1-2 STOP-0 실측 기반 13개 언어 어휘 속성·보조 확장·픽스처 세칙",
+      "statement": "DQ-27, DQ-29, DQ-30의 구현 세칙을 다음과 같이 확정한다. 첫째, RulePackSpec에 선택적 함수 포인터 슬롯 is_currency: Option<fn(&str) -> bool>을 추가하여 슬로베니아어(sl)에서만 AttrId::IsCurrency 게터를 원본 sl/lex_attrs.py와 동일하게 바인딩하고 나머지 24개 언어는 None을 유지한다. 아울러 lt의 exclude_base_exception(k.ends_with('.') || k == \"8)\", 총 37건 제외) 및 \"n-tosios\"·\"?!\" 추가, pl 중접의 al = ALPHA 바인딩, el의 86개 자체 _units 및 ^/$$ 접미 앵커, sl의 \"m.\"·\"s.\" 예외 덮어쓰기와 177개 굴절 어미 하이픈 부정 전방탐색, 그리고 11개 언어별 like_num 세부 분기(la의 외부 정규식 크레이트 없는 순수 Rust ASCII 로마 숫자 파서 포함)를 원본 spaCy v3.8.21과 동일하게 반영한다. 둘째, 벵골어 비파괴 정규화 헬퍼 bn_normalize_view는 단일 코드포인트 내부에 공백을 주입하여 NormalizedView::project_to_original 분할 충돌을 유발하는 Indic NLP Library의 Moses 문장부호 확장('—' -> \" - \" 등)을 제외하고, 영폭·제어 문자 제거, 특수 공백 정리, 누크타 분해(선택적 remove_nuktas 옵션 포함), 두 부분 복합모음 결합(ো/ৌ), 단다·비사르가 정규화만 단조 EditSegment로 수행한다. 또한 cltk v2.5.1에 구 LatinWordTokenizer 파일이 부재하므로 라틴어 선택적 후접어 분리기(LatinEncliticOptions)는 표준 고전 라틴어 문법과 u/v·대소문자 변형을 포괄하는 비분할 예외 어휘표 기반의 클린룸 순수 Rust로 구현한다. 셋째, 공식 토크나이저 단위 테스트가 15건 미만인 8개 언어(cs, sk, hr, sl, bg, mk, la, bn)는 각 언어의 examples.py 문장과 대표 언어 현상을 Python spaCy v3.8.21 기준선 출력으로 교차 검증하여 언어당 15~20건 이상의 오프라인 JSONL 픽스처로 보강한다.",
+      "basis": "1-2 STOP-0에서 실측한 spaCy v3.8.21 13개 언어 규칙, cltk v2.5.1 및 Indic NLP Library v0.92 실물 구조, 그리고 NormalizedView의 비파괴 원문 오프셋 불변식(F-3)과 구현 코드가 빈틈없이 일치하도록 보증하기 위함이다.",
+      "source": "1-2 (2026-12-27)",
+      "status": "active"
     }
   ]
 }
