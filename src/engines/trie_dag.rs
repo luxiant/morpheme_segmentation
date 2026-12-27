@@ -10,11 +10,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
+use std::path::Path;
 use std::sync::Arc;
 
 use spacy_infra::error::{Result, SpacyError};
 
-use crate::lexicon::SafeDoubleArrayTrie;
+use crate::lexicon::{BoundedResourceLoader, SafeDoubleArrayTrie};
 use crate::limits::SegmenterLimits;
 
 // DD:F-2 — Use deterministic pure-integer fixed-point i64 weights across DAG solvers without ML models.
@@ -848,10 +849,20 @@ impl TrieDagEngine {
     }
 }
 
-// DD:O-2 — Keep ScrdrTree public contracts stable until Vietnamese rule evaluation lands in phase 2-2.
+// DD:DQ-40 — Complete Layer 3 flat-arena ScrdrTree rule evaluation to close deferred item O-2.
+// DD:DQ-41 — Implement non-recursive flat-arena ScrdrTree parser and 5-syllable window evaluator under depth and visit caps.
+
+/// Maximum tab-indentation exception depth permitted in a `.RDR` rule tree (`64`).
+pub const MAX_SCRDR_DEPTH: usize = 64;
+
+/// Out-of-bounds syllable sentinel (`"<W>"`) placed in word context slots beyond sentence edges.
+pub const SCRDR_WORD_SENTINEL: &str = "<W>";
+
+/// Out-of-bounds boundary-tag sentinel (`"<T>"`) placed in tag context slots beyond sentence edges.
+pub const SCRDR_TAG_SENTINEL: &str = "<T>";
 
 /// Binary boundary action predicted by a Single Classification Ripple Down Rules ([`ScrdrTree`]) node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScrdrAction {
     /// Begin a new word at the current syllable (`B`).
     BeginWord,
@@ -859,23 +870,361 @@ pub enum ScrdrAction {
     InsideWord,
 }
 
-/// Single immutable rule node inside a clean-room [`ScrdrTree`].
+impl ScrdrAction {
+    /// Returns the canonical single-letter `.RDR` tag representation (`"B"` or `"I"`).
+    #[must_use]
+    pub const fn as_tag_str(self) -> &'static str {
+        match self {
+            Self::BeginWord => "B",
+            Self::InsideWord => "I",
+        }
+    }
+
+    /// Parses a single-letter `.RDR` boundary tag (`"B"` or `"I"`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if `raw` is neither `"B"` nor `"I"`.
+    pub fn parse_tag(raw: &str) -> Result<Self> {
+        match raw {
+            "B" => Ok(Self::BeginWord),
+            "I" => Ok(Self::InsideWord),
+            other => Err(SpacyError::InvalidInput(format!(
+                "unknown SCRDR boundary conclusion '{other}' (expected 'B' or 'I')"
+            ))),
+        }
+    }
+}
+
+/// Ten context attributes inspected across the 5-syllable sliding window `[i - 2 ..= i + 2]`.
+///
+/// Corresponds to the 10-element `FWObject.context` array in upstream `RDRsegmenter`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ScrdrSlot {
+    /// Initial boundary tag (`"B"` or `"I"`) at current syllable `i` (`object.tag`, `FWObject[0]`).
+    Tag,
+    /// Lowercased syllable surface at current syllable `i` (`object.word`, `FWObject[1]`).
+    Word,
+    /// Lowercased syllable at `i - 1`, or [`SCRDR_WORD_SENTINEL`] (`object.prevWord1`, `FWObject[2]`).
+    PrevWord1,
+    /// Initial boundary tag at `i - 1`, or [`SCRDR_TAG_SENTINEL`] (`object.prevTag1`, `FWObject[3]`).
+    PrevTag1,
+    /// Lowercased syllable at `i - 2`, or [`SCRDR_WORD_SENTINEL`] (`object.prevWord2`, `FWObject[4]`).
+    PrevWord2,
+    /// Initial boundary tag at `i - 2`, or [`SCRDR_TAG_SENTINEL`] (`object.prevTag2`, `FWObject[5]`).
+    PrevTag2,
+    /// Lowercased syllable at `i + 1`, or [`SCRDR_WORD_SENTINEL`] (`object.nextWord1`, `FWObject[6]`).
+    NextWord1,
+    /// Initial boundary tag at `i + 1`, or [`SCRDR_TAG_SENTINEL`] (`object.nextTag1`, `FWObject[7]`).
+    NextTag1,
+    /// Lowercased syllable at `i + 2`, or [`SCRDR_WORD_SENTINEL`] (`object.nextWord2`, `FWObject[8]`).
+    NextWord2,
+    /// Initial boundary tag at `i + 2`, or [`SCRDR_TAG_SENTINEL`] (`object.nextTag2`, `FWObject[9]`).
+    NextTag2,
+}
+
+impl ScrdrSlot {
+    /// Parses an `object.<attr>` field name into a typed [`ScrdrSlot`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if `attr` is not one of the 10 supported window attributes.
+    pub fn parse_attr(attr: &str) -> Result<Self> {
+        match attr {
+            "tag" => Ok(Self::Tag),
+            "word" => Ok(Self::Word),
+            "prevWord1" => Ok(Self::PrevWord1),
+            "prevTag1" => Ok(Self::PrevTag1),
+            "prevWord2" => Ok(Self::PrevWord2),
+            "prevTag2" => Ok(Self::PrevTag2),
+            "nextWord1" => Ok(Self::NextWord1),
+            "nextTag1" => Ok(Self::NextTag1),
+            "nextWord2" => Ok(Self::NextWord2),
+            "nextTag2" => Ok(Self::NextTag2),
+            other => Err(SpacyError::InvalidInput(format!(
+                "unknown SCRDR context slot 'object.{other}'"
+            ))),
+        }
+    }
+
+    /// Returns the canonical `.RDR` attribute identifier (without the `"object."` prefix).
+    #[must_use]
+    pub const fn as_attr_str(self) -> &'static str {
+        match self {
+            Self::Tag => "tag",
+            Self::Word => "word",
+            Self::PrevWord1 => "prevWord1",
+            Self::PrevTag1 => "prevTag1",
+            Self::PrevWord2 => "prevWord2",
+            Self::PrevTag2 => "prevTag2",
+            Self::NextWord1 => "nextWord1",
+            Self::NextTag1 => "nextTag1",
+            Self::NextWord2 => "nextWord2",
+            Self::NextTag2 => "nextTag2",
+        }
+    }
+
+    /// Returns `true` when this slot compares lowercased syllable strings rather than `B`/`I` tags.
+    #[must_use]
+    pub const fn is_word_slot(self) -> bool {
+        matches!(
+            self,
+            Self::Word | Self::PrevWord1 | Self::PrevWord2 | Self::NextWord1 | Self::NextWord2
+        )
+    }
+
+    /// Returns the boundary sentinel mapped from `""` literals for this slot (`"<W>"` or `"<T>"`).
+    #[must_use]
+    pub const fn boundary_sentinel(self) -> &'static str {
+        if self.is_word_slot() {
+            SCRDR_WORD_SENTINEL
+        } else {
+            SCRDR_TAG_SENTINEL
+        }
+    }
+}
+
+/// Comparison operator inside an atomic [`ScrdrPredicate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScrdrOperator {
+    /// Exact string equality (`==`).
+    Eq,
+    /// Exact string inequality (`!=`).
+    Ne,
+}
+
+impl ScrdrOperator {
+    /// Returns the `.RDR` operator token (`"=="` or `"!="`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Eq => "==",
+            Self::Ne => "!=",
+        }
+    }
+}
+
+/// Precompiled atomic comparison clause referencing an interned slice in [`ScrdrTree`]'s symbol pool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrdrPredicate {
+    /// Context window attribute tested by this clause.
+    pub slot: ScrdrSlot,
+    /// Equality or inequality comparison operator.
+    pub operator: ScrdrOperator,
+    symbol_offset: u32,
+    symbol_len: u32,
+}
+
+impl ScrdrPredicate {
+    /// Returns the context slot inspected by this predicate.
+    #[must_use]
+    pub const fn slot(&self) -> ScrdrSlot {
+        self.slot
+    }
+
+    /// Returns the comparison operator applied by this predicate.
+    #[must_use]
+    pub const fn operator(&self) -> ScrdrOperator {
+        self.operator
+    }
+}
+
+/// Zero-allocation 5-syllable sliding window (`[i - 2, i - 1, i, i + 1, i + 2]`) evaluated by [`ScrdrTree`].
+///
+/// All word fields borrow lowercased syllable strings (matching `WordTag.word` in upstream
+/// `RDRsegmenter`), while out-of-bounds positions borrow [`SCRDR_WORD_SENTINEL`] (`"<W>"`) and
+/// [`SCRDR_TAG_SENTINEL`] (`"<T>"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrdrContext<'a> {
+    /// Lowercased syllable at `i - 2`, or [`SCRDR_WORD_SENTINEL`] when `i < 2`.
+    pub prev_word2: &'a str,
+    /// Initial tag at `i - 2` (`"B"` / `"I"`), or [`SCRDR_TAG_SENTINEL`] when `i < 2`.
+    pub prev_tag2: &'a str,
+    /// Lowercased syllable at `i - 1`, or [`SCRDR_WORD_SENTINEL`] when `i < 1`.
+    pub prev_word1: &'a str,
+    /// Initial tag at `i - 1` (`"B"` / `"I"`), or [`SCRDR_TAG_SENTINEL`] when `i < 1`.
+    pub prev_tag1: &'a str,
+    /// Lowercased syllable at the current index `i`.
+    pub word: &'a str,
+    /// Initial boundary action assigned to the current syllable `i`.
+    pub initial_action: ScrdrAction,
+    /// Lowercased syllable at `i + 1`, or [`SCRDR_WORD_SENTINEL`] when `i + 1 >= len`.
+    pub next_word1: &'a str,
+    /// Initial tag at `i + 1` (`"B"` / `"I"`), or [`SCRDR_TAG_SENTINEL`] when `i + 1 >= len`.
+    pub next_tag1: &'a str,
+    /// Lowercased syllable at `i + 2`, or [`SCRDR_WORD_SENTINEL`] when `i + 2 >= len`.
+    pub next_word2: &'a str,
+    /// Initial tag at `i + 2` (`"B"` / `"I"`), or [`SCRDR_TAG_SENTINEL`] when `i + 2 >= len`.
+    pub next_tag2: &'a str,
+}
+
+impl<'a> ScrdrContext<'a> {
+    /// Builds a single-syllable [`ScrdrContext`] surrounded by sentence-boundary sentinels.
+    #[must_use]
+    pub const fn single(word: &'a str, initial_action: ScrdrAction) -> Self {
+        Self {
+            prev_word2: SCRDR_WORD_SENTINEL,
+            prev_tag2: SCRDR_TAG_SENTINEL,
+            prev_word1: SCRDR_WORD_SENTINEL,
+            prev_tag1: SCRDR_TAG_SENTINEL,
+            word,
+            initial_action,
+            next_word1: SCRDR_WORD_SENTINEL,
+            next_tag1: SCRDR_TAG_SENTINEL,
+            next_word2: SCRDR_WORD_SENTINEL,
+            next_tag2: SCRDR_TAG_SENTINEL,
+        }
+    }
+
+    /// Borrows the 5-syllable sliding window centered at `index` from `lower_words` and `initial_tags`
+    /// without heap allocation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if `lower_words.len() != initial_tags.len()` or if
+    /// `index >= lower_words.len()`.
+    pub fn from_window<S: AsRef<str>>(
+        lower_words: &'a [S],
+        initial_tags: &[ScrdrAction],
+        index: usize,
+    ) -> Result<Self> {
+        let len = lower_words.len();
+        if len != initial_tags.len() {
+            return Err(SpacyError::InvalidInput(format!(
+                "SCRDR lower_words length ({len}) does not match initial_tags length ({})",
+                initial_tags.len()
+            )));
+        }
+        if index >= len {
+            return Err(SpacyError::InvalidInput(format!(
+                "SCRDR window index {index} out of bounds for sequence length {len}"
+            )));
+        }
+
+        let (prev_word2, prev_tag2) = if index >= 2 {
+            (
+                lower_words[index - 2].as_ref(),
+                initial_tags[index - 2].as_tag_str(),
+            )
+        } else {
+            (SCRDR_WORD_SENTINEL, SCRDR_TAG_SENTINEL)
+        };
+
+        let (prev_word1, prev_tag1) = if index >= 1 {
+            (
+                lower_words[index - 1].as_ref(),
+                initial_tags[index - 1].as_tag_str(),
+            )
+        } else {
+            (SCRDR_WORD_SENTINEL, SCRDR_TAG_SENTINEL)
+        };
+
+        let (next_word1, next_tag1) = if index + 1 < len {
+            (
+                lower_words[index + 1].as_ref(),
+                initial_tags[index + 1].as_tag_str(),
+            )
+        } else {
+            (SCRDR_WORD_SENTINEL, SCRDR_TAG_SENTINEL)
+        };
+
+        let (next_word2, next_tag2) = if index + 2 < len {
+            (
+                lower_words[index + 2].as_ref(),
+                initial_tags[index + 2].as_tag_str(),
+            )
+        } else {
+            (SCRDR_WORD_SENTINEL, SCRDR_TAG_SENTINEL)
+        };
+
+        Ok(Self {
+            prev_word2,
+            prev_tag2,
+            prev_word1,
+            prev_tag1,
+            word: lower_words[index].as_ref(),
+            initial_action: initial_tags[index],
+            next_word1,
+            next_tag1,
+            next_word2,
+            next_tag2,
+        })
+    }
+
+    /// Returns the borrowed string slice for `slot` within this window.
+    #[must_use]
+    pub const fn slot_value(&self, slot: ScrdrSlot) -> &'a str {
+        match slot {
+            ScrdrSlot::Tag => self.initial_action.as_tag_str(),
+            ScrdrSlot::Word => self.word,
+            ScrdrSlot::PrevWord1 => self.prev_word1,
+            ScrdrSlot::PrevTag1 => self.prev_tag1,
+            ScrdrSlot::PrevWord2 => self.prev_word2,
+            ScrdrSlot::PrevTag2 => self.prev_tag2,
+            ScrdrSlot::NextWord1 => self.next_word1,
+            ScrdrSlot::NextTag1 => self.next_tag1,
+            ScrdrSlot::NextWord2 => self.next_word2,
+            ScrdrSlot::NextTag2 => self.next_tag2,
+        }
+    }
+}
+
+/// Single immutable rule node inside a flat-arena [`ScrdrTree`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScrdrNode {
     /// Human-readable context predicate expression evaluated at this node.
     pub condition: Box<str>,
     /// Boundary decision applied when `condition` holds and no `except_child` overrides it.
     pub action: ScrdrAction,
-    /// Optional index of the exception child node (`if-true` refinement branch).
+    /// Optional arena index of the exception child node (`if-true` refinement branch).
     pub except_child: Option<u32>,
-    /// Optional index of the sibling fallback node (`if-false` branch).
-    pub else_child: Option<u32>,
+    /// Optional arena index of the sibling fallback node (`if-false` branch).
+    pub else_sibling: Option<u32>,
 }
 
-/// Immutable, thread-safe Single Classification Ripple Down Rules tree for syllable segmentation.
+impl ScrdrNode {
+    /// Creates an [`ScrdrNode`] with explicit flat-arena branch indices.
+    #[must_use]
+    pub fn new(
+        condition: impl Into<Box<str>>,
+        action: ScrdrAction,
+        except_child: Option<u32>,
+        else_sibling: Option<u32>,
+    ) -> Self {
+        Self {
+            condition: condition.into(),
+            action,
+            except_child,
+            else_sibling,
+        }
+    }
+
+    /// Returns [`Self::else_sibling`] under upstream SCRDR `elseChild` naming.
+    #[must_use]
+    pub const fn else_child(&self) -> Option<u32> {
+        self.else_sibling
+    }
+}
+
+const _: fn() = || {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<ScrdrTree>();
+};
+
+/// Immutable, thread-safe flat-arena Single Classification Ripple Down Rules tree.
+///
+/// # Thread Safety & Determinism
+///
+/// Stores all nodes, precompiled conjunction predicates, and deduplicated symbol literals in
+/// immutable `Arc` slices without recursive heap pointers or interior mutability, enabling
+/// lock-free `Send + Sync` evaluation and deterministic drop without stack overflow.
 #[derive(Debug, Clone)]
 pub struct ScrdrTree {
     nodes: Arc<[ScrdrNode]>,
+    predicate_ranges: Arc<[Range<usize>]>,
+    predicates: Arc<[ScrdrPredicate]>,
+    symbol_pool: Arc<str>,
+    root_conclusion: Option<ScrdrAction>,
     default_action: ScrdrAction,
 }
 
@@ -886,41 +1235,732 @@ impl Default for ScrdrTree {
 }
 
 impl ScrdrTree {
-    /// Creates an empty [`ScrdrTree`] defaulting to [`ScrdrAction::BeginWord`].
+    /// Creates an empty passthrough [`ScrdrTree`] (`default_action` = [`ScrdrAction::BeginWord`]).
+    ///
+    /// When evaluated, an empty passthrough tree preserves `ctx.initial_action` unchanged.
     #[must_use]
     pub fn empty() -> Self {
         Self {
             nodes: Arc::from([]),
+            predicate_ranges: Arc::from([]),
+            predicates: Arc::from([]),
+            symbol_pool: Arc::from(""),
+            root_conclusion: None,
             default_action: ScrdrAction::BeginWord,
         }
     }
 
-    /// Creates an [`ScrdrTree`] from pre-validated [`ScrdrNode`] records and `default_action`.
+    /// Creates an [`ScrdrTree`] from pre-built [`ScrdrNode`] records and `default_action`.
+    ///
+    /// Compiles each node's `condition` expression (`"True"` or `.RDR` conjunction clauses) into
+    /// the internal flat predicate arena. Unparseable condition strings are marked non-matching;
+    /// prefer [`Self::try_from_nodes`] or [`Self::parse_rdr_str`] when strict syntax validation is
+    /// required.
     #[must_use]
     pub fn new(nodes: Vec<ScrdrNode>, default_action: ScrdrAction) -> Self {
+        let mut pool = SymbolPoolBuilder::new();
+        let mut predicates = Vec::new();
+        let mut predicate_ranges = Vec::with_capacity(nodes.len());
+        let mut unmatchable_mask = Vec::with_capacity(nodes.len());
+
+        for node in &nodes {
+            let trimmed = node.condition.trim();
+            let start = predicates.len();
+            if trimmed == "True" {
+                predicate_ranges.push(start..start);
+                unmatchable_mask.push(false);
+            } else if parse_condition_conjunction(trimmed, 0, &mut pool, &mut predicates).is_ok() {
+                let end = predicates.len();
+                predicate_ranges.push(start..end);
+                unmatchable_mask.push(false);
+            } else {
+                predicates.truncate(start);
+                if let Ok((off, len)) = pool.intern("\u{0}__UNMATCHABLE__") {
+                    predicates.push(ScrdrPredicate {
+                        slot: ScrdrSlot::Tag,
+                        operator: ScrdrOperator::Eq,
+                        symbol_offset: off,
+                        symbol_len: len,
+                    });
+                    predicate_ranges.push(start..(start + 1));
+                } else {
+                    predicate_ranges.push(start..start);
+                }
+                unmatchable_mask.push(true);
+            }
+        }
+        let _ = unmatchable_mask;
+
         Self {
             nodes: Arc::from(nodes),
+            predicate_ranges: Arc::from(predicate_ranges),
+            predicates: Arc::from(predicates),
+            symbol_pool: pool.finish(),
+            root_conclusion: Some(default_action),
             default_action,
         }
     }
 
-    /// Returns the number of rule nodes in this tree.
+    /// Validates and compiles pre-built [`ScrdrNode`] records into a flat-arena [`ScrdrTree`].
+    ///
+    /// Pass `root_conclusion = None` to model the standard `.RDR` `"NN"` passthrough root (keeping
+    /// `ctx.initial_action` when no rule node fires), or `Some(action)` to force a fallback action.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if any `node.condition` fails `.RDR` clause syntax
+    /// parsing or if any `except_child` / `else_sibling` index exceeds `nodes.len()`.
+    pub fn try_from_nodes(
+        nodes: Vec<ScrdrNode>,
+        root_conclusion: Option<ScrdrAction>,
+    ) -> Result<Self> {
+        let node_count = nodes.len();
+        let mut pool = SymbolPoolBuilder::new();
+        let mut predicates = Vec::new();
+        let mut predicate_ranges = Vec::with_capacity(node_count);
+
+        for (idx, node) in nodes.iter().enumerate() {
+            if let Some(ex) = node.except_child
+                && (ex as usize) >= node_count
+            {
+                return Err(SpacyError::InvalidInput(format!(
+                    "SCRDR node[{idx}] except_child index {ex} out of bounds for {node_count} nodes"
+                )));
+            }
+            if let Some(el) = node.else_sibling
+                && (el as usize) >= node_count
+            {
+                return Err(SpacyError::InvalidInput(format!(
+                    "SCRDR node[{idx}] else_sibling index {el} out of bounds for {node_count} nodes"
+                )));
+            }
+
+            let trimmed = node.condition.trim();
+            let start = predicates.len();
+            if trimmed != "True" {
+                parse_condition_conjunction(trimmed, idx + 1, &mut pool, &mut predicates)?;
+            }
+            let end = predicates.len();
+            predicate_ranges.push(start..end);
+        }
+
+        let default_action = root_conclusion.unwrap_or(ScrdrAction::BeginWord);
+        Ok(Self {
+            nodes: Arc::from(nodes),
+            predicate_ranges: Arc::from(predicate_ranges),
+            predicates: Arc::from(predicates),
+            symbol_pool: pool.finish(),
+            root_conclusion,
+            default_action,
+        })
+    }
+
+    /// Parses an `RDRsegmenter`-compatible `.RDR` text ruleset into an immutable [`ScrdrTree`].
+    ///
+    /// Enforces [`SegmenterLimits::max_resource_bytes`], [`SegmenterLimits::max_lexicon_entries`],
+    /// and [`MAX_SCRDR_DEPTH`] (`64`), skips blank lines and `"cc:"` cornerstone comments, maps
+    /// `""` literals to [`SCRDR_WORD_SENTINEL`] / [`SCRDR_TAG_SENTINEL`], and rejects malformed
+    /// indentation jumps, unknown slots, or broken quotes without silent fallback.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if `content` exceeds size/entry/depth limits, lacks a
+    /// valid depth-0 root line, jumps more than one tab level forward, or contains invalid rule syntax.
+    pub fn parse_rdr_str(content: &str, limits: &SegmenterLimits) -> Result<Self> {
+        limits.validate_resource_len(content.len())?;
+
+        let stripped = content.strip_prefix('\u{FEFF}').unwrap_or(content);
+        let mut nodes: Vec<ScrdrNode> = Vec::new();
+        let mut predicate_ranges: Vec<Range<usize>> = Vec::new();
+        let mut predicates: Vec<ScrdrPredicate> = Vec::new();
+        let mut pool = SymbolPoolBuilder::new();
+
+        // Active ancestor node index at each 1-based depth (`ancestors[d - 1]` sits at `depth == d`).
+        let mut ancestors: Vec<usize> = Vec::new();
+        let mut saw_root = false;
+        let mut root_conclusion: Option<ScrdrAction> = None;
+
+        for (zero_idx, raw_line) in stripped.lines().enumerate() {
+            let line_no = zero_idx + 1;
+            let trimmed = raw_line.trim();
+            if trimmed.is_empty() || trimmed.starts_with("cc:") {
+                continue;
+            }
+
+            let depth = raw_line.bytes().take_while(|&b| b == b'\t').count();
+            let after_tabs = &raw_line[depth..];
+            if after_tabs.starts_with(' ') || after_tabs.starts_with('\t') {
+                return Err(SpacyError::InvalidInput(format!(
+                    "mixed space and tab indentation in .RDR rule at line {line_no}"
+                )));
+            }
+
+            if !saw_root {
+                if depth != 0 {
+                    return Err(SpacyError::InvalidInput(format!(
+                        "expected depth-0 root rule at line {line_no}, found tab depth {depth}"
+                    )));
+                }
+                let (lhs, rhs) = split_rule_colon(after_tabs.trim(), line_no)?;
+                if lhs != "True" {
+                    return Err(SpacyError::InvalidInput(format!(
+                        "expected root condition 'True' at line {line_no}, found '{lhs}'"
+                    )));
+                }
+                let root_tag = parse_conclusion_rhs(rhs, line_no)?;
+                root_conclusion = match root_tag.as_str() {
+                    "NN" => None,
+                    "B" => Some(ScrdrAction::BeginWord),
+                    "I" => Some(ScrdrAction::InsideWord),
+                    other => {
+                        return Err(SpacyError::InvalidInput(format!(
+                            "invalid root conclusion '{other}' at line {line_no} (expected 'NN', 'B', or 'I')"
+                        )));
+                    }
+                };
+                saw_root = true;
+                continue;
+            }
+
+            if depth == 0 {
+                return Err(SpacyError::InvalidInput(format!(
+                    "unexpected additional depth-0 rule at line {line_no}"
+                )));
+            }
+            if depth > MAX_SCRDR_DEPTH {
+                return Err(SpacyError::InvalidInput(format!(
+                    "SCRDR rule depth {depth} at line {line_no} exceeds MAX_SCRDR_DEPTH ({MAX_SCRDR_DEPTH})"
+                )));
+            }
+            if depth > ancestors.len() + 1 {
+                return Err(SpacyError::InvalidInput(format!(
+                    "invalid SCRDR indentation jump from depth {} to {depth} at line {line_no}",
+                    ancestors.len()
+                )));
+            }
+
+            let next_count = nodes.len().saturating_add(1);
+            limits.validate_entry_count(next_count)?;
+            let new_idx = nodes.len();
+            let new_idx_u32 = u32::try_from(new_idx).map_err(|_| {
+                SpacyError::InvalidInput(String::from("SCRDR node count exceeds u32::MAX"))
+            })?;
+
+            let rule_body = after_tabs.trim();
+            let (lhs, rhs) = split_rule_colon(rule_body, line_no)?;
+            let concl_raw = parse_conclusion_rhs(rhs, line_no)?;
+            let action = ScrdrAction::parse_tag(&concl_raw).map_err(|_| {
+                SpacyError::InvalidInput(format!(
+                    "invalid SCRDR rule conclusion '{concl_raw}' at line {line_no} (expected 'B' or 'I')"
+                ))
+            })?;
+
+            let pred_start = predicates.len();
+            parse_condition_conjunction(lhs, line_no, &mut pool, &mut predicates)?;
+            let pred_end = predicates.len();
+
+            nodes.push(ScrdrNode {
+                condition: lhs.into(),
+                action,
+                except_child: None,
+                else_sibling: None,
+            });
+            predicate_ranges.push(pred_start..pred_end);
+
+            if depth == ancestors.len() + 1 {
+                if depth >= 2 {
+                    let parent_idx = ancestors[depth - 2];
+                    nodes[parent_idx].except_child = Some(new_idx_u32);
+                }
+                ancestors.push(new_idx);
+            } else {
+                let prev_at_depth = ancestors[depth - 1];
+                nodes[prev_at_depth].else_sibling = Some(new_idx_u32);
+                ancestors[depth - 1] = new_idx;
+                ancestors.truncate(depth);
+            }
+        }
+
+        if !saw_root {
+            return Err(SpacyError::InvalidInput(String::from(
+                "empty .RDR rule input: missing depth-0 root rule",
+            )));
+        }
+
+        let default_action = root_conclusion.unwrap_or(ScrdrAction::BeginWord);
+        Ok(Self {
+            nodes: Arc::from(nodes),
+            predicate_ranges: Arc::from(predicate_ranges),
+            predicates: Arc::from(predicates),
+            symbol_pool: pool.finish(),
+            root_conclusion,
+            default_action,
+        })
+    }
+
+    /// Loads and parses an external `.RDR` rule file from `path` via [`BoundedResourceLoader::read_file_bytes`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::Io`] on file open/read errors, or [`SpacyError::InvalidInput`] if
+    /// byte/entry/depth limits are exceeded, UTF-8 decoding fails, or `.RDR` syntax is invalid.
+    pub fn from_rdr_file(path: impl AsRef<Path>, limits: &SegmenterLimits) -> Result<Self> {
+        let raw = BoundedResourceLoader::new(*limits).read_file_bytes(path)?;
+        let content = std::str::from_utf8(&raw).map_err(|e| {
+            SpacyError::InvalidInput(format!("invalid UTF-8 in .RDR rule file: {e}"))
+        })?;
+        Self::parse_rdr_str(content, limits)
+    }
+
+    /// Returns the number of depth `>= 1` rule nodes in this tree.
     #[must_use]
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
 
-    /// Returns `true` if this tree contains zero rule nodes.
+    /// Returns `true` if this tree contains zero depth `>= 1` rule nodes.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
 
-    /// Returns the fallback [`ScrdrAction`] applied when no rule node matches.
+    /// Returns the fallback [`ScrdrAction`] configured on this tree.
     #[must_use]
     pub const fn default_action(&self) -> ScrdrAction {
         self.default_action
     }
+
+    /// Returns `true` when the depth-0 root preserves `ctx.initial_action` (`"NN"` root) upon no match.
+    #[must_use]
+    pub const fn is_passthrough_root(&self) -> bool {
+        self.root_conclusion.is_none()
+    }
+
+    /// Borrows the flat arena of [`ScrdrNode`] records.
+    #[must_use]
+    pub fn nodes(&self) -> &[ScrdrNode] {
+        &self.nodes
+    }
+
+    /// Borrows the precompiled conjunction predicates for `node_index`.
+    #[must_use]
+    pub fn node_predicates(&self, node_index: usize) -> Option<&[ScrdrPredicate]> {
+        let range = self.predicate_ranges.get(node_index)?.clone();
+        self.predicates.get(range)
+    }
+
+    /// Resolves the interned expected string literal referenced by `predicate`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if `predicate` does not point to a valid UTF-8 slice
+    /// inside this tree's symbol pool.
+    pub fn predicate_expected(&self, predicate: &ScrdrPredicate) -> Result<&str> {
+        let start = predicate.symbol_offset as usize;
+        let end = start.saturating_add(predicate.symbol_len as usize);
+        self.symbol_pool.get(start..end).ok_or_else(|| {
+            SpacyError::InvalidInput(format!(
+                "SCRDR symbol slice ({start}..{end}) out of bounds for pool length {}",
+                self.symbol_pool.len()
+            ))
+        })
+    }
+
+    /// Evaluates this [`ScrdrTree`] non-recursively against a 5-syllable [`ScrdrContext`] without
+    /// heap allocation.
+    ///
+    /// Traverses `except_child` on satisfied conditions (recording `last_fired_action`) and
+    /// `else_sibling` on unsatisfied conditions. When no rule node fires and the root is a
+    /// passthrough `"NN"` rule, returns `ctx.initial_action` unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if the number of visited nodes exceeds
+    /// [`SegmenterLimits::max_lattice_edges_per_chunk`] or if an arena index is out of bounds.
+    pub fn evaluate(
+        &self,
+        ctx: &ScrdrContext<'_>,
+        limits: &SegmenterLimits,
+    ) -> Result<ScrdrAction> {
+        let mut last_fired_action: Option<ScrdrAction> = self.root_conclusion;
+        let mut current: Option<u32> = if self.nodes.is_empty() { None } else { Some(0) };
+        let mut visited_nodes = 0usize;
+
+        while let Some(idx_u32) = current {
+            visited_nodes = visited_nodes.saturating_add(1);
+            limits.validate_lattice_edges(visited_nodes)?;
+
+            let idx = idx_u32 as usize;
+            let Some(node) = self.nodes.get(idx) else {
+                return Err(SpacyError::InvalidInput(format!(
+                    "SCRDR node index {idx} out of bounds for arena length {}",
+                    self.nodes.len()
+                )));
+            };
+
+            if self.is_node_satisfied(idx, ctx)? {
+                last_fired_action = Some(node.action);
+                current = node.except_child;
+            } else {
+                current = node.else_sibling;
+            }
+        }
+
+        Ok(last_fired_action.unwrap_or(ctx.initial_action))
+    }
+
+    /// Evaluates a sentence of lowercased syllables left-to-right without mutating `initial_tags`
+    /// in place, matching upstream `RDRsegmenter.segmentTokenizedString`.
+    ///
+    /// Subsequent syllables always inspect the unmodified `initial_tags` in `prevTag1` and
+    /// `prevTag2` slots regardless of rule overrides fired at earlier positions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if `lower_words.len() != initial_tags.len()` or if
+    /// node evaluation exceeds [`SegmenterLimits::max_lattice_edges_per_chunk`].
+    pub fn evaluate_sequence<S: AsRef<str>>(
+        &self,
+        lower_words: &[S],
+        initial_tags: &[ScrdrAction],
+        limits: &SegmenterLimits,
+    ) -> Result<Vec<ScrdrAction>> {
+        if lower_words.len() != initial_tags.len() {
+            return Err(SpacyError::InvalidInput(format!(
+                "SCRDR lower_words length ({}) does not match initial_tags length ({})",
+                lower_words.len(),
+                initial_tags.len()
+            )));
+        }
+        let mut out = Vec::with_capacity(lower_words.len());
+        for idx in 0..lower_words.len() {
+            let ctx = ScrdrContext::from_window(lower_words, initial_tags, idx)?;
+            out.push(self.evaluate(&ctx, limits)?);
+        }
+        Ok(out)
+    }
+
+    fn is_node_satisfied(&self, node_idx: usize, ctx: &ScrdrContext<'_>) -> Result<bool> {
+        let Some(range) = self.predicate_ranges.get(node_idx) else {
+            return Err(SpacyError::InvalidInput(format!(
+                "missing predicate range for SCRDR node {node_idx}"
+            )));
+        };
+        let Some(clauses) = self.predicates.get(range.clone()) else {
+            return Err(SpacyError::InvalidInput(format!(
+                "predicate range ({}..{}) out of bounds for SCRDR node {node_idx}",
+                range.start, range.end
+            )));
+        };
+
+        for clause in clauses {
+            let expected = self.predicate_expected(clause)?;
+            let actual = ctx.slot_value(clause.slot);
+            let matched = match clause.operator {
+                ScrdrOperator::Eq => actual == expected,
+                ScrdrOperator::Ne => actual != expected,
+            };
+            if !matched {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+struct SymbolPoolBuilder {
+    buf: String,
+    interned: BTreeMap<String, (u32, u32)>,
+}
+
+impl SymbolPoolBuilder {
+    fn new() -> Self {
+        Self {
+            buf: String::new(),
+            interned: BTreeMap::new(),
+        }
+    }
+
+    fn intern(&mut self, symbol: &str) -> Result<(u32, u32)> {
+        if let Some(&span) = self.interned.get(symbol) {
+            return Ok(span);
+        }
+        let offset = u32::try_from(self.buf.len()).map_err(|_| {
+            SpacyError::InvalidInput(String::from("SCRDR symbol pool offset exceeds u32::MAX"))
+        })?;
+        let len = u32::try_from(symbol.len()).map_err(|_| {
+            SpacyError::InvalidInput(String::from("SCRDR symbol length exceeds u32::MAX"))
+        })?;
+        self.buf.push_str(symbol);
+        self.buf.len().checked_add(0).ok_or_else(|| {
+            SpacyError::InvalidInput(String::from("SCRDR symbol pool size overflow"))
+        })?;
+        self.interned.insert(String::from(symbol), (offset, len));
+        Ok((offset, len))
+    }
+
+    fn finish(self) -> Arc<str> {
+        Arc::from(self.buf)
+    }
+}
+
+fn split_rule_colon(line: &str, line_no: usize) -> Result<(&str, &str)> {
+    let bytes = line.as_bytes();
+    let mut in_quotes = false;
+    let mut escaped = false;
+    let mut split_at: Option<usize> = None;
+
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_quotes {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_quotes = false;
+            }
+            i += 1;
+            continue;
+        }
+
+        if b == b'"' {
+            in_quotes = true;
+            i += 1;
+            continue;
+        }
+
+        if line[i..].starts_with(" : ") {
+            if split_at.is_some() {
+                return Err(SpacyError::InvalidInput(format!(
+                    "multiple ' : ' delimiters in .RDR rule at line {line_no}"
+                )));
+            }
+            split_at = Some(i);
+            i += 3;
+            continue;
+        }
+        i += 1;
+    }
+
+    if in_quotes {
+        return Err(SpacyError::InvalidInput(format!(
+            "unclosed double quote in .RDR rule at line {line_no}"
+        )));
+    }
+
+    let Some(pos) = split_at else {
+        return Err(SpacyError::InvalidInput(format!(
+            "missing ' : ' delimiter in .RDR rule at line {line_no}"
+        )));
+    };
+    let lhs = line[..pos].trim();
+    let rhs = line[(pos + 3)..].trim();
+    if lhs.is_empty() || rhs.is_empty() {
+        return Err(SpacyError::InvalidInput(format!(
+            "empty condition or conclusion in .RDR rule at line {line_no}"
+        )));
+    }
+    Ok((lhs, rhs))
+}
+
+fn parse_conclusion_rhs(rhs: &str, line_no: usize) -> Result<String> {
+    let after_key = rhs
+        .trim()
+        .strip_prefix("object.conclusion")
+        .ok_or_else(|| {
+            SpacyError::InvalidInput(format!(
+                "expected 'object.conclusion = \"...\"' at line {line_no}, found '{rhs}'"
+            ))
+        })?
+        .trim_start();
+    let after_eq = after_key
+        .strip_prefix('=')
+        .ok_or_else(|| {
+            SpacyError::InvalidInput(format!(
+                "missing '=' in SCRDR conclusion at line {line_no}: '{rhs}'"
+            ))
+        })?
+        .trim();
+    if after_eq.starts_with('=') {
+        return Err(SpacyError::InvalidInput(format!(
+            "expected '=' rather than '==' in SCRDR conclusion at line {line_no}"
+        )));
+    }
+    parse_quoted_literal(after_eq, line_no)
+}
+
+fn parse_condition_conjunction(
+    lhs: &str,
+    line_no: usize,
+    pool: &mut SymbolPoolBuilder,
+    out_predicates: &mut Vec<ScrdrPredicate>,
+) -> Result<()> {
+    let clauses = split_conjunction_clauses(lhs, line_no)?;
+    if clauses.is_empty() {
+        return Err(SpacyError::InvalidInput(format!(
+            "empty SCRDR condition at line {line_no}"
+        )));
+    }
+
+    for raw_clause in clauses {
+        let clause = raw_clause.trim();
+        let after_obj = clause.strip_prefix("object.").ok_or_else(|| {
+            SpacyError::InvalidInput(format!(
+                "SCRDR condition clause '{clause}' at line {line_no} must start with 'object.'"
+            ))
+        })?;
+
+        let attr_len = after_obj
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            .count();
+        if attr_len == 0 {
+            return Err(SpacyError::InvalidInput(format!(
+                "missing slot name after 'object.' in clause '{clause}' at line {line_no}"
+            )));
+        }
+        let attr_name = &after_obj[..attr_len];
+        let slot = ScrdrSlot::parse_attr(attr_name)
+            .map_err(|e| SpacyError::InvalidInput(format!("{e} at line {line_no}")))?;
+
+        let after_attr = after_obj[attr_len..].trim_start();
+        let (operator, after_op) = if let Some(rest) = after_attr.strip_prefix("==") {
+            (ScrdrOperator::Eq, rest.trim())
+        } else if let Some(rest) = after_attr.strip_prefix("!=") {
+            (ScrdrOperator::Ne, rest.trim())
+        } else {
+            return Err(SpacyError::InvalidInput(format!(
+                "expected '==' or '!=' operator in SCRDR clause '{clause}' at line {line_no}"
+            )));
+        };
+
+        let raw_val = parse_quoted_literal(after_op, line_no)?;
+        let effective_val = if raw_val.is_empty() {
+            slot.boundary_sentinel()
+        } else {
+            raw_val.as_str()
+        };
+        let (symbol_offset, symbol_len) = pool.intern(effective_val)?;
+        out_predicates.push(ScrdrPredicate {
+            slot,
+            operator,
+            symbol_offset,
+            symbol_len,
+        });
+    }
+
+    Ok(())
+}
+
+fn split_conjunction_clauses(lhs: &str, line_no: usize) -> Result<Vec<&str>> {
+    let bytes = lhs.as_bytes();
+    let mut clauses = Vec::new();
+    let mut in_quotes = false;
+    let mut escaped = false;
+    let mut seg_start = 0usize;
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_quotes {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_quotes = false;
+            }
+            i += 1;
+            continue;
+        }
+
+        if b == b'"' {
+            in_quotes = true;
+            i += 1;
+            continue;
+        }
+
+        if lhs[i..].starts_with(" and ") {
+            let part = lhs[seg_start..i].trim();
+            if part.is_empty() {
+                return Err(SpacyError::InvalidInput(format!(
+                    "empty conjunction operand in SCRDR condition at line {line_no}"
+                )));
+            }
+            clauses.push(part);
+            i += 5;
+            seg_start = i;
+            continue;
+        }
+        i += 1;
+    }
+
+    if in_quotes {
+        return Err(SpacyError::InvalidInput(format!(
+            "unclosed double quote in SCRDR condition at line {line_no}"
+        )));
+    }
+
+    let tail = lhs[seg_start..].trim();
+    if tail.is_empty() {
+        return Err(SpacyError::InvalidInput(format!(
+            "trailing 'and' without operand in SCRDR condition at line {line_no}"
+        )));
+    }
+    clauses.push(tail);
+    Ok(clauses)
+}
+
+fn parse_quoted_literal(raw: &str, line_no: usize) -> Result<String> {
+    let Some(inner) = raw.strip_prefix('"') else {
+        return Err(SpacyError::InvalidInput(format!(
+            "expected quoted string literal at line {line_no}, found '{raw}'"
+        )));
+    };
+
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.char_indices();
+    let mut closed_end: Option<usize> = None;
+
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '\\' {
+            let Some((_, esc)) = chars.next() else {
+                return Err(SpacyError::InvalidInput(format!(
+                    "dangling backslash escape in string literal at line {line_no}"
+                )));
+            };
+            match esc {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                't' => out.push('\t'),
+                'n' => out.push('\n'),
+                other => {
+                    out.push('\\');
+                    out.push(other);
+                }
+            }
+        } else if ch == '"' {
+            closed_end = Some(idx + 1);
+            break;
+        } else {
+            out.push(ch);
+        }
+    }
+
+    let Some(after_quote) = closed_end else {
+        return Err(SpacyError::InvalidInput(format!(
+            "unclosed string literal at line {line_no}: '{raw}'"
+        )));
+    };
+    if !inner[after_quote..].trim().is_empty() {
+        return Err(SpacyError::InvalidInput(format!(
+            "unexpected trailing characters after string literal at line {line_no}: '{}'",
+            &inner[after_quote..]
+        )));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1139,6 +2179,250 @@ mod tests {
         let tight = SegmenterLimits::new().with_max_lattice_edges_per_chunk(1);
         assert!(matches!(
             bimm.solve_units(&vi_trie, vi_text, &vi_units, &tight),
+            Err(SpacyError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn scrdr_tree_parses_multilevel_except_else_sentinels_and_evaluates_non_in_place() {
+        let rdr = concat!(
+            "\u{FEFF}True : object.conclusion = \"NN\"\r\n",
+            "\r\n",
+            " \tcc: cornerstone comment skipped before depth-1 rule\n",
+            "\tobject.tag == \"I\" : object.conclusion = \"I\"\n",
+            "\t\tobject.prevWord1 == \"nhà\" and object.word == \"trường\" : object.conclusion = \"B\"\n",
+            "\t\t\tobject.nextWord1 == \"mới\" and object.nextTag2 == \"\" : object.conclusion = \"I\"\n",
+            "\t\tobject.word == \"học\" and object.prevWord2 == \"\" and object.nextWord1 != \"tập\" : object.conclusion = \"B\"\n",
+            "\tobject.tag == \"B\" : object.conclusion = \"B\"\n",
+            " \t\tcc: another cornerstone comment\n",
+            "\t\tobject.prevWord1 == \"sinh\" and object.prevTag1 == \"I\" and object.word == \"giỏi\" : object.conclusion = \"I\"\n",
+            "\t\tobject.prevWord1 == \"\" and object.prevTag1 == \"\" and object.word == \"đầu\" : object.conclusion = \"B\"\n",
+        );
+
+        let limits = SegmenterLimits::default();
+        let tree = ScrdrTree::parse_rdr_str(rdr, &limits).unwrap();
+        assert!(tree.is_passthrough_root());
+        assert_eq!(tree.len(), 7);
+        assert_eq!(tree.nodes()[0].except_child, Some(1));
+        assert_eq!(tree.nodes()[0].else_sibling, Some(4));
+        assert_eq!(tree.nodes()[0].else_child(), Some(4));
+        assert_eq!(tree.nodes()[1].except_child, Some(2));
+        assert_eq!(tree.nodes()[1].else_sibling, Some(3));
+        assert_eq!(tree.nodes()[4].except_child, Some(5));
+        assert_eq!(tree.nodes()[5].else_sibling, Some(6));
+
+        // Verify empty-string literal "" was mapped to "<T>" and "<W>" sentinels in symbol pool.
+        let n2_preds = tree.node_predicates(2).unwrap();
+        assert_eq!(n2_preds[1].slot(), ScrdrSlot::NextTag2);
+        assert_eq!(tree.predicate_expected(&n2_preds[1]).unwrap(), "<T>");
+        let n3_preds = tree.node_predicates(3).unwrap();
+        assert_eq!(n3_preds[1].slot(), ScrdrSlot::PrevWord2);
+        assert_eq!(n3_preds[2].operator(), ScrdrOperator::Ne);
+        assert_eq!(tree.predicate_expected(&n3_preds[1]).unwrap(), "<W>");
+
+        // Depth-2 fires ("B"), then depth-3 exception overrides back to ("I") when nextWord1 == "mới" at sentence end.
+        let words_a = ["nhà", "trường", "mới"];
+        let init_a = [
+            ScrdrAction::BeginWord,
+            ScrdrAction::InsideWord,
+            ScrdrAction::BeginWord,
+        ];
+        let out_a = tree.evaluate_sequence(&words_a, &init_a, &limits).unwrap();
+        assert_eq!(
+            out_a,
+            vec![
+                ScrdrAction::BeginWord,
+                ScrdrAction::InsideWord,
+                ScrdrAction::BeginWord,
+            ]
+        );
+
+        // Without "mới", depth-3 fails so depth-2 decision ("B") wins.
+        let words_b = ["nhà", "trường", "cũ"];
+        let out_b = tree.evaluate_sequence(&words_b, &init_a, &limits).unwrap();
+        assert_eq!(
+            out_b,
+            vec![
+                ScrdrAction::BeginWord,
+                ScrdrAction::BeginWord,
+                ScrdrAction::BeginWord,
+            ]
+        );
+
+        // Non-in-place sequence proof:
+        // Syllable 1 ("sinh") initially has tag "I", and node 3 (prevWord2 == "" and word == "học")?
+        // Let's test ["đại", "sinh", "giỏi"] with initial tags [B, I, B] and a rule flipping index 1 from I -> B,
+        // while index 2 ("giỏi") requires prevTag1 == "I". Because evaluation is non-in-place,
+        // index 2 MUST still see prevTag1 == "I" from initial_tags!
+        let non_inplace_rdr = concat!(
+            "True : object.conclusion = \"NN\"\n",
+            "\tobject.tag == \"I\" : object.conclusion = \"I\"\n",
+            "\t\tobject.word == \"sinh\" : object.conclusion = \"B\"\n",
+            "\tobject.tag == \"B\" : object.conclusion = \"B\"\n",
+            "\t\tobject.prevWord1 == \"sinh\" and object.prevTag1 == \"I\" and object.word == \"giỏi\" : object.conclusion = \"I\"\n",
+        );
+        let nip_tree = ScrdrTree::parse_rdr_str(non_inplace_rdr, &limits).unwrap();
+        let nip_words = ["đại", "sinh", "giỏi"];
+        let nip_init = [
+            ScrdrAction::BeginWord,
+            ScrdrAction::InsideWord,
+            ScrdrAction::BeginWord,
+        ];
+        let nip_out = nip_tree
+            .evaluate_sequence(&nip_words, &nip_init, &limits)
+            .unwrap();
+        assert_eq!(
+            nip_out,
+            vec![
+                ScrdrAction::BeginWord,
+                ScrdrAction::BeginWord,  // flipped from I -> B at index 1
+                ScrdrAction::InsideWord, // still saw initial prevTag1 == "I" at index 2!
+            ]
+        );
+
+        // Empty passthrough tree preserves initial tags unchanged (both B and I).
+        let empty = ScrdrTree::empty();
+        assert_eq!(
+            empty
+                .evaluate(
+                    &ScrdrContext::single("việt", ScrdrAction::InsideWord),
+                    &limits
+                )
+                .unwrap(),
+            ScrdrAction::InsideWord
+        );
+    }
+
+    #[test]
+    fn scrdr_tree_enforces_depth_64_cap_visit_cap_and_bounded_file_loading() {
+        let limits = SegmenterLimits::default();
+
+        // Build an exact 64-level exception chain (depths 1..=64) -> must succeed without recursion.
+        let mut rdr_64 = String::from("True : object.conclusion = \"NN\"\n");
+        for depth in 1..=MAX_SCRDR_DEPTH {
+            let tabs = "\t".repeat(depth);
+            let concl = if depth % 2 == 1 { "I" } else { "B" };
+            rdr_64.push_str(&format!(
+                "{tabs}object.word == \"w\" : object.conclusion = \"{concl}\"\n"
+            ));
+        }
+        let tree_64 = ScrdrTree::parse_rdr_str(&rdr_64, &limits).unwrap();
+        assert_eq!(tree_64.len(), MAX_SCRDR_DEPTH);
+        let ctx = ScrdrContext::single("w", ScrdrAction::BeginWord);
+        assert_eq!(
+            tree_64.evaluate(&ctx, &limits).unwrap(),
+            ScrdrAction::BeginWord // depth 64 is even -> "B"
+        );
+
+        // Visit cap: evaluating all 64 nodes succeeds at cap=64 and fails at cap=63.
+        let cap_64 = SegmenterLimits::new().with_max_lattice_edges_per_chunk(64);
+        assert!(tree_64.evaluate(&ctx, &cap_64).is_ok());
+        let cap_63 = SegmenterLimits::new().with_max_lattice_edges_per_chunk(63);
+        assert!(matches!(
+            tree_64.evaluate(&ctx, &cap_63),
+            Err(SpacyError::InvalidInput(_))
+        ));
+
+        // Adding depth 65 (> MAX_SCRDR_DEPTH) must fail during parsing.
+        let mut rdr_65 = rdr_64.clone();
+        rdr_65.push_str(&format!(
+            "{}object.word == \"w\" : object.conclusion = \"I\"\n",
+            "\t".repeat(MAX_SCRDR_DEPTH + 1)
+        ));
+        assert!(matches!(
+            ScrdrTree::parse_rdr_str(&rdr_65, &limits),
+            Err(SpacyError::InvalidInput(_))
+        ));
+
+        // Cyclic arena built via ScrdrTree::new terminates at visit cap instead of looping forever.
+        let cyclic = ScrdrTree::new(
+            vec![ScrdrNode::new(
+                "object.word == \"never\"",
+                ScrdrAction::InsideWord,
+                None,
+                Some(0),
+            )],
+            ScrdrAction::BeginWord,
+        );
+        let cap_5 = SegmenterLimits::new().with_max_lattice_edges_per_chunk(5);
+        assert!(matches!(
+            cyclic.evaluate(&ctx, &cap_5),
+            Err(SpacyError::InvalidInput(_))
+        ));
+
+        // Entry cap and bounded file loader check.
+        let tight_entries = SegmenterLimits::new().with_max_lexicon_entries(10);
+        assert!(matches!(
+            ScrdrTree::parse_rdr_str(&rdr_64, &tight_entries),
+            Err(SpacyError::InvalidInput(_))
+        ));
+
+        let tmp_path = std::env::temp_dir().join(format!(
+            "spacy_segmenters_scrdr_test_{}.RDR",
+            std::process::id()
+        ));
+        std::fs::write(&tmp_path, &rdr_64).unwrap();
+        let loaded = ScrdrTree::from_rdr_file(&tmp_path, &limits);
+        let tight_bytes = SegmenterLimits::new().with_max_resource_bytes(16);
+        let too_large = ScrdrTree::from_rdr_file(&tmp_path, &tight_bytes);
+        let _ = std::fs::remove_file(&tmp_path);
+
+        assert_eq!(loaded.unwrap().len(), MAX_SCRDR_DEPTH);
+        assert!(matches!(too_large, Err(SpacyError::InvalidInput(_))));
+    }
+
+    #[test]
+    fn scrdr_tree_rejects_malformed_syntax_indentation_jumps_and_unknown_slots() {
+        let limits = SegmenterLimits::default();
+        let bad_cases = [
+            "",
+            "   \n \tcc: comment only\n",
+            "\tobject.tag == \"B\" : object.conclusion = \"B\"\n",
+            "False : object.conclusion = \"NN\"\n",
+            "True : object.conclusion = \"INVALID\"\n",
+            "True : object.conclusion = \"NN\"\nobject.tag == \"B\" : object.conclusion = \"B\"\n",
+            "True : object.conclusion = \"NN\"\n  object.tag == \"B\" : object.conclusion = \"B\"\n",
+            "True : object.conclusion = \"NN\"\n\t object.tag == \"B\" : object.conclusion = \"B\"\n",
+            "True : object.conclusion = \"NN\"\n\t\tobject.tag == \"B\" : object.conclusion = \"B\"\n",
+            "True : object.conclusion = \"NN\"\n\tobject.tag == \"B\" : object.conclusion = \"B\"\n\t\t\tobject.word == \"a\" : object.conclusion = \"I\"\n",
+            "True : object.conclusion = \"NN\"\n\tobject.unknownSlot == \"a\" : object.conclusion = \"B\"\n",
+            "True : object.conclusion = \"NN\"\n\tobject.suffixL2 == \"ng\" : object.conclusion = \"B\"\n",
+            "True : object.conclusion = \"NN\"\n\tobject.word = \"a\" : object.conclusion = \"B\"\n",
+            "True : object.conclusion = \"NN\"\n\tobject.word == \"unclosed : object.conclusion = \"B\"\n",
+            "True : object.conclusion = \"NN\"\n\tobject.word == \"a\" : object.conclusion = \"NN\"\n",
+            "True : object.conclusion = \"NN\"\n\tobject.word == \"a\" and  : object.conclusion = \"B\"\n",
+            "True : object.conclusion = \"NN\"\n\tobject.word == \"a\" trailing : object.conclusion = \"B\"\n",
+            "True : object.conclusion == \"NN\"\n",
+        ];
+
+        for (idx, bad) in bad_cases.iter().enumerate() {
+            let err = match ScrdrTree::parse_rdr_str(bad, &limits) {
+                Ok(_) => panic!("expected malformed .RDR case[{idx}] to fail: {bad:?}"),
+                Err(e) => e,
+            };
+            assert!(
+                matches!(err, SpacyError::InvalidInput(_)),
+                "case[{idx}] unexpected error variant: {err:?}"
+            );
+            assert!(!err.to_string().contains("DD:"));
+        }
+
+        // Out-of-bounds branch index rejected by try_from_nodes.
+        let bad_nodes = vec![ScrdrNode::new(
+            "object.tag == \"B\"",
+            ScrdrAction::BeginWord,
+            Some(9),
+            None,
+        )];
+        assert!(matches!(
+            ScrdrTree::try_from_nodes(bad_nodes, None),
+            Err(SpacyError::InvalidInput(_))
+        ));
+
+        // Mismatched lower_words vs initial_tags length rejected.
+        let tree = ScrdrTree::empty();
+        assert!(matches!(
+            tree.evaluate_sequence(&["a", "b"], &[ScrdrAction::BeginWord], &limits),
             Err(SpacyError::InvalidInput(_))
         ));
     }

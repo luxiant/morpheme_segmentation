@@ -6,7 +6,7 @@
 [![MSRV](https://img.shields.io/badge/MSRV-1.95-blue?style=flat)](#installation)
 [![License](https://img.shields.io/crates/l/spacy-resf-segmenters.svg?style=flat)](LICENSE)
 
-`spacy-resf-segmenters` (`spacy_segmenters`) provides pure-Rust rule-based and dictionary-graph word and morpheme segmentation targeting 39 language groups (40 ISO codes) for [`spacy-resf`](https://crates.io/crates/spacy-resf) v1.0 pipelines (aligned with Python `spaCy` v3 conventions, `PyThaiNLP` 5.x `newmm`, and `Jieba` 0.42 non-statistical DAG rules). Distributed under the `Apache-2.0 AND CC-BY-SA-4.0` SPDX expression (`Apache-2.0` for all Rust source code, with individual `bundled-dicts` vocabulary files retaining their upstream data licenses), the crate maintains unidirectional dependencies on the MIT `spacy-resf` core crates without neural runtimes, C/C++ bindings, or GPL-family assets.
+`spacy-resf-segmenters` (`spacy_segmenters`) provides pure-Rust rule-based and dictionary-graph word and morpheme segmentation targeting 39 language groups (40 ISO codes) for [`spacy-resf`](https://crates.io/crates/spacy-resf) v1.0 pipelines (aligned with Python `spaCy` v3 conventions, `PyThaiNLP` 5.x `newmm`, `Jieba` 0.42 non-statistical DAG rules, and `RDRsegmenter` `SCRDR` rule evaluation). Distributed under the `Apache-2.0 AND CC-BY-SA-4.0` SPDX expression (`Apache-2.0` for all Rust source code, with individual `bundled-dicts` vocabulary files retaining their upstream data licenses), the crate maintains unidirectional dependencies on the MIT `spacy-resf` core crates without neural runtimes, C/C++ bindings, or GPL-family assets.
 
 ## Design Guarantees
 
@@ -28,7 +28,7 @@ Or declare the dependency in `Cargo.toml`:
 
 ```toml
 [dependencies]
-spacy-resf-segmenters = { version = "0.1", features = ["lang-en", "lang-th", "lang-zh"] }
+spacy-resf-segmenters = { version = "0.1", features = ["lang-en", "lang-th", "lang-zh", "lang-vi"] }
 ```
 
 ### Feature Flags
@@ -41,18 +41,18 @@ The default build compiles pure-Rust core infrastructure alongside the Archetype
 | `bundled-dicts` | Yes | Embeds compressed core vocabulary resources (capped at 2 MiB uncompressed per language) | None |
 | `archetype-a` | Yes | Whitespace, regex affix, and exception rule-pack compiler (`RulePackSpec`, `RulePackLanguageSpec`, `MorphParadigmAnalyzer`) across 25 languages | None |
 | `archetype-b` | No | Agglutinative affix-stripping, clitic compatibility, and pure-Rust FST contracts (9 language groups) | None |
-| `archetype-c` | No | Line-chunked `TrieDagEngine` solvers (`DagShortestPathSolver`, `Q40` `DagWeightedDpSolver`, single-trie `BiMmSolver`) and `ScrdrTree` contracts | None |
+| `archetype-c` | No | Line-chunked `TrieDagEngine` solvers (`DagShortestPathSolver`, `Q40` `DagWeightedDpSolver`, single-trie `BiMmSolver`) and flat-arena `ScrdrTree` parser/evaluator across `th`, `zh`, and `vi` | None |
 | `archetype-d` | No | Candidate morpheme lattice and `i64` heuristic/matrix Viterbi scorer contracts (`ko`, `ja`) | None |
-| `lang-<iso>` | No | Enables an individual ISO language pack (`lang-en`, `lang-fr`, `lang-ru`, `lang-th`, `lang-zh`, `lang-ms` -> `lang-id`, etc.) | Enables matching `archetype-*` |
+| `lang-<iso>` | No | Enables an individual ISO language pack (`lang-en`, `lang-fr`, `lang-ru`, `lang-th`, `lang-zh`, `lang-vi`, `lang-ms` -> `lang-id`, etc.) | Enables matching `archetype-*` |
 | `all-languages` | No | Enables all 40 `lang-*` flags across all 39 language groups | Core `spacy-resf-*` crates only |
 
 ## Quick Start
 
-Enable language features such as `lang-fr`, `lang-th`, and `lang-zh` (with `bundled-dicts` active by default, or supply custom vocabularies via `BlankOptions` when `bundled-dicts` is disabled):
+Enable language features such as `lang-fr`, `lang-th`, `lang-zh`, and `lang-vi` (with `bundled-dicts` active by default, or supply custom vocabularies and `.RDR` rulesets via `BlankOptions` when `bundled-dicts` is disabled):
 
 ```rust
 use spacy_infra::error::Result;
-use spacy_segmenters::{BlankOptions, blank, blank_with_options};
+use spacy_segmenters::{BlankOptions, blank, blank_with_options, get_token_morphemes};
 
 fn main() -> Result<()> {
     #[cfg(feature = "lang-fr")]
@@ -85,6 +85,27 @@ fn main() -> Result<()> {
         assert_eq!(doc.text(), "今天做B超检查和node.js开发100%完成！");
     }
 
+    #[cfg(all(feature = "lang-vi", feature = "bundled-dicts"))]
+    {
+        use spacy_segmenters::{VietnameseOptions, VietnameseSegmentMode};
+
+        let vi = blank_with_options(
+            "vi",
+            BlankOptions::new()
+                .with_register_extensions(true)
+                .with_vietnamese_options(
+                    VietnameseOptions::new()
+                        .with_mode(VietnameseSegmentMode::Rdr)
+                        .with_rdr_rules_str("True : object.conclusion = \"NN\"\n"),
+                ),
+        )?;
+        let doc = vi.call("Đại học Quốc gia Hà Nội")?;
+        assert_eq!(doc.text(), "Đại học Quốc gia Hà Nội");
+        let first = doc.get(0).expect("non-empty Doc");
+        assert_eq!(first.norm_()?.as_ref(), "Đại_học");
+        assert_eq!(get_token_morphemes(first)?.len(), 2);
+    }
+
     Ok(())
 }
 ```
@@ -96,7 +117,7 @@ The workspace enforces a unidirectional acyclic hierarchy across two Cargo crate
 ```text
 spacy-resf-segmenters (src/lib.rs, resources/*.zlib)
   └── L5 bridge (doc_builder, tokenizer, extensions, registry)
-        └── L4 langs (40 ISO catalog, active packs in langs/a/* & langs/c/{th,zh}, error routing)
+        └── L4 langs (40 ISO catalog, active packs in langs/a/* & langs/c/{th,zh,vi}, error routing)
               └── L3 engines (RawSegmenter, rule_pack, affix_fst, trie_dag, morph_lattice)
                     └── L2 lexicon (SafeDoubleArrayTrie, PrefixMatchIter, FstRuntime, BoundedResourceLoader)
                           └── L1 span, norm, chunk
@@ -112,8 +133,8 @@ spacy-resf-segmenters (src/lib.rs, resources/*.zlib)
 
 | Category | Items |
 | --- | --- |
-| Supported | 27 active language packs via `blank("<iso>")`, `blank_with_options`, and `LanguageRegistry`: 25 whitespace, affix, and exception rule-pack languages (`bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`, `fr`, `hr`, `it`, `la`, `lt`, `mk`, `nb`, `nl`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`, `uk`) plus Thai (`th`: 29-rule `tcc_p` char state machine, `visited`-BFS `newmm`, char-window `safe_mode`, `CC0-1.0` `words_th.zlib`, `ThaiNewmmOptions`) and Chinese (`zh`: `Jieba` non-HMM `DagDp` with pure-integer `Q40` log-frequency DP, single-trie `BiMm`, `suggest_freq` tuning, `MIT` `zh_dict_small.zlib`, `ChineseJiebaOptions`); `PrefixMatchIter`, `RawSegmenter::chunk_ranges`, `DagShortestPathSolver`, `DagWeightedDpSolver`, `BiMmSolver`, `MorphParadigmAnalyzer`, optional Classical Latin enclitic splitting (`LatinEncliticOptions`), non-destructive Bengali normalization (`bn_normalize_view`), and explicit configuration errors when `bundled-dicts` is disabled without custom lexicons |
-| Deferred | 12 remaining language groups (13 cataloged ISO codes: `ar`, `fa`, `fi`, `he`, `hu`, `id`/`ms`, `ja`, `ko`, `tl`, `tr`, `ur`, `vi`) covering Vietnamese `ScrdrTree` syllable segmentation, 9 agglutinative/FST language families, and Korean/Japanese morphological lattice engines (returning `SpacyError::Unimplemented` when feature-enabled or domain error `E048` when feature-disabled, without silent whitespace fallback) |
+| Supported | 28 active language packs via `blank("<iso>")`, `blank_with_options`, and `LanguageRegistry`: 25 whitespace, affix, and exception rule-pack languages (`bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`, `fr`, `hr`, `it`, `la`, `lt`, `mk`, `nb`, `nl`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`, `uk`) plus all 3 unspaced and syllable-combining dictionary-graph languages — Thai (`th`: 29-rule `tcc_p` char state machine, `visited`-BFS `newmm`, char-window `safe_mode`, `CC0-1.0` `th_words.zlib`, `ThaiNewmmOptions`), Chinese (`zh`: `Jieba` non-HMM `DagDp` with pure-integer `Q40` log-frequency DP, single-trie `BiMm`, `suggest_freq` tuning, `MIT` `zh_dict_small.zlib`, `ChineseJiebaOptions`), and Vietnamese (`vi`: backtracking-free syllable/URL/date/number/abbreviation scanner, single-space `BiMm` and flat-arena `ScrdrTree` `Rdr` modes, space-preserved compound surfaces with underscore `norm_` and `Token._.morphemes` syllable projection, `CC BY-SA 4.0` Wiktionary `vi_words.zlib`, `VietnameseOptions`); `PrefixMatchIter`, `RawSegmenter::chunk_ranges`, `DagShortestPathSolver`, `DagWeightedDpSolver`, `BiMmSolver`, `ScrdrTree`, `MorphParadigmAnalyzer`, optional Classical Latin enclitic splitting (`LatinEncliticOptions`), non-destructive Bengali normalization (`bn_normalize_view`), and explicit configuration errors when `bundled-dicts` is disabled without custom lexicons |
+| Deferred | 11 remaining language groups (12 cataloged ISO codes: `ar`, `fa`, `fi`, `he`, `hu`, `id`/`ms`, `ja`, `ko`, `tl`, `tr`, `ur`) covering 9 agglutinative/clitic/FST language families and Korean/Japanese morphological lattice engines (returning `SpacyError::Unimplemented` when feature-enabled or domain error `E048` when feature-disabled, without silent whitespace fallback) |
 | Not Supported | Neural network tokenizers, runtime parameter training (`L-BFGS`), `unsafe` memory-mapped (`mmap`) resource loaders, and bundled `AGPL`/`GPL`/`LGPL` code or non-commercial/proprietary treebank derivatives (`CC BY-NC-*`, `VLSP 2013`) |
 
 Run the canonical six-stage workspace verification suite, single-language feature profiles, and throughput benchmark locally:
@@ -122,6 +143,7 @@ Run the canonical six-stage workspace verification suite, single-language featur
 cargo xtask ci
 cargo test --no-default-features --features "lang-th,bundled-dicts"
 cargo test --no-default-features --features "lang-zh,bundled-dicts"
+cargo test --no-default-features --features "lang-vi,bundled-dicts"
 cargo bench --bench throughput --all-features
 ```
 
@@ -130,6 +152,6 @@ cargo bench --bench throughput --all-features
 Package SPDX license expression: `Apache-2.0 AND CC-BY-SA-4.0`.
 
 - All Rust source code, tests, benchmarks, and workspace tooling are licensed under `Apache-2.0` ([LICENSE](LICENSE)).
-- Embedded vocabulary resources enabled by `bundled-dicts` retain their upstream data licenses (`CC0-1.0` for `resources/th_words.zlib`, `MIT` for `resources/zh_dict_small.zlib`, and attributed `CC BY-SA 4.0` where applicable for eligible 2 MiB-bounded word lists).
+- Embedded vocabulary resources enabled by `bundled-dicts` retain their upstream data licenses (`CC0-1.0` for `resources/th_words.zlib`, `MIT` for `resources/zh_dict_small.zlib`, and `CC BY-SA 4.0` for Wiktionary / `kaikki.org` headwords in `resources/vi_words.zlib`).
 
-Detailed copyright notices and upstream attributions for `spacy-resf`, Python `spaCy`, `PyThaiNLP`, `Jieba`, and other reference implementations are recorded in [NOTICE](NOTICE).
+Detailed copyright notices and upstream attributions for `spacy-resf`, Python `spaCy`, `PyThaiNLP`, `Jieba`, `Wiktionary` / `kaikki.org`, `RDRsegmenter`, and other reference implementations are recorded in [NOTICE](NOTICE).

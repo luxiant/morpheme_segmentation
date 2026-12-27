@@ -6,6 +6,7 @@
 // DD:DQ-17 — Measure offline WPS and DPS throughput with std::time::Instant without external benchmark crates.
 // DD:DQ-35 — Benchmark Thai newmm segmentation throughput when lang-th and bundled-dicts are active.
 // DD:DQ-36 — Benchmark Chinese Jieba DagDp segmentation throughput when lang-zh and bundled-dicts are active.
+// DD:DQ-43 — Benchmark Vietnamese BiMM compound segmentation throughput when lang-vi and bundled-dicts are active.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -158,11 +159,22 @@ fn main() {
             "工信处女干事每月经过下属科室都亲口交代24口交换机等技术性器件的安装工作。",
         ],
     );
+
+    #[cfg(all(feature = "lang-vi", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "vi-bimm",
+        "vi",
+        &[
+            "Thành phố Hồ Chí Minh là trung tâm kinh tế, văn hóa và giáo dục lớn của Việt Nam.",
+            "Sinh viên trường Đại học Quốc gia Hà Nội nghiên cứu xử lý ngôn ngữ tự nhiên và trí tuệ nhân tạo.",
+            "Tốc độ truyền dữ liệu mạng 5G đạt 1.250,5 Mbps vào ngày 27/12/2026 tại https://vnu.edu.vn.",
+        ],
+    );
 }
 
 #[cfg(all(
     feature = "bundled-dicts",
-    any(feature = "lang-th", feature = "lang-zh")
+    any(feature = "lang-th", feature = "lang-zh", feature = "lang-vi")
 ))]
 fn bench_language_pipeline(label: &str, lang: &str, samples: &[&str]) {
     let nlp = match spacy_segmenters::blank(lang) {

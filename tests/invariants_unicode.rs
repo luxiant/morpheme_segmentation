@@ -24,6 +24,7 @@ use spacy_segmenters::{
 // DD:DQ-33 — Verify newline-chunked Archetype C languages preserve inline mixed scripts and exact original UTF-8 text.
 // DD:DQ-35 — Verify Thai combining marks and char-indexed safe_mode long texts reconstruct original UTF-8 text without panics.
 // DD:DQ-36 — Verify Chinese mixed Han-Latin-emoji-fullwidth-space texts reconstruct original UTF-8 text in DagDp and BiMm modes.
+// DD:DQ-43 — Verify Vietnamese stacked diacritics, intra-compound single spaces, and non-ASCII spaces preserve lossless Doc::text() == input.
 
 #[test]
 fn empty_and_whitespace_only_inputs_preserve_exact_text() {
@@ -395,6 +396,81 @@ fn chinese_mixed_han_ascii_emoji_and_ideographic_spaces_preserve_lossless_text()
 
         for &input in &cases {
             let doc = nlp.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+    }
+}
+
+#[cfg(feature = "lang-vi")]
+#[test]
+fn vietnamese_stacked_diacritics_compounds_and_whitespace_preserve_lossless_text() {
+    use spacy_segmenters::{
+        BlankOptions, VietnameseOptions, VietnameseSegmentMode, blank_with_options,
+    };
+
+    let custom_words = [
+        "đại_học",
+        "quốc gia",
+        "ngôn ngữ",
+        "văn bản",
+        "văn hoá",
+        "thành phố",
+        "hồ chí minh",
+        "việt nam",
+    ];
+    let synthetic_rdr = concat!(
+        "True : object.conclusion = \"NN\"\n",
+        "\tobject.tag == \"B\" : object.conclusion = \"B\"\n",
+        "\t\tobject.prevWord1 == \"tiếng\" and object.word == \"việt\" : object.conclusion = \"I\"\n",
+    );
+
+    let bimm_nlp = blank_with_options(
+        "vi",
+        BlankOptions::new().with_vietnamese_options(
+            VietnameseOptions::new()
+                .with_replace_words(custom_words)
+                .with_mode(VietnameseSegmentMode::BiMm),
+        ),
+    )
+    .unwrap();
+
+    let rdr_nlp = blank_with_options(
+        "vi",
+        BlankOptions::new().with_vietnamese_options(
+            VietnameseOptions::new()
+                .with_replace_words(custom_words)
+                .with_mode(VietnameseSegmentMode::Rdr)
+                .with_rdr_rules_str(synthetic_rdr),
+        ),
+    )
+    .unwrap();
+
+    let cases = [
+        "",
+        "  \t\r\n\u{3000}",
+        "  Nguyễn Văn Ước được học tại Đại học Quốc gia\u{3000}Thành phố Hồ Chí Minh! 👨‍👩‍👧‍👦🦀\r\n\tVăn hóa & Văn hoá  ",
+        "Đây là văn  bản\tvăn\u{3000}bản và văn bản bằng tiếng Việt.",
+        "Tp. Đà Nẵng ngày 27/12/2026: 1.250.000₫ (12,5%) — info@vnu.edu.vn https://vnu.edu.vn/vi.",
+    ];
+
+    for nlp in [&bimm_nlp, &rdr_nlp] {
+        for &input in &cases {
+            let doc = nlp.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+    }
+
+    #[cfg(feature = "bundled-dicts")]
+    {
+        let bundled_nlp = blank("vi").unwrap();
+        for &input in &cases {
+            let doc = bundled_nlp.call(input).unwrap();
             assert_eq!(doc.text(), input);
             for tok in doc.iter() {
                 assert!(!tok.text().is_empty());

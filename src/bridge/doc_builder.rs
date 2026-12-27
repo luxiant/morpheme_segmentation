@@ -18,7 +18,9 @@ use crate::bridge::extensions::{MORPHEMES_EXTENSION_NAME, MorphemeRecord, morphe
 use crate::span::{RawMorphemeSpan, validate_monotonic_spans};
 
 // DD:F-3 — Guarantee Doc::text() == text across all valid UTF-8 inputs without E031 empty tokens.
+// DD:DQ-8 — Project RawMorphemeSpan::sub_morphemes onto Token._.morphemes when registered on Vocab.
 // DD:DQ-10 — Absorb single inter-token ASCII spaces and emit non-trivial whitespace gaps as Pos::Space tokens.
+// DD:DQ-43 — Emit constituent Vietnamese compound syllables as multi-element MorphemeRecord arrays.
 
 enum PieceOrigin<'a> {
     WhitespaceGap,
@@ -103,19 +105,38 @@ pub fn build_lossless_doc(vocab: Arc<Vocab>, text: &str, spans: &[RawMorphemeSpa
                 };
 
                 let ext_payload = if has_morpheme_ext {
-                    let record = MorphemeRecord {
-                        surface: String::from(&text[span.orig_span.clone()]),
-                        lemma: span.lemma.as_deref().map(String::from),
-                        upos: span.upos.map(|p| String::from(p.as_str())),
-                        feats: span
-                            .feats
-                            .iter()
-                            .map(|(k, v)| (k.to_string(), v.to_string()))
-                            .collect(),
-                        byte_span: span.orig_span.clone(),
-                        rule_tag: String::from(span.rule_tag),
-                    };
-                    Some(morphemes_to_ext_value(&[record])?)
+                    if span.sub_morphemes.is_empty() {
+                        let record = MorphemeRecord {
+                            surface: String::from(&text[span.orig_span.clone()]),
+                            lemma: span.lemma.as_deref().map(String::from),
+                            upos: span.upos.map(|p| String::from(p.as_str())),
+                            feats: span
+                                .feats
+                                .iter()
+                                .map(|(k, v)| (k.to_string(), v.to_string()))
+                                .collect(),
+                            byte_span: span.orig_span.clone(),
+                            rule_tag: String::from(span.rule_tag),
+                        };
+                        Some(morphemes_to_ext_value(&[record])?)
+                    } else {
+                        let mut records = Vec::with_capacity(span.sub_morphemes.len());
+                        for sub in &span.sub_morphemes {
+                            records.push(MorphemeRecord {
+                                surface: String::from(&text[sub.orig_span.clone()]),
+                                lemma: sub.lemma.as_deref().map(String::from),
+                                upos: sub.upos.map(|p| String::from(p.as_str())),
+                                feats: sub
+                                    .feats
+                                    .iter()
+                                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                                    .collect(),
+                                byte_span: sub.orig_span.clone(),
+                                rule_tag: String::from(sub.rule_tag),
+                            });
+                        }
+                        Some(morphemes_to_ext_value(&records)?)
+                    }
                 } else {
                     None
                 };

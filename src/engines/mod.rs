@@ -206,6 +206,10 @@ pub fn run_segmentation_pipeline(
         for mut span in chunk_spans {
             span.orig_span =
                 (base_offset + span.orig_span.start)..(base_offset + span.orig_span.end);
+            for sub in &mut span.sub_morphemes {
+                sub.orig_span =
+                    (base_offset + sub.orig_span.start)..(base_offset + sub.orig_span.end);
+            }
             all_spans.push(span);
         }
     }

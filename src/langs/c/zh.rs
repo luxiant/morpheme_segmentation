@@ -579,10 +579,10 @@ fn product_times_total_pure_int(freqs: &[u64], total: u64) -> u64 {
     if total < (1_u64 << 42) {
         let mut acc_q32 = u128::from(freqs[0]) << 32;
         for &f in &freqs[1..] {
-            let f_clamped = u128::from(f.min(u64::MAX));
-            acc_q32 = match acc_q32.checked_mul(f_clamped) {
+            let f_u128 = u128::from(f);
+            acc_q32 = match acc_q32.checked_mul(f_u128) {
                 Some(prod) => prod / total_u128,
-                None => ((acc_q32 >> 16) * f_clamped / total_u128) << 16,
+                None => ((acc_q32 >> 16) * f_u128 / total_u128) << 16,
             };
         }
         let unshifted = acc_q32 >> 32;

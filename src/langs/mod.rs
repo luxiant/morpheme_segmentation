@@ -18,7 +18,8 @@ use crate::engines::{EngineArchetype, RawSegmenter};
 // DD:DQ-12 — Map 39 language families (40 ISO codes including id/ms sharing) to Cargo lang-* features.
 // DD:DQ-13 — Return SpacyError::Unimplemented { deferred_id } for enabled deferred languages and E048 for disabled/unknown codes.
 // DD:DQ-26 — Activate all 25 Archetype A languages in LANGUAGE_CATALOG while preserving O-2..O-4 on Archetypes B..D.
-// DD:DQ-32 — Activate Thai (th) and Chinese (zh) in LANGUAGE_CATALOG while preserving O-2 on deferred Vietnamese (vi).
+// DD:DQ-32 — Activate Thai (th) and Chinese (zh) in LANGUAGE_CATALOG under Archetype C.
+// DD:DQ-40 — Activate Vietnamese (vi) in LANGUAGE_CATALOG so all 3 Archetype C languages are implemented and O-2 closes.
 
 /// Static catalog descriptor for a single target ISO language code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -437,7 +438,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-2",
         feature_name: "lang-vi",
         is_feature_enabled: cfg!(feature = "lang-vi"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "zh",

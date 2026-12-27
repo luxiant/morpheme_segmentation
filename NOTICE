@@ -23,8 +23,9 @@ Core Runtime Dependencies and Upstream Baseline
   License: MIT License
   Scope: Language-specific punctuation, tokenizer exception, stop-word,
   LIKE_NUM, and IS_CURRENCY tables adapted from `spacy/lang/*` (including Thai
-  `spacy/lang/th` and Chinese `spacy/lang/zh` stop-word and `LIKE_NUM` tables),
-  and offline golden tokenizer parity test cases adapted from `spacy/tests/lang/*`.
+  `spacy/lang/th`, Chinese `spacy/lang/zh`, and Vietnamese `spacy/lang/vi`
+  stop-word, `LIKE_NUM`, and example sentence tables), and offline golden
+  tokenizer parity test cases adapted from `spacy/tests/lang/*`.
 
 ================================================================================
 Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
@@ -47,6 +48,21 @@ Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
   Preparation: Part-of-speech column stripped to two-column `word freq` pairs
   (109,750 unique entries), sorted in ascending UTF-8 byte order, and
   compressed with zlib level 9.
+
+- `resources/vi_words.zlib` (Vietnamese multi-syllable compound word list)
+  Source: Vietnamese (`lang_code == "vi"`) headword entries from Wiktionary
+  (https://www.wiktionary.org/) extracted by wiktextract / kaikki.org
+  (https://kaikki.org/dictionary/Vietnamese/)
+  Copyright: Wiktionary contributors and kaikki.org / Tatu Ylonen
+  License: Creative Commons Attribution-ShareAlike 4.0 International
+  (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/)
+  Preparation and modifications: Extracted pure Vietnamese Latin multi-syllable
+  headwords (2 to 5 single-space-separated syllables), excluded sentence-level
+  proverb, phrase, and idiom entries, normalized to NFC lowercase with 16-pair
+  `oa`/`oe`/`uy` tone-placement canonicalization, deduplicated (41,723 unique
+  entries; 533,470 bytes uncompressed), sorted in ascending UTF-8 byte order,
+  and compressed with zlib level 9 (166,224 bytes). No VLSP 2013 or GPL-derived
+  vocabulary data is included in this file.
 
 ================================================================================
 Permissive Reference Implementations and Eligible Upstream Sources
@@ -80,8 +96,14 @@ permissively licensed projects:
 
 - RDRsegmenter (https://github.com/datquocnguyen/RDRsegmenter)
   Copyright (C) 2017-2019 Dat Quoc Nguyen
-  License: Apache License, Version 2.0 (Apache-2.0; algorithm and source code
-  only — VLSP-derived trained model and vocabulary files are excluded)
+  License: Apache License, Version 2.0 (Apache-2.0)
+  Scope: `.RDR` 5-syllable sliding-window rule grammar, non-in-place Single
+  Classification Ripple Down Rules (`SCRDR`) evaluation semantics, 16-pair
+  Vietnamese tone-placement canonicalization, and URL/email/date/number/unit/
+  abbreviation preprocessing rules adapted clean-room in
+  `src/engines/trie_dag.rs` and `src/langs/c/vi.rs`. All VLSP 2013-derived or
+  unverified upstream data files (`Model.RDR`, `VnVocab`, `Train_gold.txt`, and
+  hardcoded word lists in `Vocabulary.java`) are excluded from this repository.
 
 - Open Korean Text (https://github.com/open-korean-text/open-korean-text)
   Copyright Open Korean Text contributors

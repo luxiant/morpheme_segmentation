@@ -24,6 +24,7 @@ use spacy_segmenters::SegmenterDocTokenizer;
 // DD:DQ-35 — Verify Thai blank("th") pipeline against offline PyThaiNLP 5.4.1 newmm JSONL parity fixtures.
 // DD:DQ-36 — Verify Chinese blank("zh") pipeline against offline Jieba 0.42.1 dict.txt.small non-HMM JSONL parity fixtures.
 // DD:DQ-38 — Validate >= 25 clean-room JSONL parity cases, Doc::text() == input, Sentencizer, and DocBin round-trips for th and zh.
+// DD:DQ-44 — Verify Vietnamese blank("vi") pipeline (tokens, spaces, norm_, Sentencizer, DocBin) against >= 25 clean-room JSONL parity fixtures.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParityFixture {
@@ -31,6 +32,7 @@ struct ParityFixture {
     expected_tokens: Vec<String>,
     expected_spaces: Vec<bool>,
     expected_lemmas: Vec<String>,
+    expected_norms: Option<Vec<String>>,
     upstream_version: String,
 }
 
@@ -55,9 +57,17 @@ fn parse_fixture_record(map: &BTreeMap<String, ExtValue>, idx: usize) -> Result<
     let expected_tokens = get_str_list(map, "expected_tokens", idx)?;
     let expected_spaces = get_bool_list(map, "expected_spaces", idx)?;
     let expected_lemmas = get_str_list(map, "expected_lemmas", idx)?;
+    let expected_norms = if map.contains_key("expected_norms") {
+        Some(get_str_list(map, "expected_norms", idx)?)
+    } else {
+        None
+    };
 
     if expected_tokens.len() != expected_spaces.len()
         || expected_tokens.len() != expected_lemmas.len()
+        || expected_norms
+            .as_ref()
+            .is_some_and(|norms| norms.len() != expected_tokens.len())
     {
         return Err(SpacyError::InvalidInput(format!(
             "record {idx}: mismatched lengths across expected_tokens ({}), expected_spaces ({}), expected_lemmas ({})",
@@ -72,6 +82,7 @@ fn parse_fixture_record(map: &BTreeMap<String, ExtValue>, idx: usize) -> Result<
         expected_tokens,
         expected_spaces,
         expected_lemmas,
+        expected_norms,
         upstream_version,
     })
 }
@@ -141,6 +152,10 @@ fn verify_parity_case(doc: &Doc, fixture: &ParityFixture) -> Option<String> {
         .iter()
         .map(|t| t.lemma_().map(|s| s.to_string()).unwrap_or_default())
         .collect();
+    let actual_norms: Vec<String> = doc
+        .iter()
+        .map(|t| t.norm_().map(|s| s.to_string()).unwrap_or_default())
+        .collect();
 
     let mut actual_byte_cursor = 0usize;
     let mut expected_byte_cursor = 0usize;
@@ -153,12 +168,20 @@ fn verify_parity_case(doc: &Doc, fixture: &ParityFixture) -> Option<String> {
         let exp_sp = fixture.expected_spaces.get(i).copied();
         let act_lem = actual_lemmas.get(i).map(String::as_str);
         let exp_lem = fixture.expected_lemmas.get(i).map(String::as_str);
+        let norm_mismatch = fixture.expected_norms.as_ref().is_some_and(|norms| {
+            actual_norms.get(i).map(String::as_str) != norms.get(i).map(String::as_str)
+        });
 
-        if act_tok != exp_tok || act_sp != exp_sp || act_lem != exp_lem {
+        if act_tok != exp_tok || act_sp != exp_sp || act_lem != exp_lem || norm_mismatch {
             let act_end = actual_byte_cursor + act_tok.map_or(0, str::len);
             let exp_end = expected_byte_cursor + exp_tok.map_or(0, str::len);
+            let act_norm = actual_norms.get(i).map(String::as_str);
+            let exp_norm = fixture
+                .expected_norms
+                .as_ref()
+                .and_then(|n| n.get(i).map(String::as_str));
             return Some(format!(
-                "[{}] parity mismatch at token[{i}] (actual bytes {actual_byte_cursor}..{act_end}, expected bytes {expected_byte_cursor}..{exp_end}):\n  actual   = token:{act_tok:?}, space:{act_sp:?}, lemma:{act_lem:?}\n  expected = token:{exp_tok:?}, space:{exp_sp:?}, lemma:{exp_lem:?}",
+                "[{}] parity mismatch at token[{i}] (actual bytes {actual_byte_cursor}..{act_end}, expected bytes {expected_byte_cursor}..{exp_end}):\n  actual   = token:{act_tok:?}, space:{act_sp:?}, lemma:{act_lem:?}, norm:{act_norm:?}\n  expected = token:{exp_tok:?}, space:{exp_sp:?}, lemma:{exp_lem:?}, norm:{exp_norm:?}",
                 fixture.upstream_version,
             ));
         }
@@ -211,6 +234,7 @@ fn parity_diff_formatter_reports_exact_byte_offsets_on_divergence() {
             String::from("wor"),
             String::from("ld"),
         ],
+        expected_norms: None,
         upstream_version: String::from("dummy-normalizer-0.1.0"),
     };
 
@@ -445,4 +469,10 @@ fn parity_th_matches_upstream_pythainlp_newmm_fixtures() {
 #[test]
 fn parity_zh_matches_upstream_jieba_no_hmm_fixtures() {
     run_language_parity_suite_with_upstream("zh", 25, "jieba-0.42.1-dict.txt.small-no-hmm");
+}
+
+#[cfg(all(feature = "lang-vi", feature = "bundled-dicts"))]
+#[test]
+fn parity_vi_matches_clean_room_wiktionary_bimm_fixtures() {
+    run_language_parity_suite_with_upstream("vi", 25, "wiktionary-cc-by-sa-4.0-bimm-v1");
 }

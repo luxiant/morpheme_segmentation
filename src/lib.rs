@@ -29,9 +29,9 @@
 //! | `bundled-dicts` | Yes | Embeds compressed core lexicons (up to 2 MiB uncompressed per language) | None |
 //! | `archetype-a` | Yes | Enables `engines::rule_pack` compiler (`RulePackSpec`, `RulePackLanguageSpec`) | None |
 //! | `archetype-b` | No | Enables `engines::affix_fst` contracts (9 agglutinative/clitic language groups) | None |
-//! | `archetype-c` | No | Enables `engines::trie_dag` solvers (`DagShortestPathSolver`, `DagWeightedDpSolver`, `BiMmSolver`, `ScrdrTree`) | None |
+//! | `archetype-c` | No | Enables `engines::trie_dag` solvers (`DagShortestPathSolver`, `DagWeightedDpSolver`, `BiMmSolver`) and flat-arena `ScrdrTree` | None |
 //! | `archetype-d` | No | Enables `engines::morph_lattice` contracts (Korean and Japanese lattice engines) | None |
-//! | `lang-<iso>` | No | Selects an individual language (`lang-en`, `lang-fr`, `lang-th`, `lang-zh`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
+//! | `lang-<iso>` | No | Selects an individual language (`lang-en`, `lang-fr`, `lang-th`, `lang-zh`, `lang-vi`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
 //! | `all-languages` | No | Enables all 40 `lang-*` flags across all 39 language groups | Core `spacy-resf-*` crates only |
 //!
 //! # Quick Start
@@ -91,6 +91,25 @@
 //!     assert_eq!(zh_doc.text(), "B超检查100%完成");
 //! }
 //!
+//! #[cfg(all(feature = "lang-vi", feature = "bundled-dicts"))]
+//! {
+//!     use spacy_segmenters::{VietnameseOptions, VietnameseSegmentMode, blank_with_options};
+//!
+//!     let vi = blank_with_options(
+//!         "vi",
+//!         BlankOptions::new()
+//!             .with_register_extensions(true)
+//!             .with_vietnamese_options(
+//!                 VietnameseOptions::new()
+//!                     .with_mode(VietnameseSegmentMode::Rdr)
+//!                     .with_rdr_rules_str("True : object.conclusion = \"NN\"\n"),
+//!             ),
+//!     )?;
+//!     let vi_doc = vi.call("Đại học Quốc gia")?;
+//!     assert_eq!(vi_doc.text(), "Đại học Quốc gia");
+//!     assert_eq!(vi_doc.get(0).unwrap().norm_()?.as_ref(), "Đại_học");
+//! }
+//!
 //! let nlp = language_with_segmenter(
 //!     "xx",
 //!     Arc::new(WhitespaceDemoSegmenter),
@@ -109,7 +128,7 @@
 //! | --- | --- |
 //! | [`limits`] | Defensive input, external resource, lexicon, and lattice size bounds ([`SegmenterLimits`]) |
 //! | [`diag`] | Deterministic diagnostic trace types ([`ExplainStep`]) |
-//! | [`span`] | Original-byte morpheme spans ([`RawMorphemeSpan`]) and monotonic UTF-8 boundary checks |
+//! | [`span`] | Original-byte morpheme spans ([`RawMorphemeSpan`], [`RawSubMorpheme`]) and monotonic UTF-8 boundary checks |
 //! | [`norm`] | Piecewise monotonic normalization view ([`NormalizedView`]) with reverse byte projection |
 //! | [`chunk`] | Linear-time paragraph and Unicode script-transition chunking ([`ScriptChunker`]) |
 //! | [`lexicon`] | Immutable [`SafeDoubleArrayTrie`], [`PrefixMatchIter`], [`FstRuntime`], and [`BoundedResourceLoader`] |
@@ -123,15 +142,19 @@
 //!   [`LanguageRegistry`](spacy_language::LanguageRegistry) and
 //!   [`RegistryHub`](spacy_infra::registry::RegistryHub) instances, or call [`blank`] /
 //!   [`blank_with_options`] for self-contained setup.
-//! - Active language modules (27 languages total: 25 rule-pack languages `bg`, `bn`, `ca`, `cs`,
+//! - Active language modules (28 languages total: 25 rule-pack languages `bg`, `bn`, `ca`, `cs`,
 //!   `da`, `de`, `el`, `en`, `es`, `fr`, `hr`, `it`, `la`, `lt`, `mk`, `nb`, `nl`, `pl`, `pt`,
-//!   `ro`, `ru`, `sk`, `sl`, `sv`, and `uk`, plus unspaced dictionary-DAG languages `th` and `zh`)
-//!   instantiate validated `spacy-resf` pipelines directly via [`blank`], [`blank_with_options`],
-//!   or [`register_segmenter_languages`] when their corresponding `lang-<iso>` Cargo features are
-//!   enabled. When `bundled-dicts` is disabled, `th` and `zh` require an explicit custom
-//!   dictionary through [`BlankOptions`] rather than degrading silently to character splitting.
-//! - Deferred language packs (`13` remaining cataloged ISO codes across `12` language groups:
-//!   `ar`, `fa`, `fi`, `he`, `hu`, `id`/`ms`, `ja`, `ko`, `tl`, `tr`, `ur`, and `vi`) never fall
+//!   `ro`, `ru`, `sk`, `sl`, `sv`, and `uk`, plus all 3 unspaced and syllable-combining
+//!   dictionary-graph languages `th`, `zh`, and `vi`) instantiate validated `spacy-resf` pipelines
+//!   directly via [`blank`], [`blank_with_options`], or [`register_segmenter_languages`] when their
+//!   corresponding `lang-<iso>` Cargo features are enabled. Embedded vocabulary files retain their
+//!   attributed upstream data licenses (`CC0-1.0` for `resources/th_words.zlib`, `MIT` for
+//!   `resources/zh_dict_small.zlib`, and `CC BY-SA 4.0` for Wiktionary headwords in
+//!   `resources/vi_words.zlib`). When `bundled-dicts` is disabled, `th`, `zh`, and `vi` require an
+//!   explicit custom dictionary through [`BlankOptions`] rather than degrading silently to
+//!   character or syllable splitting.
+//! - Deferred language packs (`12` remaining cataloged ISO codes across `11` language groups:
+//!   `ar`, `fa`, `fi`, `he`, `hu`, `id`/`ms`, `ja`, `ko`, `tl`, `tr`, and `ur`) never fall
 //!   back silently to whitespace splitting; requesting an unimplemented pack returns
 //!   [`SpacyError::Unimplemented`](spacy_infra::error::SpacyError::Unimplemented), while disabled
 //!   or unknown ISO codes return [`SpacyError::Domain`](spacy_infra::error::SpacyError::Domain) (`E048`).
@@ -177,8 +200,9 @@ pub use engines::rule_pack::{
 #[cfg(feature = "archetype-c")]
 pub use engines::trie_dag::{
     BiMmSolver, BiMmTieBreak, DagShortestPathSolver, DagWeightedDpSolver, FIXED_LN_ONE,
-    FIXED_LN_SCALE_SHIFT, NonEmptyLines, ScrdrAction, ScrdrNode, ScrdrTree, TrieDagEngine,
-    WeightedDagEdge, fixed_ln_diff, iter_nonempty_lines, line_chunk_ranges,
+    FIXED_LN_SCALE_SHIFT, MAX_SCRDR_DEPTH, NonEmptyLines, SCRDR_TAG_SENTINEL, SCRDR_WORD_SENTINEL,
+    ScrdrAction, ScrdrContext, ScrdrNode, ScrdrOperator, ScrdrPredicate, ScrdrSlot, ScrdrTree,
+    TrieDagEngine, WeightedDagEdge, fixed_ln_diff, iter_nonempty_lines, line_chunk_ranges,
 };
 pub use engines::{
     EngineArchetype, RawSegmenter, SegmentationGranularity, run_segmentation_pipeline,
@@ -195,6 +219,11 @@ pub use langs::c::th::{
     ThaiNewmmOptions, ThaiNewmmSegmenter, th_like_num, valid_tcc_boundaries,
     valid_tcc_char_boundaries,
 };
+#[cfg(feature = "lang-vi")]
+pub use langs::c::vi::{
+    VI_STOP_WORDS, VietnameseOptions, VietnameseSegmentMode, VietnameseSegmenter,
+    canonicalize_vi_tone_lower, normalize_vi_compound_key, vi_like_num,
+};
 #[cfg(feature = "lang-zh")]
 pub use langs::c::zh::{
     ChineseJiebaOptions, ChineseJiebaSegmenter, ChineseSegmentMode, ZH_STOP_WORDS, zh_like_num,
@@ -209,4 +238,4 @@ pub use lexicon::{
 };
 pub use limits::SegmenterLimits;
 pub use norm::{EditSegment, NormalizedView};
-pub use span::{RawMorphemeSpan, validate_monotonic_spans};
+pub use span::{RawMorphemeSpan, RawSubMorpheme, validate_monotonic_spans};

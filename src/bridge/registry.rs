@@ -33,6 +33,8 @@ use crate::engines::rule_pack::MorphParadigmAnalyzer;
 use crate::engines::{EngineArchetype, RawSegmenter, SegmentationGranularity};
 #[cfg(feature = "lang-th")]
 use crate::langs::c::th::{ThaiNewmmOptions, ThaiNewmmSegmenter};
+#[cfg(feature = "lang-vi")]
+use crate::langs::c::vi::{VietnameseOptions, VietnameseSegmenter};
 #[cfg(feature = "lang-zh")]
 use crate::langs::c::zh::{ChineseJiebaOptions, ChineseJiebaSegmenter};
 use crate::langs::{
@@ -49,6 +51,9 @@ use crate::limits::SegmenterLimits;
 // DD:DQ-35 — Bind Thai STOP_WORDS, LIKE_NUM, and ThaiNewmmOptions custom lexicon overrides in L5 bridge.
 // DD:DQ-36 — Bind Chinese STOP_WORDS, LIKE_NUM, and ChineseJiebaOptions custom lexicon overrides in L5 bridge.
 // DD:DQ-38 — Support direct Archetype C custom lexicon injection in blank_with_options even without bundled-dicts.
+// DD:DQ-40 — Route all 3 active Archetype C languages (th, zh, vi) through SegmenterLanguageSpec and BlankOptions.
+// DD:DQ-43 — Bind VietnameseOptions custom dictionary and .RDR rule-tree overrides directly in blank_with_options.
+// DD:DQ-44 — Bind Vietnamese STOP_WORDS and LIKE_NUM on SegmenterLanguageSpec and direct BlankOptions pipelines.
 
 /// Canonical `@tokenizers` factory identifier registered in [`RegistryHub`].
 pub const SEGMENTER_TOKENIZER_FACTORY: &str = "spacy_segmenters.SegmenterTokenizer.v1";
@@ -204,6 +209,9 @@ pub struct BlankOptions<'a> {
     /// Optional Chinese (`zh`) `Jieba` / `BiMM` configuration and lexicon overrides.
     #[cfg(feature = "lang-zh")]
     pub chinese_options: Option<ChineseJiebaOptions>,
+    /// Optional Vietnamese (`vi`) `BiMM` / `SCRDR` configuration, lexicon, and `.RDR` rule overrides.
+    #[cfg(feature = "lang-vi")]
+    pub vietnamese_options: Option<VietnameseOptions>,
     /// Optional caller-managed [`LanguageRegistry`].
     pub lang_registry: Option<&'a LanguageRegistry>,
     /// Optional caller-managed [`FactoryRegistry`] (defaults to `spacy-rules` built-in factories).
@@ -233,6 +241,10 @@ impl fmt::Debug for BlankOptions<'_> {
         #[cfg(feature = "lang-zh")]
         {
             s.field("chinese_options", &self.chinese_options);
+        }
+        #[cfg(feature = "lang-vi")]
+        {
+            s.field("vietnamese_options", &self.vietnamese_options);
         }
         s.field("lang_registry", &self.lang_registry)
             .field("factory_registry", &self.factory_registry)
@@ -291,6 +303,14 @@ impl<'a> BlankOptions<'a> {
     #[must_use]
     pub fn with_chinese_options(mut self, chinese_options: ChineseJiebaOptions) -> Self {
         self.chinese_options = Some(chinese_options);
+        self
+    }
+
+    /// Configures Vietnamese (`vi`) `BiMM` / `SCRDR` segmentation options, dictionaries, and `.RDR` rules.
+    #[cfg(feature = "lang-vi")]
+    #[must_use]
+    pub fn with_vietnamese_options(mut self, vietnamese_options: VietnameseOptions) -> Self {
+        self.vietnamese_options = Some(vietnamese_options);
         self
     }
 }
@@ -519,7 +539,7 @@ fn attach_paradigm_analyzer_pipe(
 
 type DirectSegmenterTriple = (&'static str, Arc<dyn RawSegmenter>, bool);
 
-#[cfg(any(feature = "lang-th", feature = "lang-zh"))]
+#[cfg(any(feature = "lang-th", feature = "lang-zh", feature = "lang-vi"))]
 fn extract_custom_direct_segmenter(
     lang: &str,
     canonical_target: &str,
@@ -554,10 +574,23 @@ fn extract_custom_direct_segmenter(
             out = Some(("zh", Arc::new(seg), serializable));
         }
     }
+    #[cfg(feature = "lang-vi")]
+    if let Some(vi_opts) = options.vietnamese_options.take() {
+        if canonical_target != "vi" {
+            return Err(SpacyError::InvalidInput(format!(
+                "BlankOptions::vietnamese_options is only valid for Vietnamese ('vi'), found '{lang}'"
+            )));
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !vi_opts.uses_external_resources();
+            let seg = VietnameseSegmenter::with_options(vi_opts)?;
+            out = Some(("vi", Arc::new(seg), serializable));
+        }
+    }
     Ok(out)
 }
 
-#[cfg(not(any(feature = "lang-th", feature = "lang-zh")))]
+#[cfg(not(any(feature = "lang-th", feature = "lang-zh", feature = "lang-vi")))]
 const fn extract_custom_direct_segmenter(
     _lang: &str,
     _canonical_target: &str,

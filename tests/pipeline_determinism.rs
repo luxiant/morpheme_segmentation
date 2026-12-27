@@ -41,6 +41,10 @@ use spacy_segmenters::{
 // DD:DQ-35 — Validate Thai Sentencizer/Matcher/DocBin, STOP_WORDS/LIKE_NUM, multi-thread determinism, and external lexicon serializability.
 // DD:DQ-36 — Validate Chinese DagDp/BiMm, suggest_freq, '#' userdict entries, STOP_WORDS/LIKE_NUM, and multi-thread determinism.
 // DD:DQ-38 — Validate explicit SpacyError when bundled-dicts is disabled and direct BlankOptions custom lexicon injection.
+// DD:DQ-40 — Confirm all 3 Archetype C languages (th, zh, vi) eliminate O-2 Unimplemented errors while O-3 and O-4 remain active.
+// DD:DQ-41 — Validate flat-arena ScrdrTree evaluation, visit limits, and external .RDR file loading through Vietnamese pipelines.
+// DD:DQ-43 — Validate Vietnamese BiMm/Rdr modes, single-space compound surface, underscore norm_, and multi-line Token._.morphemes projection.
+// DD:DQ-44 — Validate Vietnamese bidirectional STOP_WORDS (3,513 entries), LIKE_NUM, Sentencizer, Matcher, and DocBin round-trips.
 
 #[test]
 fn pipeline_integrates_sentencizer_matcher_docbin_and_explain() {
@@ -243,7 +247,7 @@ fn tokenizer_serializability_branches_between_in_memory_and_external_modes() {
 }
 
 #[test]
-fn registries_deferred_o2_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
+fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
     let mut hub = RegistryHub::new();
     register_segmenter_registries(&mut hub).unwrap();
     assert!(hub.contains("tokenizers", SEGMENTER_TOKENIZER_FACTORY));
@@ -265,8 +269,8 @@ fn registries_deferred_o2_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
         assert!(!err2.to_string().contains("DD:"));
     }
 
-    // Verify remaining O-2 (Vietnamese), O-3, and O-4 deferred errors directly on representative deferred catalog entries.
-    for (iso, expected_deferred) in [("vi", "O-2"), ("tr", "O-3"), ("ko", "O-4")] {
+    // Verify remaining O-3 (Archetype B) and O-4 (Archetype D) deferred errors directly on representative deferred catalog entries.
+    for (iso, expected_deferred) in [("tr", "O-3"), ("ko", "O-4")] {
         let entry = lookup_catalog_entry(iso).unwrap();
         assert!(!entry.is_implemented);
         assert_eq!(entry.deferred_id, expected_deferred);
@@ -390,6 +394,76 @@ fn all_25_archetype_a_languages_eliminate_o1_unimplemented_errors() {
             assert_ne!(
                 entry.deferred_id, "O-1",
                 "deferred entry '{}' must not reference closed O-1",
+                entry.lang_code
+            );
+        }
+    }
+}
+
+#[test]
+fn all_3_archetype_c_languages_eliminate_o2_unimplemented_errors() {
+    let archetype_c_entries: Vec<_> = LANGUAGE_CATALOG
+        .iter()
+        .filter(|e| e.archetype == EngineArchetype::ArchetypeC)
+        .collect();
+    assert_eq!(archetype_c_entries.len(), 3);
+
+    for entry in archetype_c_entries {
+        assert!(
+            entry.is_implemented,
+            "Archetype C language '{}' must be implemented",
+            entry.lang_code
+        );
+
+        if entry.is_feature_enabled {
+            if cfg!(feature = "bundled-dicts") {
+                let seg = create_raw_segmenter(entry.lang_code).unwrap();
+                assert_eq!(seg.lang_code(), entry.lang_code);
+
+                let nlp = blank(entry.lang_code).unwrap();
+                assert_eq!(nlp.lang(), entry.lang_code);
+            } else {
+                let raw_err = match create_raw_segmenter(entry.lang_code) {
+                    Ok(_) => panic!(
+                        "expected SpacyError::Config without bundled-dicts for '{}'",
+                        entry.lang_code
+                    ),
+                    Err(e) => e,
+                };
+                assert!(matches!(raw_err, SpacyError::Config(_)));
+                assert!(!raw_err.to_string().contains("DD:"));
+
+                let blank_err = blank(entry.lang_code).unwrap_err();
+                assert!(matches!(blank_err, SpacyError::Config(_)));
+                assert!(!blank_err.to_string().contains("DD:"));
+            }
+        } else {
+            let raw_err = match create_raw_segmenter(entry.lang_code) {
+                Ok(_) => panic!(
+                    "expected E048 for disabled Archetype C '{}'",
+                    entry.lang_code
+                ),
+                Err(e) => e,
+            };
+            assert_eq!(raw_err.code(), Some("E048"));
+
+            let blank_err = blank(entry.lang_code).unwrap_err();
+            assert_eq!(blank_err.code(), Some("E048"));
+        }
+    }
+
+    // Confirm zero remaining deferred entries anywhere in LANGUAGE_CATALOG carry closed O-2.
+    for entry in LANGUAGE_CATALOG {
+        if !entry.is_implemented {
+            assert_ne!(
+                entry.deferred_id, "O-2",
+                "deferred entry '{}' must not reference closed O-2",
+                entry.lang_code
+            );
+            assert!(
+                matches!(entry.deferred_id, "O-3" | "O-4"),
+                "unexpected deferred_id '{}' on '{}'",
+                entry.deferred_id,
                 entry.lang_code
             );
         }
@@ -973,4 +1047,230 @@ fn chinese_pipeline_covers_dag_bimm_suggest_freq_hash_userdict_threads_and_nodic
     assert_eq!(ext_doc.text(), "#热搜词 C#开发 新专有名词");
     let ext_toks: Vec<&str> = ext_doc.iter().map(|t| t.text()).collect();
     assert_eq!(ext_toks, vec!["#热搜词", "C#开发", "新专有名词"]);
+}
+
+#[cfg(feature = "lang-vi")]
+#[test]
+fn vietnamese_pipeline_covers_compounds_morphemes_stopwords_like_num_rdr_and_nodict_contract() {
+    use spacy_segmenters::{VietnameseOptions, VietnameseSegmentMode, blank_with_options};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        let nodict_err = blank("vi").unwrap_err();
+        assert!(matches!(nodict_err, SpacyError::Config(_)));
+        assert!(!nodict_err.to_string().contains("DD:"));
+    }
+
+    let custom_words = [
+        "chúng_tôi",
+        "đại_học",
+        "quốc gia",
+        "văn hoá",
+        "văn bản",
+        "ngôn ngữ",
+        "khoa học",
+    ];
+
+    let mut nlp = blank_with_options(
+        "viw", // Exercises spacy/util.py LANG_ALIASES ("viw" -> "vi") on direct VietnameseOptions attachment.
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_vietnamese_options(VietnameseOptions::new().with_replace_words(custom_words)),
+    )
+    .unwrap();
+    assert_eq!(nlp.lang(), "vi");
+    assert!(nlp.tokenizer().is_serializable());
+    assert!(nlp.tokenizer().to_bytes(&[]).is_ok());
+
+    // Bidirectional stop words (3,513 entries: both underscore and space forms) + LIKE_NUM:
+    assert!(nlp.vocab().is_stop_word("chúng_tôi").unwrap());
+    assert!(nlp.vocab().is_stop_word("Chúng tôi").unwrap());
+    assert!(nlp.vocab().is_stop_word("không").unwrap());
+    assert!(!nlp.vocab().is_stop_word("đại học").unwrap());
+    assert!(nlp.vocab().get_str("mười").unwrap().like_num());
+    assert!(nlp.vocab().get_str("TRIỆU").unwrap().like_num());
+    assert!(nlp.vocab().get_str("1.234,56").unwrap().like_num());
+    assert!(nlp.vocab().get_str("+75").unwrap().like_num());
+    assert!(nlp.vocab().get_str("3/4").unwrap().like_num());
+    assert!(!nlp.vocab().get_str("trường").unwrap().like_num());
+
+    nlp.add_pipe("sentencizer", AddPipeOptions::default())
+        .unwrap();
+
+    // Multi-line input exercising:
+    // 1) space-preserved compound surface ("Chúng tôi", "Đại học", "Quốc gia", "Văn hóa")
+    // 2) underscore norm_ ("Chúng_tôi", "Đại_học", "Quốc_gia", "Văn_hóa")
+    // 3) is_stop() == true on compound token "Chúng tôi"
+    // 4) double-space non-merging ("văn  bản" -> "văn", "  ", "bản")
+    // 5) multi-line global byte_span projection on Token._.morphemes (line 2 after '\n')!
+    let sample = "Chúng tôi yêu Văn hóa!\nĐại học Quốc gia đọc văn  bản.";
+    let doc = nlp.call(sample).unwrap();
+    assert_eq!(doc.text(), sample);
+    assert_eq!(doc.sents().unwrap().len(), 2);
+
+    let toks: Vec<&str> = doc.iter().map(|t| t.text()).collect();
+    assert_eq!(
+        toks,
+        vec![
+            "Chúng tôi",
+            "yêu",
+            "Văn hóa",
+            "!",
+            "\n",
+            "Đại học",
+            "Quốc gia",
+            "đọc",
+            "văn",
+            "  ",
+            "bản",
+            ".",
+        ]
+    );
+
+    let t0 = doc.get(0).unwrap();
+    assert_eq!(t0.text(), "Chúng tôi");
+    assert_eq!(t0.norm_().unwrap().as_ref(), "Chúng_tôi");
+    assert!(t0.is_stop());
+
+    let t2 = doc.get(2).unwrap();
+    assert_eq!(t2.text(), "Văn hóa");
+    assert_eq!(t2.norm_().unwrap().as_ref(), "Văn_hóa");
+
+    // Token 5 ("Đại học") sits on line 2 after "Chúng tôi yêu Văn hóa!\n" (base_offset > 0):
+    let t5 = doc.get(5).unwrap();
+    assert_eq!(t5.text(), "Đại học");
+    assert_eq!(t5.norm_().unwrap().as_ref(), "Đại_học");
+    assert!(!t5.is_stop());
+    let m5 = get_token_morphemes(t5).unwrap();
+    assert_eq!(m5.len(), 2);
+    assert_eq!(m5[0].surface, "Đại");
+    assert_eq!(&doc.text()[m5[0].byte_span.clone()], "Đại");
+    assert_eq!(m5[1].surface, "học");
+    assert_eq!(&doc.text()[m5[1].byte_span.clone()], "học");
+
+    // Matcher matches underscore norm_ ("Đại_học") followed by surface orth ("Quốc gia"):
+    let mut matcher = Matcher::new(Arc::clone(nlp.vocab()));
+    matcher
+        .add(
+            "NATIONAL_UNIV",
+            vec![vec![
+                TokenPattern::new().with_norm("Đại_học"),
+                TokenPattern::new().with_orth("Quốc gia"),
+            ]],
+        )
+        .unwrap();
+    assert_eq!(matcher.call(&doc).unwrap().len(), 1);
+
+    // Multi-threaded DocBin determinism:
+    let shared_nlp = Arc::new(nlp);
+    let expected_bin = {
+        let mut bin = DocBin::new();
+        bin.add(&shared_nlp.call(sample).unwrap()).unwrap();
+        bin.to_bytes().unwrap()
+    };
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let cloned = Arc::clone(&shared_nlp);
+        handles.push(thread::spawn(move || {
+            let d = cloned.call(sample).unwrap();
+            assert_eq!(d.text(), sample);
+            let mut bin = DocBin::new();
+            bin.add(&d).unwrap();
+            bin.to_bytes().unwrap()
+        }));
+    }
+    for h in handles {
+        assert_eq!(h.join().unwrap(), expected_bin);
+    }
+
+    // Synthetic clean-room .RDR ruleset:
+    // 1) In-memory Rdr mode (`is_serializable() == true`)
+    let synthetic_rdr = concat!(
+        "True : object.conclusion = \"NN\"\n",
+        "\tobject.tag == \"I\" : object.conclusion = \"I\"\n",
+        "\t\tobject.prevWord1 == \"học\" and object.word == \"sinh\" and object.nextWord1 == \"giỏi\" : object.conclusion = \"B\"\n",
+        "\tobject.tag == \"B\" : object.conclusion = \"B\"\n",
+        "\t\tobject.prevWord1 == \"sinh\" and object.prevTag1 == \"I\" and object.word == \"giỏi\" : object.conclusion = \"I\"\n",
+    );
+    let in_mem_rdr_nlp = blank_with_options(
+        "vi",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_vietnamese_options(
+                VietnameseOptions::new()
+                    .with_replace_words(["học sinh"])
+                    .with_mode(VietnameseSegmentMode::Rdr)
+                    .with_rdr_rules_str(synthetic_rdr),
+            ),
+    )
+    .unwrap();
+    assert!(in_mem_rdr_nlp.tokenizer().is_serializable());
+    assert!(in_mem_rdr_nlp.tokenizer().to_bytes(&[]).is_ok());
+
+    let rdr_sample = "Ông Nguyễn Văn An khen học sinh giỏi.";
+    let rdr_doc = in_mem_rdr_nlp.call(rdr_sample).unwrap();
+    assert_eq!(rdr_doc.text(), rdr_sample);
+    let rdr_toks: Vec<&str> = rdr_doc.iter().map(|t| t.text()).collect();
+    assert_eq!(
+        rdr_toks,
+        vec!["Ông", "Nguyễn Văn An", "khen", "học", "sinh giỏi", "."]
+    );
+    assert_eq!(
+        rdr_doc.get(4).unwrap().norm_().unwrap().as_ref(),
+        "sinh_giỏi"
+    );
+    let rdr_m4 = get_token_morphemes(rdr_doc.get(4).unwrap()).unwrap();
+    assert_eq!(rdr_m4.len(), 2);
+    assert_eq!(&rdr_doc.text()[rdr_m4[0].byte_span.clone()], "sinh");
+    assert_eq!(&rdr_doc.text()[rdr_m4[1].byte_span.clone()], "giỏi");
+
+    // 2) External temporary .RDR and '#' dictionary files (`is_serializable() == false`):
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let tmp_dict = std::env::temp_dir().join(format!("spacy_seg_vi_dict_{pid}_{stamp}.txt"));
+    let tmp_rdr = std::env::temp_dir().join(format!("spacy_seg_vi_rules_{pid}_{stamp}.RDR"));
+    fs::write(&tmp_dict, "#thẻ_mới\nhọc sinh\n").unwrap();
+    fs::write(&tmp_rdr, synthetic_rdr).unwrap();
+
+    let ext_rdr_nlp = blank_with_options(
+        "vi",
+        BlankOptions::new().with_vietnamese_options(
+            VietnameseOptions::new()
+                .with_replace_dict_path(&tmp_dict)
+                .with_mode(VietnameseSegmentMode::Rdr)
+                .with_rdr_rules_path(&tmp_rdr),
+        ),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp_dict);
+    let _ = fs::remove_file(&tmp_rdr);
+
+    assert!(!ext_rdr_nlp.tokenizer().is_serializable());
+    assert!(matches!(
+        ext_rdr_nlp.tokenizer().to_bytes(&[]),
+        Err(SpacyError::Serialization { .. })
+    ));
+    let ext_doc = ext_rdr_nlp.call("#thẻ mới của học sinh giỏi").unwrap();
+    assert_eq!(ext_doc.text(), "#thẻ mới của học sinh giỏi");
+    let ext_toks: Vec<&str> = ext_doc.iter().map(|t| t.text()).collect();
+    assert_eq!(ext_toks, vec!["#", "thẻ", "mới", "của", "học", "sinh giỏi"]);
+
+    // Confirm a file whose ONLY line begins with '#' is preserved rather than discarded as a comment:
+    let tmp_dict2 = std::env::temp_dir().join(format!("spacy_seg_vi_dict2_{pid}_{stamp}.txt"));
+    fs::write(&tmp_dict2, "#thẻ_đơn\n").unwrap();
+    let ext_hash_only_nlp = blank_with_options(
+        "vi",
+        BlankOptions::new()
+            .with_vietnamese_options(VietnameseOptions::new().with_replace_dict_path(&tmp_dict2)),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp_dict2);
+    assert!(!ext_hash_only_nlp.tokenizer().is_serializable());
+    let ext_bimm_doc = ext_hash_only_nlp.call("Xin chào").unwrap();
+    assert_eq!(ext_bimm_doc.text(), "Xin chào");
 }
