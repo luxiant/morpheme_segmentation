@@ -353,6 +353,14 @@
       "basis": "테스트 픽스처까지 F-1 라이선스 위생을 일관되게 유지하면서 외부 런타임 없이 아키타입 C 전체 엔진과 파이프라인의 결정론적 정합성을 검증하기 위함이다.",
       "source": "2-2 (2026-12-27)",
       "status": "active"
+    },
+    {
+      "id": "DQ-45",
+      "title": "2-2 STOP-0·STOP-2 실측 기반 ScrdrTree 비-제자리 평가·하위 음절 투영·kaikki 정제 세칙",
+      "statement": "DQ-8, DQ-9, DQ-41, DQ-42, DQ-43, DQ-44의 세부 구현 경계를 다음과 같이 확정한다. 첫째, ScrdrNode의 형제 분기 필드를 else_sibling(else_child 보조 접근자 병기)으로 정렬하고 사전 컴파일된 원자 조건절 슬라이스를 ScrdrTree에 보관하여 무할당 평가를 수행한다. .RDR 파서와 실행기는 깊이 0 루트 줄(\"NN\")의 무변경 통과, \"cc:\" 코너스톤 주석 건너뛰기, depth > current_depth + 1 들여쓰기 점프 오류 거부, FWObject 10개 슬롯의 소문자 음절 비교 및 빈 문자열 리터럴의 \"<W>\"·\"<T>\" 센티널 매핑, 좌->우 순회 시 초기 태그 배열을 덮어쓰지 않는 비-제자리(non-in-place) 평가를 원본 RDRsegmenter.java와 동일하게 적용한다. 둘째, L1 -> L5 역참조 없이 L1 src/span.rs에 RawSubMorpheme와 RawMorphemeSpan::sub_morphemes(단일 토큰 시 빈 Vec으로 힙 할당 0)를 두고, run_segmentation_pipeline에서 청크 base_offset을 하위 음절 바이트 범위에도 가산하며, L5 build_lossless_doc에서 다중 MorphemeRecord 배열로 Token._.morphemes에 투영한다. 셋째, resources/vi_words.zlib는 로컬 kaikki 두 원천 합집합에서 proverb·phrase 전용 표제어 및 순수 관용구를 제외한 2..=5 음절 베트남어·라틴 알파벳 복합어에 구식·신식 성조 표기 16쌍(Utils.NORMALIZER) 정칙화 병합을 적용하여 고유 어휘 41,723개(비압축 533,470B, zlib 레벨 9 압축 166,224B)로 구축하되, 성조 정칙화는 조회·비교용 임시 소문자 버퍼에만 비파괴로 적용하여 방출 토큰의 orig_span과 norm_form 원문 표기를 보존한다. 아울러 Tokenizer.java 이식 시 UTF-8 BOM 오타(\"BT.\")와 모지바케 구두점을 정식 유니코드로 정정하고, Rdr 모드 초기 태깅의 대소문자 고유명사 결합에는 문두·구두점 직후 MIT STOP_WORDS 제외 가드를 적용한다. 넷째, spacy/lang/vi/stop_words.py의 유효 불용어 1,942개(빈 문자열 제외)와 다음절 밑줄 불용어 1,571개의 공백 치환형을 합친 총 3,513개 불용어와 23개 _num_words 기반 vi_like_num을 바인딩한다.",
+      "basis": "2-2 STOP-0 및 STOP-2에서 실측한 RDRsegmenter 규칙 평가 규약, kaikki Wiktionary 베트남어 표제어 분포, spaCy v3.8.21 베트남어 어휘 속성과 크레이트의 비순환 계층(DQ-9)·비파괴 오프셋 불변식(F-3)이 코드와 원장에서 빈틈없이 일치하도록 고정하기 위함이다.",
+      "source": "2-2 (2026-12-27)",
+      "status": "active"
     }
   ]
 }
