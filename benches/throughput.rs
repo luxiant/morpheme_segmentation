@@ -4,6 +4,8 @@
 #![deny(unsafe_code)]
 
 // DD:DQ-17 — Measure offline WPS and DPS throughput with std::time::Instant without external benchmark crates.
+// DD:DQ-35 — Benchmark Thai newmm segmentation throughput when lang-th and bundled-dicts are active.
+// DD:DQ-36 — Benchmark Chinese Jieba DagDp segmentation throughput when lang-zh and bundled-dicts are active.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -131,7 +133,78 @@ fn main() {
     let wps = (total_words as f64) / secs;
 
     println!(
-        "spacy-resf-segmenters throughput: docs={total_docs}, tokens={total_words}, elapsed_ms={:.2}, DPS={dps:.1}, WPS={wps:.1}",
+        "spacy-resf-segmenters throughput [core-dummy]: docs={total_docs}, tokens={total_words}, elapsed_ms={:.2}, DPS={dps:.1}, WPS={wps:.1}",
+        secs * 1000.0
+    );
+
+    #[cfg(all(feature = "lang-th", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "th-newmm",
+        "th",
+        &[
+            "ฉันรักภาษาไทยเพราะฉันเป็นคนไทย และเครื่องมือสื่อสารมีหลายชนิดสำหรับประชาชน",
+            "รถไฟฟ้ากรุงเทพมหานครBTSเชื่อมต่อสนามบินสุวรรณภูมิ รางวัลมูลค่า 1,234,567.89 บาท",
+            "พิสูจน์ได้ค่ะว่าหอมรดกไทยสวยงาม เรือน้อยลอยอยู่ในแม่น้ำเจ้าพระยา",
+        ],
+    );
+
+    #[cfg(all(feature = "lang-zh", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "zh-jieba-dp",
+        "zh",
+        &[
+            "小明硕士毕业于中国科学院计算所，后在日本京都大学深造。",
+            "B超检查和node.js开发100%完成，post请求成功，科学发展观推动经济社会持续健康发展。",
+            "工信处女干事每月经过下属科室都亲口交代24口交换机等技术性器件的安装工作。",
+        ],
+    );
+}
+
+#[cfg(all(
+    feature = "bundled-dicts",
+    any(feature = "lang-th", feature = "lang-zh")
+))]
+fn bench_language_pipeline(label: &str, lang: &str, samples: &[&str]) {
+    let nlp = match spacy_segmenters::blank(lang) {
+        Ok(pipeline) => pipeline,
+        Err(err) => {
+            eprintln!("benchmark setup failed for '{lang}': {err}");
+            std::process::exit(1);
+        }
+    };
+
+    for _ in 0..WARMUP_ROUNDS {
+        for &text in samples {
+            if let Ok(doc) = nlp.call(text) {
+                std::hint::black_box(doc.len());
+            }
+        }
+    }
+
+    let mut total_docs = 0usize;
+    let mut total_tokens = 0usize;
+    let started = Instant::now();
+
+    for _ in 0..BENCH_ROUNDS {
+        for &text in samples {
+            match nlp.call(text) {
+                Ok(doc) => {
+                    total_docs += 1;
+                    total_tokens += doc.len();
+                }
+                Err(err) => {
+                    eprintln!("benchmark execution failed for '{lang}': {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
+
+    let secs = started.elapsed().as_secs_f64().max(1e-9);
+    let dps = (total_docs as f64) / secs;
+    let wps = (total_tokens as f64) / secs;
+    println!(
+        "spacy-resf-segmenters throughput [{label}]: docs={total_docs}, tokens={total_tokens}, elapsed_ms={:.2}, DPS={dps:.1}, WPS={wps:.1}",
         secs * 1000.0
     );
 }

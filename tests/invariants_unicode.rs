@@ -10,8 +10,8 @@ use spacy_core::vocab::Vocab;
 use spacy_infra::error::SpacyError;
 use spacy_language::tokenizer::DocTokenizer;
 use spacy_segmenters::{
-    LANGUAGE_CATALOG, RawSegmenter, SegmentationGranularity, SegmenterDocTokenizer,
-    SegmenterLimits, blank,
+    EngineArchetype, LANGUAGE_CATALOG, RawSegmenter, SegmentationGranularity,
+    SegmenterDocTokenizer, SegmenterLimits, blank,
 };
 
 // DD:F-3 — Verify Doc::text() == input across empty, whitespace, diacritic, ZWNJ, Jamo, fullwidth, and emoji inputs.
@@ -21,6 +21,9 @@ use spacy_segmenters::{
 // DD:DQ-24 — Verify Doc::text() == input and non-empty token invariants across enabled Western European languages.
 // DD:DQ-29 — Verify lossless reconstruction across Greek polytonic, Latin optional enclitic splits, and Bengali NormalizedView edits.
 // DD:DQ-30 — Verify Doc::text() == input and non-empty token invariants across all 25 Archetype A languages.
+// DD:DQ-33 — Verify newline-chunked Archetype C languages preserve inline mixed scripts and exact original UTF-8 text.
+// DD:DQ-35 — Verify Thai combining marks and char-indexed safe_mode long texts reconstruct original UTF-8 text without panics.
+// DD:DQ-36 — Verify Chinese mixed Han-Latin-emoji-fullwidth-space texts reconstruct original UTF-8 text in DagDp and BiMm modes.
 
 #[test]
 fn empty_and_whitespace_only_inputs_preserve_exact_text() {
@@ -136,6 +139,10 @@ fn enabled_archetype_a_languages_preserve_lossless_unicode_text_and_non_empty_to
 
     for entry in LANGUAGE_CATALOG {
         if entry.is_feature_enabled && entry.is_implemented {
+            if entry.archetype == EngineArchetype::ArchetypeC && !cfg!(feature = "bundled-dicts") {
+                assert!(blank(entry.lang_code).is_err());
+                continue;
+            }
             let nlp = blank(entry.lang_code).unwrap();
             for input in inputs {
                 let doc = nlp.call(input).unwrap();
@@ -282,4 +289,116 @@ fn bengali_normalize_view_projects_abugida_edits_to_lossless_doc_without_moses_e
         .project_to_original(2..2 + "ডঢয".len())
         .unwrap();
     assert_eq!(&raw[first_orig], "ড়\u{200C}ঢ়\u{200D}য়");
+}
+
+#[cfg(feature = "lang-th")]
+#[test]
+fn thai_combining_marks_and_safe_mode_long_repetitions_preserve_lossless_text() {
+    use spacy_segmenters::{BlankOptions, ThaiNewmmOptions, blank_with_options};
+
+    let custom_words = [
+        "ด้าน",
+        "หน้า",
+        "ด้านหน้า",
+        "ผม",
+        "กิน",
+        "ข้าว",
+        "บ้าน",
+        "ใหญ่",
+        "ไทย",
+        "ประเทศ",
+        "ประเทศไทย",
+        "พิสูจน์",
+        "ได้",
+        "ค่ะ",
+        "ก",
+        "กก",
+        "กา",
+    ];
+    let safe_nlp = blank_with_options(
+        "th",
+        BlankOptions::new().with_thai_options(
+            ThaiNewmmOptions::new()
+                .with_replace_words(custom_words)
+                .with_safe_mode(true),
+        ),
+    )
+    .unwrap();
+
+    let tricky_inputs = [
+        String::new(),
+        String::from(" \t\r\n\u{3000} "),
+        String::from("์ๅ่แมวเฉียบ ั่้๊๋์ ก\u{0E48}\u{0E49}\u{0E4C} 👨‍👩‍👧‍👦🦀"),
+        "ด้านหน้า".repeat(220),
+        "ผมกินข้าวabc 123 ที่บ้านใหญ่\u{3000}ไทย\r\n".repeat(18),
+        format!("{}   {}", "ก".repeat(180), "ด้านหน้า".repeat(40)),
+    ];
+
+    for input in &tricky_inputs {
+        let doc = safe_nlp.call(input).unwrap();
+        assert_eq!(doc.text(), input);
+        for tok in doc.iter() {
+            assert!(!tok.text().is_empty());
+        }
+    }
+
+    #[cfg(feature = "bundled-dicts")]
+    {
+        let bundled_safe = blank_with_options(
+            "th",
+            BlankOptions::new().with_thai_options(ThaiNewmmOptions::new().with_safe_mode(true)),
+        )
+        .unwrap();
+        for input in &tricky_inputs {
+            let doc = bundled_safe.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+    }
+}
+
+#[cfg(feature = "lang-zh")]
+#[test]
+fn chinese_mixed_han_ascii_emoji_and_ideographic_spaces_preserve_lossless_text() {
+    use spacy_segmenters::{
+        BlankOptions, ChineseJiebaOptions, ChineseSegmentMode, blank_with_options,
+    };
+
+    let entries = [
+        ("B超", 500),
+        ("检查", 1200),
+        ("清华大学", 3000),
+        ("研究", 1500),
+        ("研究生", 1000),
+        ("生命", 1600),
+    ];
+
+    for mode in [ChineseSegmentMode::DagDp, ChineseSegmentMode::BiMm] {
+        let nlp = blank_with_options(
+            "zh",
+            BlankOptions::new().with_chinese_options(
+                ChineseJiebaOptions::new()
+                    .with_replace_entries(entries)
+                    .with_mode(mode),
+            ),
+        )
+        .unwrap();
+
+        let cases = [
+            "",
+            "  \t\r\n\u{3000}",
+            "  B超检查\u{3000}node.js 100%完成！👨‍👩‍👧‍👦🦀\r\n第二行C++与c#测试  ",
+            "研究生命的起源——《红楼梦》１，２３４。５６",
+        ];
+
+        for &input in &cases {
+            let doc = nlp.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+    }
 }

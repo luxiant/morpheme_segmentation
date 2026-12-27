@@ -4,6 +4,8 @@
 //! [`run_segmentation_pipeline`], alongside feature-gated engine modules for Archetypes A–D.
 //! Layer 3 modules never depend on `spacy_language::Language`.
 
+use std::ops::Range;
+
 use spacy_infra::error::{Result, SpacyError};
 
 use crate::chunk::ScriptChunker;
@@ -13,7 +15,8 @@ use crate::span::{RawMorphemeSpan, validate_monotonic_spans};
 
 // DD:DQ-8 — Freeze SegmentationGranularity defaults (CliticSplit for Archetype B, MorphemeSplit for Archetype D).
 // DD:DQ-9 — Keep Layer 3 RawSegmenter and archetype engines independent of spacy_language::Language.
-// DD:DQ-10 — Drive Stages 0 through 3 deterministically across ScriptChunker and NormalizedView.
+// DD:DQ-10 — Drive Stages 0 through 3 deterministically across chunking and NormalizedView.
+// DD:DQ-33 — Provide RawSegmenter::chunk_ranges so Archetype C segmenters chunk only at line breaks.
 
 #[cfg(feature = "archetype-b")]
 pub mod affix_fst;
@@ -115,6 +118,15 @@ pub trait RawSegmenter: Send + Sync {
         SegmentationGranularity::WordWithMorph
     }
 
+    /// Partitions `text` into coarse Stage 0 UTF-8 byte ranges before normalization and search.
+    ///
+    /// Defaults to [`ScriptChunker::chunk`], splitting at paragraph breaks and script transitions.
+    /// Unspaced mixed-script engines override this hook to split strictly on line breaks (`\r\n`
+    /// and `\n`) so inline multi-script vocabulary and lookahead context remain intact.
+    fn chunk_ranges(&self, text: &str) -> Vec<Range<usize>> {
+        ScriptChunker::new().chunk(text)
+    }
+
     /// Performs Stage 1 piecewise monotonic normalization over `chunk`.
     ///
     /// Defaults to [`NormalizedView::identity`] (`Cow::Borrowed` zero-copy fast path).
@@ -142,16 +154,18 @@ pub trait RawSegmenter: Send + Sync {
 
 /// Executes Stages 0 through 3 of the non-destructive segmentation pipeline over `text`.
 ///
-/// 1. **Stage 0 (`InputGuard` + [`ScriptChunker`])**: Validates `text.len() <= limits.max_input_bytes`
-///    and partitions `text` at paragraph newlines and script transitions.
+/// 1. **Stage 0 (`InputGuard` + [`RawSegmenter::chunk_ranges`])**: Validates
+///    `text.len() <= limits.max_input_bytes` and partitions `text` via the segmenter's chunking
+///    hook (defaulting to [`ScriptChunker`]).
 /// 2. **Stage 1 ([`RawSegmenter::normalize`])**: Builds a [`NormalizedView`] per chunk (`Cow::Borrowed` when unchanged).
 /// 3. **Stages 2 & 3 ([`RawSegmenter::segment_normalized`])**: Segments each normalized chunk, shifts
 ///    chunk-relative byte offsets into document-global coordinates, and validates monotonic UTF-8 bounds.
 ///
 /// # Errors
 ///
-/// Returns [`SpacyError::InvalidInput`] if `text` exceeds `limits.max_input_bytes` or if any emitted
-/// span violates non-empty, monotonic UTF-8 boundary invariants.
+/// Returns [`SpacyError::InvalidInput`] if `text` exceeds `limits.max_input_bytes`, if
+/// [`RawSegmenter::chunk_ranges`] returns empty, overlapping, or non-UTF-8-aligned ranges, or if
+/// any emitted span violates non-empty, monotonic UTF-8 boundary invariants.
 pub fn run_segmentation_pipeline(
     segmenter: &dyn RawSegmenter,
     text: &str,
@@ -163,11 +177,26 @@ pub fn run_segmentation_pipeline(
         return Ok(Vec::new());
     }
 
-    let chunker = ScriptChunker::new();
-    let chunks = chunker.chunk(text);
+    let chunks = segmenter.chunk_ranges(text);
     let mut all_spans = Vec::new();
+    let mut prev_chunk_end = 0usize;
 
-    for chunk_range in chunks {
+    for (idx, chunk_range) in chunks.into_iter().enumerate() {
+        if chunk_range.start >= chunk_range.end
+            || chunk_range.end > text.len()
+            || chunk_range.start < prev_chunk_end
+            || !text.is_char_boundary(chunk_range.start)
+            || !text.is_char_boundary(chunk_range.end)
+        {
+            return Err(SpacyError::InvalidInput(format!(
+                "invalid Stage 0 chunk[{idx}] ({}..{}) for input length {} (previous end {prev_chunk_end})",
+                chunk_range.start,
+                chunk_range.end,
+                text.len()
+            )));
+        }
+        prev_chunk_end = chunk_range.end;
+
         let chunk_slice = &text[chunk_range.clone()];
         let view = segmenter.normalize(chunk_slice)?;
         let chunk_spans = segmenter.segment_normalized(&view, granularity, limits)?;
@@ -219,5 +248,192 @@ mod tests {
             SegmentationGranularity::parse("unknown_mode"),
             Err(SpacyError::InvalidInput(_))
         ));
+    }
+
+    struct DefaultChunkEchoSegmenter;
+
+    impl RawSegmenter for DefaultChunkEchoSegmenter {
+        fn lang_code(&self) -> &str {
+            "xx"
+        }
+
+        fn segment_normalized(
+            &self,
+            view: &NormalizedView<'_>,
+            _granularity: SegmentationGranularity,
+            _limits: &SegmenterLimits,
+        ) -> Result<Vec<RawMorphemeSpan>> {
+            let s = view.as_str();
+            let mut spans = Vec::new();
+            let mut start: Option<usize> = None;
+            for (idx, ch) in s.char_indices() {
+                if ch.is_whitespace() {
+                    if let Some(st) = start.take() {
+                        spans.push(RawMorphemeSpan::new(
+                            view.project_to_original(st..idx)?,
+                            "DEF",
+                        ));
+                    }
+                } else if start.is_none() {
+                    start = Some(idx);
+                }
+            }
+            if let Some(st) = start {
+                spans.push(RawMorphemeSpan::new(
+                    view.project_to_original(st..s.len())?,
+                    "DEF",
+                ));
+            }
+            Ok(spans)
+        }
+    }
+
+    struct LineOnlyChunkSegmenter;
+
+    impl RawSegmenter for LineOnlyChunkSegmenter {
+        fn lang_code(&self) -> &str {
+            "zh"
+        }
+
+        fn chunk_ranges(&self, text: &str) -> Vec<Range<usize>> {
+            let mut out = Vec::new();
+            let bytes = text.as_bytes();
+            let mut line_start = 0usize;
+            let mut i = 0usize;
+            while i < bytes.len() {
+                if bytes[i] == b'\n' {
+                    let line_end = if i > line_start && bytes[i - 1] == b'\r' {
+                        i - 1
+                    } else {
+                        i
+                    };
+                    if line_start < line_end {
+                        out.push(line_start..line_end);
+                    }
+                    line_start = i + 1;
+                }
+                i += 1;
+            }
+            if line_start < bytes.len() {
+                out.push(line_start..bytes.len());
+            }
+            out
+        }
+
+        fn segment_normalized(
+            &self,
+            view: &NormalizedView<'_>,
+            _granularity: SegmentationGranularity,
+            _limits: &SegmenterLimits,
+        ) -> Result<Vec<RawMorphemeSpan>> {
+            DefaultChunkEchoSegmenter.segment_normalized(
+                view,
+                SegmentationGranularity::WordWithMorph,
+                &SegmenterLimits::default(),
+            )
+        }
+    }
+
+    struct InvalidChunkSegmenter;
+
+    impl RawSegmenter for InvalidChunkSegmenter {
+        fn lang_code(&self) -> &str {
+            "xx"
+        }
+
+        fn chunk_ranges(&self, _text: &str) -> Vec<Range<usize>> {
+            std::iter::once(0..1).collect() // Invalid UTF-8 boundary inside 3-byte Han character.
+        }
+
+        fn segment_normalized(
+            &self,
+            _view: &NormalizedView<'_>,
+            _granularity: SegmentationGranularity,
+            _limits: &SegmenterLimits,
+        ) -> Result<Vec<RawMorphemeSpan>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn chunk_ranges_hook_keeps_default_script_splitting_and_preserves_mixed_script_lines_on_override()
+     {
+        let text = "B超 100%\r\nHelloๆ";
+        let limits = SegmenterLimits::default();
+
+        // Default ScriptChunker splits Latin "B" from Han "超" and Latin "Hello" from Thai "ๆ".
+        let default_spans = run_segmentation_pipeline(
+            &DefaultChunkEchoSegmenter,
+            text,
+            SegmentationGranularity::WordWithMorph,
+            &limits,
+        )
+        .unwrap();
+        let default_surfaces: Vec<&str> = default_spans
+            .iter()
+            .map(|s| &text[s.orig_span.clone()])
+            .collect();
+        assert_eq!(default_surfaces, vec!["B", "超", "100%", "Hello", "ๆ"]);
+
+        // Line-only chunk_ranges override preserves inline mixed-script runs intact per line.
+        let line_spans = run_segmentation_pipeline(
+            &LineOnlyChunkSegmenter,
+            text,
+            SegmentationGranularity::WordWithMorph,
+            &limits,
+        )
+        .unwrap();
+        let line_surfaces: Vec<&str> = line_spans
+            .iter()
+            .map(|s| &text[s.orig_span.clone()])
+            .collect();
+        assert_eq!(line_surfaces, vec!["B超", "100%", "Helloๆ"]);
+
+        // Malformed UTF-8 chunk range fails with InvalidInput instead of panicking.
+        assert!(matches!(
+            run_segmentation_pipeline(
+                &InvalidChunkSegmenter,
+                "超",
+                SegmentationGranularity::WordWithMorph,
+                &limits,
+            ),
+            Err(SpacyError::InvalidInput(_))
+        ));
+    }
+
+    #[cfg(feature = "archetype-c")]
+    #[test]
+    fn trie_dag_line_chunk_ranges_integrates_with_pipeline_driver() {
+        struct ArchetypeCLineDemo;
+
+        impl RawSegmenter for ArchetypeCLineDemo {
+            fn lang_code(&self) -> &str {
+                "zh"
+            }
+
+            fn chunk_ranges(&self, text: &str) -> Vec<Range<usize>> {
+                super::trie_dag::line_chunk_ranges(text)
+            }
+
+            fn segment_normalized(
+                &self,
+                view: &NormalizedView<'_>,
+                granularity: SegmentationGranularity,
+                limits: &SegmenterLimits,
+            ) -> Result<Vec<RawMorphemeSpan>> {
+                DefaultChunkEchoSegmenter.segment_normalized(view, granularity, limits)
+            }
+        }
+
+        let text = "\nB超 100%\r\n\nHelloๆ\n";
+        let spans = run_segmentation_pipeline(
+            &ArchetypeCLineDemo,
+            text,
+            SegmentationGranularity::WordWithMorph,
+            &SegmenterLimits::default(),
+        )
+        .unwrap();
+        let surfaces: Vec<&str> = spans.iter().map(|s| &text[s.orig_span.clone()]).collect();
+        assert_eq!(surfaces, vec!["B超", "100%", "Helloๆ"]);
     }
 }

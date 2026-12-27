@@ -21,6 +21,9 @@ use spacy_segmenters::SegmenterDocTokenizer;
 // DD:DQ-22 — Verify delegated English blank pipeline matches upstream spacy-resf-rules tokenization.
 // DD:DQ-24 — Verify Western European Archetype A languages against offline spaCy v3.8.21 JSONL parity fixtures.
 // DD:DQ-30 — Verify all 25 Archetype A languages (including 13 Slavic, Baltic, Greek, Latin, and Bengali packs) against offline JSONL parity fixtures.
+// DD:DQ-35 — Verify Thai blank("th") pipeline against offline PyThaiNLP 5.4.1 newmm JSONL parity fixtures.
+// DD:DQ-36 — Verify Chinese blank("zh") pipeline against offline Jieba 0.42.1 dict.txt.small non-HMM JSONL parity fixtures.
+// DD:DQ-38 — Validate >= 25 clean-room JSONL parity cases, Doc::text() == input, Sentencizer, and DocBin round-trips for th and zh.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParityFixture {
@@ -219,6 +222,15 @@ fn parity_diff_formatter_reports_exact_byte_offsets_on_divergence() {
 
 #[allow(dead_code)]
 fn run_language_parity_suite(lang_code: &str, min_records: usize) {
+    run_language_parity_suite_with_upstream(lang_code, min_records, "spacy-3.8.21");
+}
+
+#[allow(dead_code)]
+fn run_language_parity_suite_with_upstream(
+    lang_code: &str,
+    min_records: usize,
+    expected_upstream: &str,
+) {
     let fixture_rel = format!("tests/fixtures/parity/{lang_code}.jsonl");
     let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR")).join(&fixture_rel);
     let fixtures = load_parity_fixtures(&fixture_path).unwrap();
@@ -234,7 +246,7 @@ fn run_language_parity_suite(lang_code: &str, min_records: usize) {
 
     let mut bin = DocBin::new();
     for (idx, case) in fixtures.iter().enumerate() {
-        assert_eq!(case.upstream_version, "spacy-3.8.21");
+        assert_eq!(case.upstream_version, expected_upstream);
         let doc = nlp.call(&case.input).unwrap();
         if let Some(diff) = verify_parity_case(&doc, case) {
             panic!("{lang_code} fixture #{idx} failed parity verification:\n{diff}");
@@ -421,4 +433,16 @@ fn parity_la_matches_upstream_spacy_fixtures() {
 #[test]
 fn parity_bn_matches_upstream_spacy_fixtures() {
     run_language_parity_suite("bn", 20);
+}
+
+#[cfg(all(feature = "lang-th", feature = "bundled-dicts"))]
+#[test]
+fn parity_th_matches_upstream_pythainlp_newmm_fixtures() {
+    run_language_parity_suite_with_upstream("th", 25, "pythainlp-5.4.1-newmm");
+}
+
+#[cfg(all(feature = "lang-zh", feature = "bundled-dicts"))]
+#[test]
+fn parity_zh_matches_upstream_jieba_no_hmm_fixtures() {
+    run_language_parity_suite_with_upstream("zh", 25, "jieba-0.42.1-dict.txt.small-no-hmm");
 }

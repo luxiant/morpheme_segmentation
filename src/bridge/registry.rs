@@ -31,6 +31,10 @@ use crate::bridge::tokenizer::SegmenterDocTokenizer;
 #[cfg(feature = "archetype-a")]
 use crate::engines::rule_pack::MorphParadigmAnalyzer;
 use crate::engines::{EngineArchetype, RawSegmenter, SegmentationGranularity};
+#[cfg(feature = "lang-th")]
+use crate::langs::c::th::{ThaiNewmmOptions, ThaiNewmmSegmenter};
+#[cfg(feature = "lang-zh")]
+use crate::langs::c::zh::{ChineseJiebaOptions, ChineseJiebaSegmenter};
 use crate::langs::{
     LANGUAGE_CATALOG, create_language_spec, create_raw_segmenter, lookup_catalog_entry,
 };
@@ -42,6 +46,9 @@ use crate::limits::SegmenterLimits;
 // DD:DQ-22 — Delegate enabled lang-en directly to spacy-resf-rules EnLanguage without rule duplication.
 // DD:DQ-23 — Register active Archetype A LanguageSpec instances directly for native spacy-resf-language Tokenizer use.
 // DD:DQ-28 — Accept optional Arc<dyn MorphParadigmAnalyzer> on BlankOptions and wire post-tokenization annotation.
+// DD:DQ-35 — Bind Thai STOP_WORDS, LIKE_NUM, and ThaiNewmmOptions custom lexicon overrides in L5 bridge.
+// DD:DQ-36 — Bind Chinese STOP_WORDS, LIKE_NUM, and ChineseJiebaOptions custom lexicon overrides in L5 bridge.
+// DD:DQ-38 — Support direct Archetype C custom lexicon injection in blank_with_options even without bundled-dicts.
 
 /// Canonical `@tokenizers` factory identifier registered in [`RegistryHub`].
 pub const SEGMENTER_TOKENIZER_FACTORY: &str = "spacy_segmenters.SegmenterTokenizer.v1";
@@ -80,6 +87,8 @@ impl LanguageSpec for SegmenterLanguageSpec {
             nlp_sec.insert("lang", ConfigValue::String(String::from(self.lang_code)));
             nlp_sec.insert("tokenizer", ConfigValue::Section(tok_sec));
         }
+
+        crate::langs::c::configure_archetype_c_defaults(self.lang_code, &mut defaults);
 
         defaults
     }
@@ -189,6 +198,12 @@ pub struct BlankOptions<'a> {
     /// Optional morphological paradigm analyzer projecting candidates into `Token._.morphemes`.
     #[cfg(feature = "archetype-a")]
     pub paradigm_analyzer: Option<Arc<dyn MorphParadigmAnalyzer>>,
+    /// Optional Thai (`th`) `newmm` configuration (`safe_mode` and custom/external lexicons).
+    #[cfg(feature = "lang-th")]
+    pub thai_options: Option<ThaiNewmmOptions>,
+    /// Optional Chinese (`zh`) `Jieba` / `BiMM` configuration and lexicon overrides.
+    #[cfg(feature = "lang-zh")]
+    pub chinese_options: Option<ChineseJiebaOptions>,
     /// Optional caller-managed [`LanguageRegistry`].
     pub lang_registry: Option<&'a LanguageRegistry>,
     /// Optional caller-managed [`FactoryRegistry`] (defaults to `spacy-rules` built-in factories).
@@ -210,6 +225,14 @@ impl fmt::Debug for BlankOptions<'_> {
         {
             let analyzer_lang = self.paradigm_analyzer.as_ref().map(|a| a.lang_code());
             s.field("paradigm_analyzer_lang", &analyzer_lang);
+        }
+        #[cfg(feature = "lang-th")]
+        {
+            s.field("thai_options", &self.thai_options);
+        }
+        #[cfg(feature = "lang-zh")]
+        {
+            s.field("chinese_options", &self.chinese_options);
         }
         s.field("lang_registry", &self.lang_registry)
             .field("factory_registry", &self.factory_registry)
@@ -252,6 +275,22 @@ impl<'a> BlankOptions<'a> {
     #[must_use]
     pub fn with_paradigm_analyzer(mut self, analyzer: Arc<dyn MorphParadigmAnalyzer>) -> Self {
         self.paradigm_analyzer = Some(analyzer);
+        self
+    }
+
+    /// Configures Thai (`th`) `newmm` segmentation options (`safe_mode`, custom or external dictionaries).
+    #[cfg(feature = "lang-th")]
+    #[must_use]
+    pub fn with_thai_options(mut self, thai_options: ThaiNewmmOptions) -> Self {
+        self.thai_options = Some(thai_options);
+        self
+    }
+
+    /// Configures Chinese (`zh`) `Jieba` / `BiMM` segmentation options and dictionary overrides.
+    #[cfg(feature = "lang-zh")]
+    #[must_use]
+    pub fn with_chinese_options(mut self, chinese_options: ChineseJiebaOptions) -> Self {
+        self.chinese_options = Some(chinese_options);
         self
     }
 }
@@ -370,30 +409,74 @@ pub fn blank_with_options(lang: &str, mut options: BlankOptions<'_>) -> Result<L
         }
     }
 
-    let mut nlp = spacy_language::blank_with_options(
+    let custom_direct_segmenter = extract_custom_direct_segmenter(
+        lang,
+        canonical_target,
         effective_lang,
-        spacy_language::BlankOptions {
-            vocab: options.vocab,
-            config: options.config,
-            meta: options.meta,
-            lang_registry: Some(effective_lang_reg),
-            factory_registry: Some(effective_factory_reg),
-            registry_hub: Some(effective_hub),
-        },
+        effective_lang_reg,
+        &mut options,
     )?;
 
-    if let Some(tok) = nlp.tokenizer_as::<SegmenterDocTokenizer>() {
-        let desired_gran = options.granularity.unwrap_or_else(|| tok.granularity());
-        let desired_limits = options.limits;
-        let updated = SegmenterDocTokenizer::with_options(
-            Arc::clone(nlp.vocab()),
-            Arc::clone(tok.segmenter_arc()),
-            desired_gran,
-            desired_limits,
-            tok.is_serializable(),
-        );
-        nlp.set_doc_tokenizer(Box::new(updated));
-    }
+    #[cfg_attr(not(feature = "archetype-a"), allow(unused_mut))]
+    let mut nlp =
+        if let Some((static_canon, custom_seg, custom_serializable)) = custom_direct_segmenter {
+            let mut prebuilt_reg = LanguageRegistry::new();
+            prebuilt_reg.register_or_replace(Arc::new(PrebuiltSegmenterLanguageSpec {
+                registered_code: String::from(effective_lang),
+                canonical_code: static_canon,
+            }))?;
+            let mut built = spacy_language::blank_with_options(
+                effective_lang,
+                spacy_language::BlankOptions {
+                    vocab: options.vocab,
+                    config: options.config,
+                    meta: options.meta,
+                    lang_registry: Some(&prebuilt_reg),
+                    factory_registry: Some(effective_factory_reg),
+                    registry_hub: Some(effective_hub),
+                },
+            )?;
+            let desired_gran = options
+                .granularity
+                .unwrap_or_else(|| custom_seg.default_granularity());
+            let tokenizer = SegmenterDocTokenizer::with_options(
+                Arc::clone(built.vocab()),
+                custom_seg,
+                desired_gran,
+                options.limits,
+                custom_serializable,
+            );
+            built.set_doc_tokenizer(Box::new(tokenizer));
+            let lang_owned = String::from(built.lang());
+            sync_segmenter_tokenizer_config(&mut built, &lang_owned, desired_gran)?;
+            built
+        } else {
+            let mut built = spacy_language::blank_with_options(
+                effective_lang,
+                spacy_language::BlankOptions {
+                    vocab: options.vocab,
+                    config: options.config,
+                    meta: options.meta,
+                    lang_registry: Some(effective_lang_reg),
+                    factory_registry: Some(effective_factory_reg),
+                    registry_hub: Some(effective_hub),
+                },
+            )?;
+
+            if let Some(tok) = built.tokenizer_as::<SegmenterDocTokenizer>() {
+                let desired_gran = options.granularity.unwrap_or_else(|| tok.granularity());
+                let desired_limits = options.limits;
+                let updated = SegmenterDocTokenizer::with_options(
+                    Arc::clone(built.vocab()),
+                    Arc::clone(tok.segmenter_arc()),
+                    desired_gran,
+                    desired_limits,
+                    tok.is_serializable(),
+                );
+                built.set_doc_tokenizer(Box::new(updated));
+            }
+            built
+        };
 
     if options.register_extensions {
         register_morpheme_extensions(nlp.vocab(), false)?;
@@ -432,6 +515,83 @@ fn attach_paradigm_analyzer_pipe(
         meta,
         PipePosition::Last,
     )
+}
+
+type DirectSegmenterTriple = (&'static str, Arc<dyn RawSegmenter>, bool);
+
+#[cfg(any(feature = "lang-th", feature = "lang-zh"))]
+fn extract_custom_direct_segmenter(
+    lang: &str,
+    canonical_target: &str,
+    effective_lang: &str,
+    effective_lang_reg: &LanguageRegistry,
+    options: &mut BlankOptions<'_>,
+) -> Result<Option<DirectSegmenterTriple>> {
+    let mut out: Option<DirectSegmenterTriple> = None;
+    #[cfg(feature = "lang-th")]
+    if let Some(th_opts) = options.thai_options.take() {
+        if canonical_target != "th" {
+            return Err(SpacyError::InvalidInput(format!(
+                "BlankOptions::thai_options is only valid for Thai ('th'), found '{lang}'"
+            )));
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !th_opts.uses_external_resources();
+            let seg = ThaiNewmmSegmenter::with_options(th_opts)?;
+            out = Some(("th", Arc::new(seg), serializable));
+        }
+    }
+    #[cfg(feature = "lang-zh")]
+    if let Some(zh_opts) = options.chinese_options.take() {
+        if canonical_target != "zh" {
+            return Err(SpacyError::InvalidInput(format!(
+                "BlankOptions::chinese_options is only valid for Chinese ('zh'), found '{lang}'"
+            )));
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !zh_opts.uses_external_resources();
+            let seg = ChineseJiebaSegmenter::with_options(zh_opts)?;
+            out = Some(("zh", Arc::new(seg), serializable));
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(not(any(feature = "lang-th", feature = "lang-zh")))]
+const fn extract_custom_direct_segmenter(
+    _lang: &str,
+    _canonical_target: &str,
+    _effective_lang: &str,
+    _effective_lang_reg: &LanguageRegistry,
+    _options: &mut BlankOptions<'_>,
+) -> Result<Option<DirectSegmenterTriple>> {
+    Ok(None)
+}
+
+struct PrebuiltSegmenterLanguageSpec {
+    registered_code: String,
+    canonical_code: &'static str,
+}
+
+impl LanguageSpec for PrebuiltSegmenterLanguageSpec {
+    fn lang_code(&self) -> &str {
+        &self.registered_code
+    }
+
+    fn defaults(&self) -> LanguageDefaults {
+        let mut d = SegmenterLanguageSpec::new(self.canonical_code).defaults();
+        d.lang.clone_from(&self.registered_code);
+        d.prefixes.clear();
+        d.suffixes.clear();
+        d.infixes.clear();
+        d.tokenizer_exceptions.clear();
+        d.url_match = None;
+        if let Some(ConfigValue::Section(nlp_sec)) = d.config.root_mut().get_mut("nlp") {
+            nlp_sec.insert("lang", ConfigValue::String(self.registered_code.clone()));
+            nlp_sec.remove("tokenizer");
+        }
+        d
+    }
 }
 
 struct CustomDirectLanguageSpec {

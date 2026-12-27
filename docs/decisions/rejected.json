@@ -10,8 +10,8 @@
     },
     {
       "id": "rej:copyleft-noncommercial-bundling",
-      "title": "카피레프트(AGPL/GPL/LGPL) 및 비상업·SA(CC BY-NC-SA/CC BY-SA) 자산의 직접 번들링",
-      "reason": "HebMorph(AGPL-3.0), PyArabic(GPL-3.0), emMorph(GPL-3.0 및 CC BY-NC-SA), Omorfi(GPL-3.0-only), VnCoreNLP/VLSP 2013, pymorphy3 외부 사전(CC BY-SA), PyThaiNLP 위키백과 코퍼스(CC BY-SA)를 크레이트에 직접 내장하면 Apache-2.0 배포 라이선스와 충돌하므로 영구 기각한다.",
+      "title": "GPL 계열 카피레프트(AGPL/GPL/LGPL) 및 비상업·독점 파생(CC BY-NC-SA·VLSP 2013) 자산의 직접 번들링",
+      "reason": "HebMorph(AGPL-3.0), PyArabic(GPL-3.0), emMorph(GPL-3.0 및 CC BY-NC-SA), Omorfi(GPL-3.0-only), VnCoreNLP(GPL-3.0), 그리고 VLSP 2013·GPL 파생 데이터(Model.RDR, VnVocab, Train_gold.txt)를 크레이트에 직접 내장하면 소스 코드의 Apache-2.0 라이선스 및 상업적 이용 무결성과 충돌하므로 영구 기각한다. (단, 비압축 2 MiB 이하의 순수 CC BY-SA 4.0 독립 어휘 데이터 번들링은 2-1의 DQ-37에 따라 허용 범위로 전환되었으며, 2 MiB를 초과하는 대형 CC BY-SA 코퍼스는 DQ-5 용량 상한에 따라 외부 로더 분리 대상으로 유지한다.)",
       "source": "0-1 (2026-12-27)"
     },
     {

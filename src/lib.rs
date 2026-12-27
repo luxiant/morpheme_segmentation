@@ -1,20 +1,22 @@
-//! Pure-Rust rule-based word and morpheme segmentation infrastructure across 39 language
+//! Pure-Rust rule-based and dictionary-graph word and morpheme segmentation across 39 language
 //! groups for [`spacy-resf`](https://docs.rs/spacy-resf).
 //!
 //! `spacy-resf-segmenters` (`spacy_segmenters`) isolates non-neural multilingual tokenization
-//! and morphological analysis in an `Apache-2.0` satellite crate with unidirectional
-//! dependencies on the MIT `spacy-resf` core crates (`spacy-resf-infra`, `spacy-resf-core`,
-//! `spacy-resf-language`, and `spacy-resf-rules`).
+//! and morphological analysis in a standalone satellite crate (`Apache-2.0 AND CC-BY-SA-4.0`:
+//! `Apache-2.0` for all Rust source code, with embedded `bundled-dicts` vocabulary files
+//! retaining their upstream data licenses) with unidirectional dependencies on the MIT
+//! `spacy-resf` core crates (`spacy-resf-infra`, `spacy-resf-core`, `spacy-resf-language`, and
+//! `spacy-resf-rules`).
 //!
 //! # Design Guarantees
 //!
 //! - **Safe Rust boundary:** Enforces `#![deny(unsafe_code)]` across every library and workspace target.
-//! - **Lossless original text reconstruction:** Every normalization path and whitespace rule
-//!   projects byte offsets back to valid UTF-8 boundaries so `Doc::text() == input` holds
-//!   without empty-token (`E031`) failures.
+//! - **Lossless original text reconstruction:** Every normalization path, unspaced script
+//!   scanner, and whitespace rule projects byte offsets back to valid UTF-8 boundaries so
+//!   `Doc::text() == input` holds without empty-token (`E031`) failures.
 //! - **Deterministic, non-ML execution:** Excludes neural weights, runtime training, and
-//!   randomized `HashMap` iteration in favor of `BTreeMap` collections and fixed-point `i64`
-//!   lattice scoring.
+//!   randomized `HashMap` iteration in favor of `BTreeMap` collections, zero-allocation
+//!   [`PrefixMatchIter`] searches, and pure-integer `Q40` fixed-point `i64` dynamic programming.
 //! - **Lock-free concurrency and bounded I/O:** Shares lexicons and engines through immutable
 //!   `Arc` buffers (`Send + Sync`) while enforcing explicit [`SegmenterLimits`] across input
 //!   text, external files, and zlib decompression.
@@ -24,12 +26,12 @@
 //! | Feature | Default | Effect | Dependency Impact |
 //! | --- | --- | --- | --- |
 //! | `default` | Yes | Enables `archetype-a` and `bundled-dicts` | Core `spacy-resf-*` crates only |
-//! | `bundled-dicts` | Yes | Enables permissive embedded core lexicons (up to 2 MiB per language) | None |
+//! | `bundled-dicts` | Yes | Embeds compressed core lexicons (up to 2 MiB uncompressed per language) | None |
 //! | `archetype-a` | Yes | Enables `engines::rule_pack` compiler (`RulePackSpec`, `RulePackLanguageSpec`) | None |
 //! | `archetype-b` | No | Enables `engines::affix_fst` contracts (9 agglutinative/clitic language groups) | None |
-//! | `archetype-c` | No | Enables `engines::trie_dag` contracts (3 unspaced/syllable graph languages) | None |
+//! | `archetype-c` | No | Enables `engines::trie_dag` solvers (`DagShortestPathSolver`, `DagWeightedDpSolver`, `BiMmSolver`, `ScrdrTree`) | None |
 //! | `archetype-d` | No | Enables `engines::morph_lattice` contracts (Korean and Japanese lattice engines) | None |
-//! | `lang-<iso>` | No | Selects an individual language (`lang-en`, `lang-fr`, `lang-de`, `lang-ko`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
+//! | `lang-<iso>` | No | Selects an individual language (`lang-en`, `lang-fr`, `lang-th`, `lang-zh`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
 //! | `all-languages` | No | Enables all 40 `lang-*` flags across all 39 language groups | Core `spacy-resf-*` crates only |
 //!
 //! # Quick Start
@@ -75,6 +77,20 @@
 //! }
 //!
 //! # fn main() -> Result<()> {
+//! #[cfg(all(feature = "lang-th", feature = "bundled-dicts"))]
+//! {
+//!     let th = spacy_segmenters::blank("th")?;
+//!     let th_doc = th.call("ฉันรักภาษาไทย")?;
+//!     assert_eq!(th_doc.text(), "ฉันรักภาษาไทย");
+//! }
+//!
+//! #[cfg(all(feature = "lang-zh", feature = "bundled-dicts"))]
+//! {
+//!     let zh = spacy_segmenters::blank("zh")?;
+//!     let zh_doc = zh.call("B超检查100%完成")?;
+//!     assert_eq!(zh_doc.text(), "B超检查100%完成");
+//! }
+//!
 //! let nlp = language_with_segmenter(
 //!     "xx",
 //!     Arc::new(WhitespaceDemoSegmenter),
@@ -96,9 +112,9 @@
 //! | [`span`] | Original-byte morpheme spans ([`RawMorphemeSpan`]) and monotonic UTF-8 boundary checks |
 //! | [`norm`] | Piecewise monotonic normalization view ([`NormalizedView`]) with reverse byte projection |
 //! | [`chunk`] | Linear-time paragraph and Unicode script-transition chunking ([`ScriptChunker`]) |
-//! | [`lexicon`] | Immutable [`SafeDoubleArrayTrie`], [`FstRuntime`], and [`BoundedResourceLoader`] |
+//! | [`lexicon`] | Immutable [`SafeDoubleArrayTrie`], [`PrefixMatchIter`], [`FstRuntime`], and [`BoundedResourceLoader`] |
 //! | [`engines`] | [`RawSegmenter`] trait, [`SegmentationGranularity`], five-stage pipeline driver, and Archetypes A–D |
-//! | [`langs`] | Static 39-language-group (40 ISO code) catalog and explicit error routing |
+//! | [`langs`] | Static 39-language-group (40 ISO code) catalog, active language packs, and explicit error routing |
 //! | [`bridge`] | Lossless [`Doc`](spacy_core::Doc) builder, [`SegmenterDocTokenizer`], `Token._.morphemes`, and registry integration |
 //!
 //! # Compatibility and Integration Notes
@@ -107,26 +123,30 @@
 //!   [`LanguageRegistry`](spacy_language::LanguageRegistry) and
 //!   [`RegistryHub`](spacy_infra::registry::RegistryHub) instances, or call [`blank`] /
 //!   [`blank_with_options`] for self-contained setup.
-//! - Active rule-pack language modules (`bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`,
-//!   `fr`, `hr`, `it`, `la`, `lt`, `mk`, `nb`, `nl`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`,
-//!   and `uk` — 25 languages total) instantiate validated `spacy-resf-language` tokenizers
-//!   directly via [`blank`] or [`register_segmenter_languages`] when their corresponding
-//!   `lang-<iso>` Cargo features are enabled.
-//! - Deferred language packs (`15` remaining cataloged ISO codes across `14` language groups)
-//!   never fall back silently to whitespace splitting; requesting an unimplemented pack returns
+//! - Active language modules (27 languages total: 25 rule-pack languages `bg`, `bn`, `ca`, `cs`,
+//!   `da`, `de`, `el`, `en`, `es`, `fr`, `hr`, `it`, `la`, `lt`, `mk`, `nb`, `nl`, `pl`, `pt`,
+//!   `ro`, `ru`, `sk`, `sl`, `sv`, and `uk`, plus unspaced dictionary-DAG languages `th` and `zh`)
+//!   instantiate validated `spacy-resf` pipelines directly via [`blank`], [`blank_with_options`],
+//!   or [`register_segmenter_languages`] when their corresponding `lang-<iso>` Cargo features are
+//!   enabled. When `bundled-dicts` is disabled, `th` and `zh` require an explicit custom
+//!   dictionary through [`BlankOptions`] rather than degrading silently to character splitting.
+//! - Deferred language packs (`13` remaining cataloged ISO codes across `12` language groups:
+//!   `ar`, `fa`, `fi`, `he`, `hu`, `id`/`ms`, `ja`, `ko`, `tl`, `tr`, `ur`, and `vi`) never fall
+//!   back silently to whitespace splitting; requesting an unimplemented pack returns
 //!   [`SpacyError::Unimplemented`](spacy_infra::error::SpacyError::Unimplemented), while disabled
 //!   or unknown ISO codes return [`SpacyError::Domain`](spacy_infra::error::SpacyError::Domain) (`E048`).
 
 #![deny(unsafe_code)]
 
-// DD:F-1 — Restrict crate source and bundled-dicts assets strictly to Apache-2.0-compatible permissive licenses.
+// DD:F-1 — Keep Rust source under Apache-2.0 and permit <= 2 MiB attributed lexicons while isolating GPL/non-commercial assets.
 // DD:F-4 — Enforce #![deny(unsafe_code)] and edition 2024 stable Rust across all crate targets.
-// DD:DQ-1 — Publish crate under Apache-2.0 with unidirectional dependency on MIT spacy-resf core crates.
+// DD:DQ-1 — Declare Apache-2.0 AND CC-BY-SA-4.0 package license with unidirectional dependency on MIT spacy-resf core crates.
 // DD:DQ-2 — Expose spacy_segmenters library crate from workspace root alongside crates/xtask.
 // DD:DQ-3 — Consume spacy-resf-infra, spacy-resf-core, spacy-resf-language, and spacy-resf-rules via SemVer 1.x workspace dependencies.
 // DD:DQ-9 — Organize crate into six unidirectional acyclic layers (L0 limits/diag through L5 bridge).
 // DD:DQ-12 — Gate engines, bundled dictionaries, and 39 language families behind three-tier Cargo feature flags.
-// DD:rej:copyleft-crate-license — Reject GPL/LGPL crate licensing in favor of standalone Apache-2.0 distribution.
+// DD:DQ-37 — Separate Apache-2.0 Rust code attribution from individual bundled-dicts vocabulary data licenses.
+// DD:rej:copyleft-crate-license — Reject GPL/LGPL crate licensing.
 
 pub mod bridge;
 pub mod chunk;
@@ -154,6 +174,12 @@ pub use engines::rule_pack::{
     MorphParadigmCandidate, RulePackLanguageSpec, RulePackSpec, StaticExceptionRule,
     StaticExceptionToken, StaticNormEntry,
 };
+#[cfg(feature = "archetype-c")]
+pub use engines::trie_dag::{
+    BiMmSolver, BiMmTieBreak, DagShortestPathSolver, DagWeightedDpSolver, FIXED_LN_ONE,
+    FIXED_LN_SCALE_SHIFT, NonEmptyLines, ScrdrAction, ScrdrNode, ScrdrTree, TrieDagEngine,
+    WeightedDagEdge, fixed_ln_diff, iter_nonempty_lines, line_chunk_ranges,
+};
 pub use engines::{
     EngineArchetype, RawSegmenter, SegmentationGranularity, run_segmentation_pipeline,
 };
@@ -163,13 +189,23 @@ pub use langs::a::bn::{
 };
 #[cfg(feature = "lang-la")]
 pub use langs::a::la::{LatinEncliticOptions, segment_latin_enclitic_spans, split_latin_enclitic};
+#[cfg(feature = "lang-th")]
+pub use langs::c::th::{
+    TH_STOP_WORDS, THAI_NEWMM_MAX_GRAPH_SIZE, THAI_SAFE_SCAN_BEGIN_CHARS, THAI_SAFE_SCAN_END_CHARS,
+    ThaiNewmmOptions, ThaiNewmmSegmenter, th_like_num, valid_tcc_boundaries,
+    valid_tcc_char_boundaries,
+};
+#[cfg(feature = "lang-zh")]
+pub use langs::c::zh::{
+    ChineseJiebaOptions, ChineseJiebaSegmenter, ChineseSegmentMode, ZH_STOP_WORDS, zh_like_num,
+};
 pub use langs::{
     LANGUAGE_CATALOG, LanguageCatalogEntry, create_language_spec, create_raw_segmenter,
     lookup_catalog_entry,
 };
 pub use lexicon::{
     BoundedResourceLoader, FstOutput, FstRuntime, FstState, FstTransition, MAX_BUNDLED_DICT_BYTES,
-    SafeDoubleArrayTrie, TrieMatch,
+    PrefixMatchIter, SafeDoubleArrayTrie, TrieMatch,
 };
 pub use limits::SegmenterLimits;
 pub use norm::{EditSegment, NormalizedView};

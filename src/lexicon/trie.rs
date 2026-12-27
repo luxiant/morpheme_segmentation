@@ -10,6 +10,7 @@ use spacy_infra::error::{Result, SpacyError};
 
 // DD:F-4 — Share immutable lexicon buffers via Arc<[i32]>/Arc<[u32]> for lock-free Send + Sync lookup.
 // DD:DQ-9 — Provide Layer 2 SafeDoubleArrayTrie isolated from spacy_language::Language.
+// DD:DQ-34 — Expose zero-allocation forward PrefixMatchIter over SafeDoubleArrayTrie.
 
 const ALPHABET_SIZE: usize = 256;
 const ROOT_STATE: usize = 1;
@@ -22,6 +23,55 @@ pub struct TrieMatch {
     /// Associated dictionary payload identifier.
     pub value: u32,
 }
+
+/// Zero-allocation forward prefix match iterator over a [`SafeDoubleArrayTrie`].
+///
+/// Yields [`TrieMatch`] records in strictly ascending UTF-8 byte-length order without allocating
+/// an intermediate heap vector.
+#[derive(Debug, Clone)]
+pub struct PrefixMatchIter<'a> {
+    trie: &'a SafeDoubleArrayTrie,
+    text: &'a str,
+    start_byte: usize,
+    cursor_offset: usize,
+    state: usize,
+    done: bool,
+}
+
+impl Iterator for PrefixMatchIter<'_> {
+    type Item = TrieMatch;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+
+        let slice = &self.text.as_bytes()[self.start_byte..];
+        while self.cursor_offset < slice.len() {
+            let byte = slice[self.cursor_offset];
+            self.cursor_offset += 1;
+
+            let Some(next_state) = self.trie.step(self.state, byte) else {
+                self.done = true;
+                return None;
+            };
+            self.state = next_state;
+
+            let end_byte = self.start_byte + self.cursor_offset;
+            if self.text.is_char_boundary(end_byte)
+                && self.trie.terminal.get(self.state).copied() == Some(true)
+                && let Some(&value) = self.trie.values.get(self.state)
+            {
+                return Some(TrieMatch { end_byte, value });
+            }
+        }
+
+        self.done = true;
+        None
+    }
+}
+
+impl std::iter::FusedIterator for PrefixMatchIter<'_> {}
 
 /// Immutable, thread-safe Double-Array Trie over UTF-8 dictionary keys.
 ///
@@ -172,35 +222,64 @@ impl SafeDoubleArrayTrie {
         }
     }
 
+    /// Returns a zero-allocation iterator over all dictionary entries matching prefixes from the
+    /// start (`byte 0`) of `text` in strictly ascending byte-length order.
+    ///
+    /// Each yielded [`TrieMatch::end_byte`] equals the matched prefix byte length inside `text`.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use spacy_segmenters::lexicon::{SafeDoubleArrayTrie, TrieMatch};
+    ///
+    /// # fn main() -> spacy_infra::error::Result<()> {
+    /// let trie = SafeDoubleArrayTrie::build(&[("ประเทศ", 1), ("ประเทศไทย", 2)])?;
+    /// let matches: Vec<TrieMatch> = trie.prefix_matches("ประเทศไทยครับ").collect();
+    /// assert_eq!(
+    ///     matches,
+    ///     vec![
+    ///         TrieMatch { end_byte: "ประเทศ".len(), value: 1 },
+    ///         TrieMatch { end_byte: "ประเทศไทย".len(), value: 2 },
+    ///     ]
+    /// );
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn prefix_matches<'a>(&'a self, text: &'a str) -> PrefixMatchIter<'a> {
+        self.prefix_matches_at(text, 0)
+    }
+
+    /// Returns a zero-allocation iterator over all dictionary entries matching prefixes of
+    /// `text[start_byte..]` in strictly ascending byte-length order.
+    ///
+    /// Yields zero items if the trie is empty, `start_byte >= text.len()`, or `start_byte` is not
+    /// a valid UTF-8 character boundary.
+    #[must_use]
+    pub fn prefix_matches_at<'a>(
+        &'a self,
+        text: &'a str,
+        start_byte: usize,
+    ) -> PrefixMatchIter<'a> {
+        let inactive =
+            self.entry_count == 0 || start_byte >= text.len() || !text.is_char_boundary(start_byte);
+        PrefixMatchIter {
+            trie: self,
+            text,
+            start_byte: if inactive { 0 } else { start_byte },
+            cursor_offset: 0,
+            state: ROOT_STATE,
+            done: inactive,
+        }
+    }
+
     /// Finds all dictionary entries matching prefixes of `text[start_byte..]` in ascending length order.
     ///
     /// Returns an empty vector if `start_byte >= text.len()` or `start_byte` is not a valid UTF-8
     /// character boundary.
     #[must_use]
     pub fn common_prefix_search(&self, text: &str, start_byte: usize) -> Vec<TrieMatch> {
-        if self.entry_count == 0 || start_byte >= text.len() || !text.is_char_boundary(start_byte) {
-            return Vec::new();
-        }
-
-        let mut matches = Vec::new();
-        let mut state = ROOT_STATE;
-        let slice = &text.as_bytes()[start_byte..];
-
-        for (offset, &byte) in slice.iter().enumerate() {
-            let Some(next_state) = self.step(state, byte) else {
-                break;
-            };
-            state = next_state;
-            let end_byte = start_byte + offset + 1;
-            if text.is_char_boundary(end_byte)
-                && self.terminal.get(state).copied().unwrap_or(false)
-                && let Some(&value) = self.values.get(state)
-            {
-                matches.push(TrieMatch { end_byte, value });
-            }
-        }
-
-        matches
+        self.prefix_matches_at(text, start_byte).collect()
     }
 
     fn step(&self, state: usize, byte: u8) -> Option<usize> {
@@ -219,13 +298,21 @@ impl SafeDoubleArrayTrie {
     }
 }
 
+const BLOCK_SHIFT: usize = 8;
+const BLOCK_MAX_OCCUPIED: u16 = 244; // Retire free-list scan slots in blocks >= 95.3% full (244 / 256).
+
 struct DoubleArrayBuilder {
     base: Vec<i32>,
     check: Vec<i32>,
     values: Vec<u32>,
     terminal: Vec<bool>,
     used_bases: Vec<bool>,
-    next_search_base: usize,
+    in_free_list: Vec<bool>,
+    prev_free: Vec<usize>,
+    next_free: Vec<usize>,
+    free_head: usize,
+    free_tail: usize,
+    block_used: Vec<u16>,
 }
 
 impl DoubleArrayBuilder {
@@ -234,51 +321,133 @@ impl DoubleArrayBuilder {
         let mut check = vec![0_i32; init_cap];
         // Mark root slot 1 as occupied (`check[1] = -1`) so no transition lands on ROOT_STATE.
         check[ROOT_STATE] = -1;
+
+        let mut in_free_list = vec![false; init_cap];
+        let mut prev_free = vec![0usize; init_cap];
+        let mut next_free = vec![0usize; init_cap];
+        for slot in 2..init_cap {
+            in_free_list[slot] = true;
+            prev_free[slot] = if slot == 2 { 0 } else { slot - 1 };
+            next_free[slot] = if slot + 1 < init_cap { slot + 1 } else { 0 };
+        }
+
+        let mut block_used = vec![0_u16; init_cap >> BLOCK_SHIFT];
+        // Slot 0 (reserved null) and slot 1 (ROOT_STATE) are permanently occupied in block 0.
+        block_used[0] = 2;
+
         Self {
             base: vec![0_i32; init_cap],
             check,
             values: vec![0_u32; init_cap],
             terminal: vec![false; init_cap],
             used_bases: vec![false; init_cap],
-            next_search_base: 1,
+            in_free_list,
+            prev_free,
+            next_free,
+            free_head: 2,
+            free_tail: init_cap - 1,
+            block_used,
         }
     }
 
     fn ensure_index(&mut self, idx: usize) {
         if idx >= self.check.len() {
+            let old_len = self.check.len();
             let new_len = (idx + 1).next_power_of_two().max(512);
             self.base.resize(new_len, 0);
             self.check.resize(new_len, 0);
             self.values.resize(new_len, 0);
             self.terminal.resize(new_len, false);
             self.used_bases.resize(new_len, false);
+            self.in_free_list.resize(new_len, false);
+            self.prev_free.resize(new_len, 0);
+            self.next_free.resize(new_len, 0);
+            self.block_used
+                .resize((new_len + 255) >> BLOCK_SHIFT, 0_u16);
+
+            for slot in old_len..new_len {
+                self.in_free_list[slot] = true;
+                self.prev_free[slot] = if slot == old_len {
+                    self.free_tail
+                } else {
+                    slot - 1
+                };
+                self.next_free[slot] = if slot + 1 < new_len { slot + 1 } else { 0 };
+            }
+            if self.free_tail != 0 {
+                self.next_free[self.free_tail] = old_len;
+            } else {
+                self.free_head = old_len;
+            }
+            self.free_tail = new_len - 1;
+        }
+    }
+
+    fn unlink_free_slot(&mut self, slot: usize) {
+        if !self.in_free_list[slot] {
+            return;
+        }
+        let prev = self.prev_free[slot];
+        let next = self.next_free[slot];
+        if prev != 0 {
+            self.next_free[prev] = next;
+        } else {
+            self.free_head = next;
+        }
+        if next != 0 {
+            self.prev_free[next] = prev;
+        } else {
+            self.free_tail = prev;
+        }
+        self.in_free_list[slot] = false;
+        self.prev_free[slot] = 0;
+        self.next_free[slot] = 0;
+    }
+
+    fn occupy_slot(&mut self, slot: usize, parent_i32: i32) {
+        self.ensure_index(slot);
+        self.check[slot] = parent_i32;
+        self.unlink_free_slot(slot);
+        let blk = slot >> BLOCK_SHIFT;
+        self.block_used[blk] = self.block_used[blk].saturating_add(1);
+    }
+
+    fn prune_dense_head_blocks(&mut self) {
+        while self.free_head != 0
+            && self.block_used[self.free_head >> BLOCK_SHIFT] >= BLOCK_MAX_OCCUPIED
+        {
+            let dense_slot = self.free_head;
+            self.unlink_free_slot(dense_slot);
         }
     }
 
     fn find_free_base(&mut self, codes: &[usize]) -> Result<usize> {
         let first_code = codes.first().copied().unwrap_or(1);
-        let mut cand_pos = self.next_search_base.max(first_code + 1);
+        self.prune_dense_head_blocks();
 
+        let mut cand_pos = self.free_head;
         loop {
-            self.ensure_index(cand_pos + ALPHABET_SIZE + 2);
-            if self.check[cand_pos] != 0 {
-                cand_pos += 1;
+            if cand_pos == 0 {
+                let grow_to = self.check.len() + ALPHABET_SIZE + 2;
+                self.ensure_index(grow_to);
+                cand_pos = self.free_head;
+            }
+
+            if cand_pos <= first_code {
+                cand_pos = self.next_free[cand_pos];
                 continue;
             }
+
+            self.ensure_index(cand_pos + ALPHABET_SIZE + 2);
             let base_offset = cand_pos - first_code;
             if base_offset == 0 || self.used_bases[base_offset] {
-                cand_pos += 1;
+                cand_pos = self.next_free[cand_pos];
                 continue;
             }
 
             let all_free = codes.iter().all(|&c| self.check[base_offset + c] == 0);
             if all_free {
                 self.used_bases[base_offset] = true;
-                while self.next_search_base < self.check.len()
-                    && self.check[self.next_search_base] != 0
-                {
-                    self.next_search_base += 1;
-                }
                 i32::try_from(base_offset).map_err(|_| {
                     SpacyError::InvalidInput(String::from(
                         "Double-Array Trie state space exceeded i32::MAX",
@@ -286,7 +455,7 @@ impl DoubleArrayBuilder {
                 })?;
                 return Ok(base_offset);
             }
-            cand_pos += 1;
+            cand_pos = self.next_free[cand_pos];
         }
     }
 
@@ -316,8 +485,7 @@ impl DoubleArrayBuilder {
         let mut child_states = Vec::with_capacity(codes.len());
         for &code in &codes {
             let target = base_offset + code;
-            self.ensure_index(target);
-            self.check[target] = parent_i32;
+            self.occupy_slot(target, parent_i32);
             child_states.push(target);
         }
 
@@ -372,22 +540,81 @@ mod tests {
 
         let text = "東京都民";
         let prefixes = trie.common_prefix_search(text, 0);
+        let expected = vec![
+            TrieMatch {
+                end_byte: "東".len(),
+                value: 1,
+            },
+            TrieMatch {
+                end_byte: "東京".len(),
+                value: 10,
+            },
+            TrieMatch {
+                end_byte: "東京都".len(),
+                value: 100,
+            },
+        ];
+        assert_eq!(prefixes, expected);
+        assert_eq!(trie.prefix_matches(text).collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn prefix_match_iter_matches_common_prefix_search_and_handles_utf8_boundaries() {
+        let empty = SafeDoubleArrayTrie::empty();
+        assert_eq!(empty.prefix_matches("ประเทศไทย").next(), None);
+        assert_eq!(empty.prefix_matches("").next(), None);
+
+        let entries = [
+            ("B", 1),
+            ("B超", 2),
+            ("ประเทศ", 30),
+            ("ประเทศไทย", 300),
+            ("🦀", 40),
+            ("🦀Rust", 400),
+        ];
+        let trie = SafeDoubleArrayTrie::build(&entries).unwrap();
+
+        assert_eq!(trie.prefix_matches("").next(), None);
+        // Non-char boundary inside multibyte character must return empty safely without panicking.
+        assert_eq!(trie.prefix_matches_at("B超", 2).next(), None);
+        // Out-of-bounds start offset must return empty safely.
+        assert_eq!(trie.prefix_matches_at("B超", 99).next(), None);
+
+        let mixed = "xxประเทศไทยyy🦀Rust!";
+        for idx in 0..=mixed.len() {
+            let iter_hits: Vec<TrieMatch> = trie.prefix_matches_at(mixed, idx).collect();
+            let vec_hits = trie.common_prefix_search(mixed, idx);
+            assert_eq!(iter_hits, vec_hits, "mismatch at byte offset {idx}");
+
+            if mixed.is_char_boundary(idx) && idx < mixed.len() {
+                let slice_hits: Vec<TrieMatch> = trie
+                    .prefix_matches(&mixed[idx..])
+                    .map(|m| TrieMatch {
+                        end_byte: idx + m.end_byte,
+                        value: m.value,
+                    })
+                    .collect();
+                assert_eq!(slice_hits, vec_hits);
+            }
+        }
+
+        let mut iter = trie.prefix_matches("🦀Rust!");
         assert_eq!(
-            prefixes,
-            vec![
-                TrieMatch {
-                    end_byte: "東".len(),
-                    value: 1
-                },
-                TrieMatch {
-                    end_byte: "東京".len(),
-                    value: 10
-                },
-                TrieMatch {
-                    end_byte: "東京都".len(),
-                    value: 100
-                },
-            ]
+            iter.next(),
+            Some(TrieMatch {
+                end_byte: "🦀".len(),
+                value: 40,
+            })
         );
+        assert_eq!(
+            iter.next(),
+            Some(TrieMatch {
+                end_byte: "🦀Rust".len(),
+                value: 400,
+            })
+        );
+        assert_eq!(iter.next(), None);
+        // FusedIterator guarantee: subsequent next() calls remain None.
+        assert_eq!(iter.next(), None);
     }
 }

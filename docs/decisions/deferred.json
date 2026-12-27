@@ -14,9 +14,9 @@
     {
       "id": "O-2",
       "title": "Arc 2 아키타입 C 비공백·음절 결합 Trie-DAG 엔진 및 3개 언어(th, zh, vi) 구현",
-      "reason": "아키타입 C 전용 Double-Array Trie 탐색기, 태국어 TCC 상태기계, 중국어 DAG DP, 베트남어 클린룸 SCRDR 트리 구현은 Arc 2 범위로 분리되어 있다.",
+      "reason": "아키타입 C 전용 Double-Array Trie 탐색기, 태국어 TCC 상태기계, 중국어 DAG DP, 베트남어 클린룸 SCRDR 트리 구현은 Arc 2 범위로 분리되어 있다. (2-1에서 DQ-32에 따라 발화되어 공통 TrieDagEngine 코어와 태국어 th·중국어 zh를 우선 구현하며, 베트남어 vi와 ScrdrTree는 2-2에서 구현한다.)",
       "reopen_trigger": "Arc 2 개막 시",
-      "state": "살아 있음",
+      "state": "발화",
       "source": "0-1 (2026-12-27)"
     },
     {

@@ -37,6 +37,10 @@ use spacy_segmenters::{
 // DD:DQ-28 — Validate deterministic MorphParadigmAnalyzer candidate projection onto Token._.morphemes for ru and uk Docs.
 // DD:DQ-29 — Validate Greek, Latin (including Roman numeral LIKE_NUM), and Bengali pipeline determinism.
 // DD:DQ-30 — Validate end-to-end Sentencizer and DocBin round-trips across all 25 Archetype A languages.
+// DD:DQ-32 — Confirm th and zh are active in LANGUAGE_CATALOG while vi preserves SpacyError::Unimplemented { deferred_id: "O-2" }.
+// DD:DQ-35 — Validate Thai Sentencizer/Matcher/DocBin, STOP_WORDS/LIKE_NUM, multi-thread determinism, and external lexicon serializability.
+// DD:DQ-36 — Validate Chinese DagDp/BiMm, suggest_freq, '#' userdict entries, STOP_WORDS/LIKE_NUM, and multi-thread determinism.
+// DD:DQ-38 — Validate explicit SpacyError when bundled-dicts is disabled and direct BlankOptions custom lexicon injection.
 
 #[test]
 fn pipeline_integrates_sentencizer_matcher_docbin_and_explain() {
@@ -261,8 +265,8 @@ fn registries_deferred_o2_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
         assert!(!err2.to_string().contains("DD:"));
     }
 
-    // Verify remaining O-2, O-3, and O-4 deferred errors directly on representative deferred catalog entries.
-    for (iso, expected_deferred) in [("th", "O-2"), ("tr", "O-3"), ("ko", "O-4")] {
+    // Verify remaining O-2 (Vietnamese), O-3, and O-4 deferred errors directly on representative deferred catalog entries.
+    for (iso, expected_deferred) in [("vi", "O-2"), ("tr", "O-3"), ("ko", "O-4")] {
         let entry = lookup_catalog_entry(iso).unwrap();
         assert!(!entry.is_implemented);
         assert_eq!(entry.deferred_id, expected_deferred);
@@ -279,16 +283,25 @@ fn registries_deferred_o2_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
 
     // Across the full 40-entry catalog:
     // - Disabled languages return Domain(E048).
-    // - Enabled and implemented languages construct a working Language pipeline via blank().
+    // - Enabled and implemented languages construct a working Language pipeline via blank()
+    //   (or return explicit SpacyError::Config for Archetype C when bundled-dicts is disabled).
     // - Enabled and still-deferred languages return Unimplemented(deferred_id).
     for entry in LANGUAGE_CATALOG {
         if entry.is_feature_enabled {
             assert!(lang_reg.contains(entry.lang_code));
             if entry.is_implemented {
-                let nlp = blank(entry.lang_code).unwrap();
-                assert_eq!(nlp.lang(), entry.lang_code);
-                let doc = nlp.call("Hello, world!").unwrap();
-                assert_eq!(doc.text(), "Hello, world!");
+                if entry.archetype == EngineArchetype::ArchetypeC
+                    && !cfg!(feature = "bundled-dicts")
+                {
+                    let blank_err = blank(entry.lang_code).unwrap_err();
+                    assert!(matches!(blank_err, SpacyError::Config(_)));
+                    assert!(!blank_err.to_string().contains("DD:"));
+                } else {
+                    let nlp = blank(entry.lang_code).unwrap();
+                    assert_eq!(nlp.lang(), entry.lang_code);
+                    let doc = nlp.call("Hello, world!").unwrap();
+                    assert_eq!(doc.text(), "Hello, world!");
+                }
             } else {
                 let blank_err = blank(entry.lang_code).unwrap_err();
                 let raw_err = match create_raw_segmenter(entry.lang_code) {
@@ -386,7 +399,10 @@ fn all_25_archetype_a_languages_eliminate_o1_unimplemented_errors() {
 #[test]
 fn active_archetype_a_languages_roundtrip_sentencizer_docbin_like_num_and_is_currency() {
     for entry in LANGUAGE_CATALOG {
-        if entry.is_feature_enabled && entry.is_implemented {
+        if entry.is_feature_enabled
+            && entry.is_implemented
+            && (entry.archetype == EngineArchetype::ArchetypeA || cfg!(feature = "bundled-dicts"))
+        {
             let mut nlp = blank(entry.lang_code).unwrap();
             nlp.add_pipe("sentencizer", AddPipeOptions::default())
                 .unwrap();
@@ -689,4 +705,272 @@ fn ukrainian_pipeline_projects_morph_paradigm_analyzer_candidates_deterministica
     assert_eq!(m1[1].lemma.as_deref(), Some("сталь"));
     assert_eq!(m1[1].upos.as_deref(), Some("NOUN"));
     assert_eq!(&doc1.text()[m1[0].byte_span.clone()], "стали");
+}
+
+#[cfg(feature = "lang-th")]
+#[test]
+fn thai_pipeline_covers_sentencizer_matcher_docbin_threads_external_dict_and_nodict_contract() {
+    use spacy_segmenters::{ThaiNewmmOptions, blank_with_options};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        let nodict_err = blank("th").unwrap_err();
+        assert!(matches!(nodict_err, SpacyError::Config(_)));
+        assert!(!nodict_err.to_string().contains("DD:"));
+    }
+
+    let in_mem_words = [
+        "สวัสดี",
+        "ครับ",
+        "ประเทศไทย",
+        "สวยงาม",
+        "มาก",
+        "ยี่สิบเอ็ด",
+        "เกี่ยวกับ",
+    ];
+    let mut nlp = blank_with_options(
+        "tha", // Also exercises ISO-639-2/3 alias resolution on custom Thai options!
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_thai_options(ThaiNewmmOptions::new().with_replace_words(in_mem_words)),
+    )
+    .unwrap();
+    assert_eq!(nlp.lang(), "th");
+    assert!(nlp.tokenizer().is_serializable());
+    assert!(nlp.tokenizer().to_bytes(&[]).is_ok());
+
+    // Stop words (1,006 entries) and LIKE_NUM (36 Thai numerals + Thai digits) on Vocab:
+    assert!(nlp.vocab().is_stop_word("เกี่ยวกับ").unwrap());
+    assert!(nlp.vocab().is_stop_word("555").unwrap());
+    assert!(!nlp.vocab().is_stop_word("ประเทศไทย").unwrap());
+    assert!(nlp.vocab().get_str("ยี่สิบเอ็ด").unwrap().like_num());
+    assert!(nlp.vocab().get_str("๐๐๓").unwrap().like_num());
+    assert!(!nlp.vocab().get_str("สวัสดี").unwrap().like_num());
+
+    nlp.add_pipe("sentencizer", AddPipeOptions::default())
+        .unwrap();
+    let sample = "สวัสดีครับ! ประเทศไทยสวยงามมาก.";
+    let doc = nlp.call(sample).unwrap();
+    assert_eq!(doc.text(), sample);
+    assert_eq!(doc.sents().unwrap().len(), 2);
+
+    let mut matcher = Matcher::new(Arc::clone(nlp.vocab()));
+    matcher
+        .add(
+            "THAI_GREETING",
+            vec![vec![
+                TokenPattern::new().with_orth("สวัสดี"),
+                TokenPattern::new().with_orth("ครับ"),
+            ]],
+        )
+        .unwrap();
+    assert_eq!(matcher.call(&doc).unwrap().len(), 1);
+
+    // Multi-threaded DocBin determinism:
+    let shared_nlp = Arc::new(nlp);
+    let expected_bin = {
+        let mut bin = DocBin::new();
+        bin.add(&shared_nlp.call(sample).unwrap()).unwrap();
+        bin.to_bytes().unwrap()
+    };
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let cloned = Arc::clone(&shared_nlp);
+        handles.push(thread::spawn(move || {
+            let d = cloned.call(sample).unwrap();
+            assert_eq!(d.text(), sample);
+            let mut bin = DocBin::new();
+            bin.add(&d).unwrap();
+            bin.to_bytes().unwrap()
+        }));
+    }
+    for h in handles {
+        assert_eq!(h.join().unwrap(), expected_bin);
+    }
+
+    // External dictionary file via BoundedResourceLoader preserves '#' entries and sets is_serializable() == false.
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = std::env::temp_dir().join(format!(
+        "spacy_seg_th_ext_{}_{}.txt",
+        std::process::id(),
+        stamp
+    ));
+    fs::write(&tmp_path, "#แท็กไทย\nสวัสดี\nครับ\n").unwrap();
+
+    let ext_nlp = blank_with_options(
+        "th",
+        BlankOptions::new()
+            .with_thai_options(ThaiNewmmOptions::new().with_replace_dict_path(&tmp_path)),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp_path);
+
+    assert!(!ext_nlp.tokenizer().is_serializable());
+    assert!(matches!(
+        ext_nlp.tokenizer().to_bytes(&[]),
+        Err(SpacyError::Serialization { .. })
+    ));
+    let ext_doc = ext_nlp.call("#แท็กไทย สวัสดีครับ").unwrap();
+    assert_eq!(ext_doc.text(), "#แท็กไทย สวัสดีครับ");
+    assert_eq!(ext_doc.get(0).unwrap().text(), "#แท็กไทย");
+}
+
+#[cfg(feature = "lang-zh")]
+#[test]
+fn chinese_pipeline_covers_dag_bimm_suggest_freq_hash_userdict_threads_and_nodict_contract() {
+    use spacy_segmenters::{ChineseJiebaOptions, ChineseSegmentMode, blank_with_options};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        let nodict_err = blank("zh").unwrap_err();
+        assert!(matches!(nodict_err, SpacyError::Config(_)));
+        assert!(!nodict_err.to_string().contains("DD:"));
+    }
+
+    let base_entries = [
+        ("的", 50_000),
+        ("B超", 400),
+        ("检查", 1200),
+        ("今天", 2000),
+        ("天气", 1800),
+        ("研究", 1500),
+        ("研究生", 1000),
+        ("生命", 1600),
+        ("中", 1400),
+        ("将", 1300),
+        ("中将", 900),
+    ];
+
+    let mut nlp = blank_with_options(
+        "zho",
+        BlankOptions::new().with_chinese_options(
+            ChineseJiebaOptions::new()
+                .with_replace_entries(base_entries)
+                .with_tuned_word("天气好")
+                .with_tuned_split(["中", "将"]),
+        ),
+    )
+    .unwrap();
+    assert_eq!(nlp.lang(), "zh");
+    assert!(nlp.tokenizer().is_serializable());
+    assert!(nlp.tokenizer().to_bytes(&[]).is_ok());
+
+    // Stop words (1,892 entries) and LIKE_NUM (fullwidth separators + compound numerals) on Vocab:
+    assert!(nlp.vocab().is_stop_word("因为").unwrap());
+    assert!(nlp.vocab().is_stop_word("但是").unwrap());
+    assert!(!nlp.vocab().is_stop_word("B超").unwrap());
+    assert!(nlp.vocab().get_str("三百五十一").unwrap().like_num());
+    assert!(nlp.vocab().get_str("１，２３４。５６").unwrap().like_num());
+    assert!(!nlp.vocab().get_str("检查").unwrap().like_num());
+
+    nlp.add_pipe("sentencizer", AddPipeOptions::default())
+        .unwrap();
+    let sample = "今天天气好! 今天中将做B超检查.";
+    let doc = nlp.call(sample).unwrap();
+    assert_eq!(doc.text(), sample);
+    assert_eq!(doc.sents().unwrap().len(), 2);
+    let toks: Vec<&str> = doc.iter().map(|t| t.text()).collect();
+    assert_eq!(
+        toks,
+        vec![
+            "今天",
+            "天气好",
+            "!",
+            "今天",
+            "中",
+            "将",
+            "做",
+            "B超",
+            "检查",
+            "."
+        ]
+    );
+
+    let mut matcher = Matcher::new(Arc::clone(nlp.vocab()));
+    matcher
+        .add(
+            "B_ULTRASOUND",
+            vec![vec![
+                TokenPattern::new().with_orth("B超"),
+                TokenPattern::new().with_orth("检查"),
+            ]],
+        )
+        .unwrap();
+    assert_eq!(matcher.call(&doc).unwrap().len(), 1);
+
+    // BiMm mode via BlankOptions:
+    let bimm_nlp = blank_with_options(
+        "zh",
+        BlankOptions::new().with_chinese_options(
+            ChineseJiebaOptions::new()
+                .with_replace_entries(base_entries)
+                .with_mode(ChineseSegmentMode::BiMm),
+        ),
+    )
+    .unwrap();
+    let bimm_doc = bimm_nlp.call("研究生命").unwrap();
+    let bimm_toks: Vec<&str> = bimm_doc.iter().map(|t| t.text()).collect();
+    assert_eq!(bimm_toks, vec!["研究", "生命"]);
+
+    // Multi-threaded DocBin determinism:
+    let shared_nlp = Arc::new(nlp);
+    let expected_bin = {
+        let mut bin = DocBin::new();
+        bin.add(&shared_nlp.call(sample).unwrap()).unwrap();
+        bin.to_bytes().unwrap()
+    };
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let cloned = Arc::clone(&shared_nlp);
+        handles.push(thread::spawn(move || {
+            let d = cloned.call(sample).unwrap();
+            assert_eq!(d.text(), sample);
+            let mut bin = DocBin::new();
+            bin.add(&d).unwrap();
+            bin.to_bytes().unwrap()
+        }));
+    }
+    for h in handles {
+        assert_eq!(h.join().unwrap(), expected_bin);
+    }
+
+    // External user dictionary preserving '#' words and 1-3 column formats (`is_serializable() == false`):
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_user = std::env::temp_dir().join(format!(
+        "spacy_seg_zh_user_{}_{}.txt",
+        std::process::id(),
+        stamp
+    ));
+    fs::write(&tmp_user, "#热搜词 800 n\nC#开发 nz\n新专有名词\n").unwrap();
+
+    let ext_zh = blank_with_options(
+        "zh",
+        BlankOptions::new().with_chinese_options(
+            ChineseJiebaOptions::new()
+                .with_replace_entries(base_entries)
+                .with_user_dict_path(&tmp_user),
+        ),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp_user);
+
+    assert!(!ext_zh.tokenizer().is_serializable());
+    assert!(matches!(
+        ext_zh.tokenizer().to_bytes(&[]),
+        Err(SpacyError::Serialization { .. })
+    ));
+    let ext_doc = ext_zh.call("#热搜词 C#开发 新专有名词").unwrap();
+    assert_eq!(ext_doc.text(), "#热搜词 C#开发 新专有名词");
+    let ext_toks: Vec<&str> = ext_doc.iter().map(|t| t.text()).collect();
+    assert_eq!(ext_toks, vec!["#热搜词", "C#开发", "新专有名词"]);
 }

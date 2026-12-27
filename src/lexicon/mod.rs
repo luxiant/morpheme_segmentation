@@ -10,4 +10,4 @@ pub mod trie;
 
 pub use fst::{FstOutput, FstRuntime, FstState, FstTransition};
 pub use loader::{BoundedResourceLoader, MAX_BUNDLED_DICT_BYTES};
-pub use trie::{SafeDoubleArrayTrie, TrieMatch};
+pub use trie::{PrefixMatchIter, SafeDoubleArrayTrie, TrieMatch};

@@ -13,7 +13,9 @@ name = "spacy-resf-segmenters"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
-license = "Apache-2.0"
+# DD:DQ-1 — Declare composite SPDX license covering Apache-2.0 Rust code and bundled lexicon resources.
+# DD:DQ-37 — Permit <= 2 MiB CC-BY-SA-4.0 vocabulary data in bundled-dicts alongside Apache-2.0 source.
+license = "Apache-2.0 AND CC-BY-SA-4.0"
 repository = "https://github.com/luxiant/morpheme_segmenter"
 description = "Pure safe Rust rule-based word and morpheme segmenters across 39 languages for spacy-resf."
 include = ["/src/**", "/resources/**", "/Cargo.toml", "/LICENSE", "/NOTICE", "/README.md"]

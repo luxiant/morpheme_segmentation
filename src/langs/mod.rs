@@ -5,6 +5,7 @@
 //! without silent whitespace fallback.
 
 pub mod a;
+pub mod c;
 
 use std::sync::Arc;
 
@@ -17,6 +18,7 @@ use crate::engines::{EngineArchetype, RawSegmenter};
 // DD:DQ-12 — Map 39 language families (40 ISO codes including id/ms sharing) to Cargo lang-* features.
 // DD:DQ-13 — Return SpacyError::Unimplemented { deferred_id } for enabled deferred languages and E048 for disabled/unknown codes.
 // DD:DQ-26 — Activate all 25 Archetype A languages in LANGUAGE_CATALOG while preserving O-2..O-4 on Archetypes B..D.
+// DD:DQ-32 — Activate Thai (th) and Chinese (zh) in LANGUAGE_CATALOG while preserving O-2 on deferred Vietnamese (vi).
 
 /// Static catalog descriptor for a single target ISO language code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,11 +49,19 @@ impl LanguageCatalogEntry {
     /// - Returns [`SpacyError::InvalidInput`] if called on an implemented [`EngineArchetype::ArchetypeA`]
     ///   language, which uses [`create_language_spec`] and the native `spacy-resf-language` `Tokenizer`.
     pub fn instantiate_enabled(&self) -> Result<Arc<dyn RawSegmenter>> {
-        if self.is_implemented && self.archetype == EngineArchetype::ArchetypeA {
-            return Err(SpacyError::InvalidInput(format!(
-                "language '{}' uses Archetype A native rule-pack tokenization via LanguageSpec/blank rather than RawSegmenter",
-                self.lang_code
-            )));
+        if self.is_implemented {
+            return match self.archetype {
+                EngineArchetype::ArchetypeA => Err(SpacyError::InvalidInput(format!(
+                    "language '{}' uses Archetype A native rule-pack tokenization via LanguageSpec/blank rather than RawSegmenter",
+                    self.lang_code
+                ))),
+                EngineArchetype::ArchetypeC => c::create_archetype_c_segmenter(self.lang_code),
+                EngineArchetype::ArchetypeB | EngineArchetype::ArchetypeD => {
+                    Err(SpacyError::Unimplemented {
+                        deferred_id: self.deferred_id,
+                    })
+                }
+            };
         }
         Err(SpacyError::Unimplemented {
             deferred_id: self.deferred_id,
@@ -382,7 +392,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-2",
         feature_name: "lang-th",
         is_feature_enabled: cfg!(feature = "lang-th"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "tl",
@@ -436,7 +446,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-2",
         feature_name: "lang-zh",
         is_feature_enabled: cfg!(feature = "lang-zh"),
-        is_implemented: false,
+        is_implemented: true,
     },
 ];
 

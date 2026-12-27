@@ -4,9 +4,9 @@
   "entries": [
     {
       "id": "DQ-1",
-      "title": "크레이트 Apache-2.0 단독 라이선스 및 MIT 코어 단방향 참조",
-      "statement": "본 크레이트의 배포 라이선스는 Apache-2.0 단독 라이선스로 확정하며, 루트 Cargo.toml과 LICENSE 및 NOTICE 파일에 명시한다. 의존성 방향은 본 Apache-2.0 새틀라이트 크레이트에서 순수 MIT 라이선스의 spacy-resf 본체 코어 크레이트로 향하는 단방향만 허용한다.",
-      "basis": "Open Korean Text, PyThaiNLP, Zemberek-NLP, Sudachi 등 Apache-2.0 원천 자산의 특허 조항과 호환되면서도 spacy-resf 본체의 순수 MIT 의존성 그래프를 오염시키지 않기 위함이다.",
+      "title": "소스 코드 Apache-2.0·내장 사전 CC BY-SA 4.0 복합 라이선스 표기 및 MIT 코어 단방향 참조",
+      "statement": "본 크레이트의 모든 Rust 소스 코드는 Apache-2.0 라이선스를 따르며, CC BY-SA 4.0 내장 사전 리소스 허용(DQ-37)에 따라 패키지 SPDX 라이선스 식은 루트 Cargo.toml에 Apache-2.0 AND CC-BY-SA-4.0으로 명시하고 LICENSE·NOTICE·README.md에 코드와 사전 데이터의 라이선스를 분리 고지한다. 의존성 방향은 본 새틀라이트 크레이트에서 순수 MIT 라이선스의 spacy-resf 본체 코어 크레이트로 향하는 단방향만 허용한다.",
+      "basis": "Open Korean Text, PyThaiNLP, Zemberek-NLP, Sudachi 등 Apache-2.0 원천 자산의 특허 조항과 호환되면서도 spacy-resf 본체의 순수 MIT 의존성 그래프를 오염시키지 않기 위함이다. (2-1에서 DQ-37에 따라 내장 어휘 데이터의 CC BY-SA 4.0 귀속을 반영해 패키지 SPDX 식을 Apache-2.0 AND CC-BY-SA-4.0으로 확장한다.)",
       "source": "0-1 (2026-12-27)",
       "status": "active"
     },
@@ -29,7 +29,7 @@
     {
       "id": "DQ-4",
       "title": "카피레프트·비상업 참조 언어의 클린룸 구현 및 외부 로더 격리 전략",
-      "statement": "히브리어(he), 아랍어(ar), 핀란드어(fi), 헝가리어(hu), 베트남어(vi), 그리고 러시아어·우크라이나어(ru, uk) 외부 사전처럼 카피레프트 또는 비상업·동일조건변경허락 제약이 걸린 자산은 원본 코드와 사전을 내장하지 않는다. 대신 공개 논문과 언어학적 문법 규격에 기반한 클린룸 순수 Rust 알고리즘과 런타임 외부 리소스 로더(BoundedResourceLoader)로 분리한다.",
+      "statement": "히브리어(he), 아랍어(ar), 핀란드어(fi), 헝가리어(hu)의 AGPL·GPL·비상업(CC BY-NC-SA) 자산과 베트남어(vi)의 VLSP 2013·GPL 파생 모델·어휘(Model.RDR, VnVocab)처럼 GPL 계열 카피레프트 또는 비상업 제약이 걸린 자산은 원본 코드와 데이터를 내장하지 않는다. 대신 공개 논문과 언어학적 문법 규격 및 허용 라이선스 코드에 기반한 순수 Rust 알고리즘과 런타임 외부 리소스 로더(BoundedResourceLoader)로 분리하며, 비압축 2 MiB 이하의 순수 CC BY-SA 4.0 어휘 데이터는 DQ-5·DQ-37에 따라 내장을 허용한다.",
       "basis": "F-1 라이선스 불변식을 지키면서도 39개 언어 전체의 기능 범위와 확장성을 손실 없이 제공하기 위함이다.",
       "source": "0-1 (2026-12-27)",
       "status": "active"
@@ -37,7 +37,7 @@
     {
       "id": "DQ-5",
       "title": "기본 내장 사전(bundled-dicts) 언어당 비압축 2 MiB 용량 상한",
-      "statement": "bundled-dicts 피처로 크레이트에 기본 내장하는 사전은 허용 라이선스(Apache-2.0, MIT, BSD, CC0-1.0)를 충족하면서 언어당 비압축 크기가 2 MiB 이하인 핵심 어휘 사전으로 제한한다. 2 MiB를 초과하는 대형 사전(Okt 위키 표제어, Hazm words.dat, Jieba dict.txt/dict.txt.big, JUMAN 본사전·Wikipedia.dic, 외부 SudachiDict, mecab-ko-dic 등)은 크레이트에 내장하지 않고 런타임 외부 로더로 주입한다.",
+      "statement": "bundled-dicts 피처로 크레이트에 기본 내장하는 사전은 허용 라이선스(Apache-2.0, MIT, BSD, CC0-1.0, CC BY-SA 4.0)를 충족하면서 언어당 비압축 크기가 2 MiB 이하인 핵심 어휘 사전으로 제한한다. 2 MiB를 초과하는 대형 사전(Okt 위키 표제어, Hazm words.dat, PyThaiNLP 위키백과·Volubilis 코퍼스, Jieba dict.txt/dict.txt.big, JUMAN 본사전·Wikipedia.dic, 외부 pymorphy3·SudachiDict·mecab-ko-dic 등)은 크레이트에 내장하지 않고 런타임 외부 로더로 주입한다.",
       "basis": "crates.io 패키지 크기 제한과 컴파일·바이너리 풋프린트를 안정적으로 제어하면서도 기본 설치만으로 핵심 분절 기능이 동작하게 하기 위함이다.",
       "source": "0-1 (2026-12-27)",
       "status": "active"
@@ -248,6 +248,62 @@
       "statement": "DQ-27, DQ-29, DQ-30의 구현 세칙을 다음과 같이 확정한다. 첫째, RulePackSpec에 선택적 함수 포인터 슬롯 is_currency: Option<fn(&str) -> bool>을 추가하여 슬로베니아어(sl)에서만 AttrId::IsCurrency 게터를 원본 sl/lex_attrs.py와 동일하게 바인딩하고 나머지 24개 언어는 None을 유지한다. 아울러 lt의 exclude_base_exception(k.ends_with('.') || k == \"8)\", 총 37건 제외) 및 \"n-tosios\"·\"?!\" 추가, pl 중접의 al = ALPHA 바인딩, el의 86개 자체 _units 및 ^/$$ 접미 앵커, sl의 \"m.\"·\"s.\" 예외 덮어쓰기와 177개 굴절 어미 하이픈 부정 전방탐색, 그리고 11개 언어별 like_num 세부 분기(la의 외부 정규식 크레이트 없는 순수 Rust ASCII 로마 숫자 파서 포함)를 원본 spaCy v3.8.21과 동일하게 반영한다. 둘째, 벵골어 비파괴 정규화 헬퍼 bn_normalize_view는 단일 코드포인트 내부에 공백을 주입하여 NormalizedView::project_to_original 분할 충돌을 유발하는 Indic NLP Library의 Moses 문장부호 확장('—' -> \" - \" 등)을 제외하고, 영폭·제어 문자 제거, 특수 공백 정리, 누크타 분해(선택적 remove_nuktas 옵션 포함), 두 부분 복합모음 결합(ো/ৌ), 단다·비사르가 정규화만 단조 EditSegment로 수행한다. 또한 cltk v2.5.1에 구 LatinWordTokenizer 파일이 부재하므로 라틴어 선택적 후접어 분리기(LatinEncliticOptions)는 표준 고전 라틴어 문법과 u/v·대소문자 변형을 포괄하는 비분할 예외 어휘표 기반의 클린룸 순수 Rust로 구현한다. 셋째, 공식 토크나이저 단위 테스트가 15건 미만인 8개 언어(cs, sk, hr, sl, bg, mk, la, bn)는 각 언어의 examples.py 문장과 대표 언어 현상을 Python spaCy v3.8.21 기준선 출력으로 교차 검증하여 언어당 15~20건 이상의 오프라인 JSONL 픽스처로 보강한다.",
       "basis": "1-2 STOP-0에서 실측한 spaCy v3.8.21 13개 언어 규칙, cltk v2.5.1 및 Indic NLP Library v0.92 실물 구조, 그리고 NormalizedView의 비파괴 원문 오프셋 불변식(F-3)과 구현 코드가 빈틈없이 일치하도록 보증하기 위함이다.",
       "source": "1-2 (2026-12-27)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-32",
+      "title": "이연 O-2 발화 및 아키타입 C 2단계(2-1/2-2) 순차 활성화 경계",
+      "statement": "Arc 2 개막과 함께 이연 항목 O-2의 상태를 발화로 전환한다. 2-1 페이즈에서는 공통 TrieDagEngine 코어와 태국어(th)·중국어(zh) 분절기를 우선 구현하여 활성화하고, 2-2 페이즈로 분할된 베트남어(vi)와 ScrdrTree 규칙 트리 엔진은 2-1 완료 시점까지 무음 폴백 없이 기존과 동일하게 Err(SpacyError::Unimplemented { deferred_id: \"O-2\" })를 반환한다.",
+      "basis": "무가중치 최단경로(th)와 정수 가중 동적계획법·BiMM(zh) 양쪽에서 공통 트라이·그래프 코어를 먼저 검증한 뒤, 아레나 기반 규칙 트리와 다음절 복합어 스팬 매핑이 결합되는 베트남어(vi)로 안전하게 확장하기 위함이다.",
+      "source": "2-1 (2026-12-27)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-33",
+      "title": "아키타입 C 개행 경계 상위 청킹 및 비공백 스팬 방출 계약",
+      "statement": "아키타입 C 언어의 상위 청킹은 탐색 그래프 크기를 유계로 유지하기 위해 문단 개행(\\r\\n, \\n) 경계에서만 수행하고, 줄 내부의 한·영 혼합 어휘나 태국어·비태국어 전이 구간은 ScriptChunker로 미리 절단하지 않고 각 L4 언어 드라이버 스캐너가 직접 분절한다. 모든 아키타입 C RawSegmenter는 순수 공백 구간을 토큰 스팬으로 방출하지 않고 단조 증가하는 비중첩 비공백 스팬만 방출하며, 단일 ASCII 공백(0x20)의 spaces = true 흡수와 선두·연속·비ASCII 공백(\\t, \\r\\n, \\u{3000})의 Pos::Space 토큰 복원은 L5 build_lossless_doc에 일원화하여 위임한다.",
+      "basis": "줄 내부 혼합 스크립트 복합어가 사전 탐색 전에 쪼개지는 문제를 방지하고, 비공백 연속 표기 언어에서도 빈 토큰 오류(E031) 없이 F-3(Doc::text() == input) 불변식을 일관되게 보장하기 위함이다.",
+      "source": "2-1 (2026-12-27)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-34",
+      "title": "SafeDoubleArrayTrie 전방 접두사 탐색기 및 TrieDagEngine 3종 결정론 솔버 구조",
+      "statement": "L0~L3의 spacy_language::Language 비의존 경계(DQ-9) 안에서 L2 SafeDoubleArrayTrie에 무할당 전방 공통 접두사 탐색 반복자(PrefixMatchIter)를 제공하고, L3 src/engines/trie_dag.rs에 세 가지 언어 비종속 솔버를 구현한다. 첫째, DagShortestPathSolver는 유효 바이트 경계 마스크와 방문 정점 기록을 사용해 선형 시간 최소 홉 경로를 탐색한다. 둘째, DagWeightedDpSolver는 런타임 부동소수점 없이 고정소수점 i64 가산 점수로 역방향 동적계획법을 수행한다. 셋째, BiMmSolver는 역방향 트라이를 중복 적재하지 않고 단일 정방향 트라이 1회 스캔으로 정방향·역방향 최장일치(FMM·BMM)를 동시 산출하며 총 토큰 수 최소, 단자어·단음절어 수 최소, BMM 우선 순서로 동점을 결정론적으로 해소한다.",
+      "basis": "핫 루프 힙 할당과 역방향 사전 메모리 중복을 제거하면서도 F-2·F-4의 순수 정수 결정론과 상한 보호(SegmenterLimits)를 아키타입 C 전역에서 공유하기 위함이다.",
+      "source": "2-1 (2026-12-27)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-35",
+      "title": "태국어(th) PyThaiNLP 5.x newmm·tcc_p 기준선, CC0-1.0 내장 사전 및 safe_mode 규격",
+      "statement": "태국어(th) 분절기는 PyThaiNLP 5.x(Apache-2.0)의 newmm과 개선된 tcc_p 29개 음절 클러스터 규칙을 정본으로 삼아, 백트래킹 정규식 없이 순수 Rust char 상태기계와 visited 기반 선형 BFS(_MAX_GRAPH_SIZE = 50 간선 상한, 큐 크기 1 단절점 즉시 확정, 비태국어 토큰 및 2자음 제외 OOV 스킵 복구)로 구현한다. bundled-dicts 내장 사전에는 CC0-1.0이면서 비압축 2 MiB 이하인 words_th.txt만 정렬 후 zlib 압축하여 포함하고, ThaiNewmmOptions를 통해 UTF-8 바이트가 아닌 유니코드 스칼라(char) 인덱스 윈도 기준의 safe_mode와 BoundedResourceLoader 기반 사용자 사전 추가·교체(외부 파일 주입 시 is_serializable() == false)를 지원한다.",
+      "basis": "구판 newmm의 지수 시간 탐색 병목과 tcc 오타를 해소하고, 멀티바이트 태국어 문자열에서 safe_mode 창 왜곡이나 코드포인트 절단 패닉 없이 업스트림과 동등한 분절 품질을 제공하기 위함이다.",
+      "source": "2-1 (2026-12-27)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-36",
+      "title": "중국어(zh) Jieba 무통계 규칙부, 고정소수점 i64 자연로그 DP 및 dict.txt.small 내장 규격",
+      "statement": "중국어(zh) 분절기는 Jieba(MIT)에서 통계·신경망 모듈(finalseg HMM, posseg, lac_small)과 중첩 토큰 모드(cut_all, cut_for_search)를 배제하고, 기본 DagDp 모드(re_han_default 혼합 블록 분할, 접두 DAG 생성, 순수 정수 연산으로 산출한 고정소수점 i64 자연로그 가중치 기반 역방향 빈도 DP 및 동점 시 전방 최장 끝점 우선, re_eng 단일 ASCII 영숫자 재버퍼링)와 선택적 BiMm 모드를 ChineseJiebaOptions로 제공한다. DQ-5 상한에 맞추어 bundled-dicts에는 extra_dict/dict.txt.small(MIT, 비압축 2 MiB 이하, 미사용 품사 열 제거 후 zlib 압축)을 기본 내장하고, 대형 사전(dict.txt, dict.txt.big)과 사용자 사전은 BoundedResourceLoader 외부 로딩 및 인메모리 어휘 조정 API로 지원한다.",
+      "basis": "F-2·F-4의 비-ML 정수 결정론과 DQ-5의 언어당 비압축 2 MiB 내장 상한을 동시에 준수하면서 한·영 혼합 어휘와 외부 대형 사전 확장성을 모두 확보하기 위함이다.",
+      "source": "2-1 (2026-12-27)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-37",
+      "title": "내장 어휘 데이터에 대한 CC BY-SA 4.0 허용 및 복합 패키지 라이선스 표기 개정",
+      "statement": "크레이트의 모든 Rust 소스 코드에 대한 Apache-2.0 라이선스와 AGPL-3.0·GPL-3.0·LGPL 계열 자산 및 비상업·독점 파생 코퍼스(CC BY-NC-*, VLSP 2013 파생 데이터 등)의 내장 금지 원칙은 그대로 유지하되, bundled-dicts 피처로 내장하는 독립 어휘 사전 리소스에 한해 비압축 2 MiB 이하(DQ-5) 조건 아래 CC BY-SA 4.0 데이터를 허용하도록 F-1, DQ-1, DQ-4, DQ-5, rej:copyleft-noncommercial-bundling을 개정한다. 이에 맞추어 패키지 SPDX 라이선스 식을 루트 Cargo.toml에 Apache-2.0 AND CC-BY-SA-4.0으로 표기하고, LICENSE·NOTICE·README.md에 소스 코드(Apache-2.0)와 개별 내장 사전 데이터의 라이선스 귀속을 분리 명시한다. 베트남어(vi)는 2-2 페이즈에서 GPL 비오염 순수 CC BY-SA 4.0 원천인 Wiktionary 베트남어 표제어 추출본을 기본 내장 복합어 사전으로 채택하고 VLSP 2013·GPL 파생 Model.RDR·VnVocab은 외부 BoundedResourceLoader 격리를 유지한다.",
+      "basis": "소스 코드의 Apache-2.0 무결성과 GPL 계열 카피레프트·비상업 격리를 훼손하지 않으면서도, 허가형 독자 사전이 부재한 언어에서 출처가 투명한 Wiktionary 기반 현대 어휘 사전을 기본 번들로 제공하기 위함이다.",
+      "source": "2-1 (2026-12-27)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-38",
+      "title": "아키타입 C 무사전 피처 에러 계약, L5 브리지 통합 및 오프라인 골든 픽스처 위생",
+      "statement": "bundled-dicts 피처가 비활성화된 빌드에서 외부 사전이나 인메모리 어휘를 주입하지 않고 사전 필수 아키타입 C 언어를 초기화하면 빈 사전 단자어 폴백을 수행하지 않고 명시적 도메인·설정 에러(SpacyError)를 반환한다. L5 브리지(register_segmenter_languages, register_segmenter_registries, blank, blank_with_options)는 활성화된 아키타입 C 언어를 SegmenterDocTokenizer 파이프라인에 연결하며, 오프라인 골든 Parity 픽스처(tests/fixtures/parity/{th,zh}.jsonl 및 후속 vi.jsonl)는 허용 라이선스 원본 단위 테스트와 클린룸 자체 작성 문장만으로 구축하여 토큰 경계 일치, Doc::text() == input, Sentencizer·DocBin 라운드트립을 검증한다.",
+      "basis": "피처 조합에 따른 무음 분절 품질 붕괴를 원천 차단하고, 외부 Python·Java 런타임이나 카피레프트 코퍼스 오염 없이 아키타입 C 분절기의 정확성과 파이프라인 호환성을 결정론적으로 보증하기 위함이다.",
+      "source": "2-1 (2026-12-27)",
       "status": "active"
     }
   ]
