@@ -17,6 +17,8 @@
 // DD:DQ-64 — Benchmark Finnish clean-room Kotus morphotactic segmentation throughput when lang-fi and bundled-dicts are active.
 // DD:DQ-65 — Benchmark Hungarian clean-room Wiktionary morphotactic segmentation throughput when lang-hu and bundled-dicts are active.
 // DD:DQ-70 — Benchmark Korean Open Korean Text fixed-point profile-DP morphological segmentation throughput when lang-ko and bundled-dicts are active.
+// DD:DQ-77 — Benchmark Japanese JUMAN 7.0 + Sudachi hybrid lattice segmentation throughput when lang-ja and bundled-dicts are active.
+// DD:DQ-79 — Complete full 39-language-group throughput benchmark workload coverage including Japanese ("ja").
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -290,6 +292,17 @@ fn main() {
             "1998년 5월 28일 가격은 43,000원과 3억3천만원이며 정말 대박입니닼ㅋㅋㅋㅋ!",
         ],
     );
+
+    #[cfg(all(feature = "lang-ja", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "ja-juman-sudachi",
+        "ja",
+        &[
+            "東京タワーの近くに住んでいる研究員たちが選挙管理委員会の報告書を調査しました。",
+            "二千二十六年四月に100万円を貯めて徳島(とくしま)に行く電車に乗った。",
+            "吾輩は猫であるが昨日は寒かったし今日は暖かくて図書館は静かでした。",
+        ],
+    );
 }
 
 #[cfg(all(
@@ -307,7 +320,8 @@ fn main() {
         feature = "lang-tr",
         feature = "lang-fi",
         feature = "lang-hu",
-        feature = "lang-ko"
+        feature = "lang-ko",
+        feature = "lang-ja"
     )
 ))]
 fn bench_language_pipeline(label: &str, lang: &str, samples: &[&str]) {

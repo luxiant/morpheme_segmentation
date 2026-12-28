@@ -26,8 +26,9 @@ use crate::engines::{EngineArchetype, RawSegmenter};
 // DD:DQ-55 — Activate Hebrew (he) and Arabic (ar) under Archetype B while preserving O-3 on fi, hu, and tr.
 // DD:DQ-61 — Activate Turkish (tr), Finnish (fi), and Hungarian (hu) so all 10 Archetype B ISO codes are implemented and O-3 closes.
 // DD:DQ-66 — Route all 10 Archetype B ISO entries directly to create_archetype_b_segmenter while preserving historical deferred_id metadata.
-// DD:DQ-68 — Activate Korean (ko) under Archetype D while keeping Japanese (ja) deferred under O-4.
-// DD:O-4 — Track active Archetype D progression across Korean (ko) and remaining unimplemented Japanese (ja).
+// DD:DQ-68 — Activate Korean (ko) under Archetype D.
+// DD:DQ-75 — Activate Japanese (ja) so all 40 ISO codes across 39 language groups are implemented and O-4 closes.
+// DD:O-4 — Preserve historical deferred_id metadata on Korean (ko) and Japanese (ja) catalog entries after O-4 closure.
 
 /// Static catalog descriptor for a single target ISO language code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,28 +54,19 @@ impl LanguageCatalogEntry {
     ///
     /// # Errors
     ///
-    /// - Returns [`SpacyError::Unimplemented`] carrying [`Self::deferred_id`] while the language
-    ///   pack remains deferred, without falling back to whitespace splitting.
-    /// - Returns [`SpacyError::InvalidInput`] if called on an implemented [`EngineArchetype::ArchetypeA`]
+    /// - Returns [`SpacyError::InvalidInput`] if called on an [`EngineArchetype::ArchetypeA`]
     ///   language, which uses [`create_language_spec`] and the native `spacy-resf-language` `Tokenizer`.
+    /// - Propagates [`SpacyError::Config`] or [`SpacyError::Domain`] (`E048`) from the underlying
+    ///   archetype factory.
     pub fn instantiate_enabled(&self) -> Result<Arc<dyn RawSegmenter>> {
         match self.archetype {
-            EngineArchetype::ArchetypeA if self.is_implemented => {
-                Err(SpacyError::InvalidInput(format!(
-                    "language '{}' uses Archetype A native rule-pack tokenization via LanguageSpec/blank rather than RawSegmenter",
-                    self.lang_code
-                )))
-            }
+            EngineArchetype::ArchetypeA => Err(SpacyError::InvalidInput(format!(
+                "language '{}' uses Archetype A native rule-pack tokenization via LanguageSpec/blank rather than RawSegmenter",
+                self.lang_code
+            ))),
             EngineArchetype::ArchetypeB => b::create_archetype_b_segmenter(self.lang_code),
             EngineArchetype::ArchetypeC => c::create_archetype_c_segmenter(self.lang_code),
-            EngineArchetype::ArchetypeD if self.is_implemented => {
-                d::create_archetype_d_segmenter(self.lang_code)
-            }
-            EngineArchetype::ArchetypeA | EngineArchetype::ArchetypeD => {
-                Err(SpacyError::Unimplemented {
-                    deferred_id: self.deferred_id,
-                })
-            }
+            EngineArchetype::ArchetypeD => d::create_archetype_d_segmenter(self.lang_code),
         }
     }
 
@@ -82,9 +74,7 @@ impl LanguageCatalogEntry {
     ///
     /// # Errors
     ///
-    /// - Returns [`SpacyError::Unimplemented`] carrying [`Self::deferred_id`] while the language
-    ///   pack remains deferred.
-    /// - Returns [`SpacyError::InvalidInput`] if called on a non-Archetype-A entry.
+    /// Returns [`SpacyError::InvalidInput`] if called on a non-Archetype-A entry.
     pub fn instantiate_language_spec(&self) -> Result<Arc<dyn LanguageSpec>> {
         if self.archetype != EngineArchetype::ArchetypeA {
             return Err(SpacyError::InvalidInput(format!(
@@ -267,7 +257,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-4",
         feature_name: "lang-ja",
         is_feature_enabled: cfg!(feature = "lang-ja"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "ko",
@@ -504,8 +494,6 @@ fn require_enabled_entry(lang: &str) -> Result<&'static LanguageCatalogEntry> {
 ///
 /// - Returns [`SpacyError::Domain`] (`E048`) if `lang` is unregistered or its `lang-<iso>` Cargo
 ///   feature flag is disabled in the active build.
-/// - Returns [`SpacyError::Unimplemented`] carrying the corresponding `deferred_id` when the
-///   language feature is enabled in Cargo while its rule pack remains deferred.
 /// - Returns [`SpacyError::InvalidInput`] if `lang` belongs to Archetypes B–D (`DocTokenizer`).
 pub fn create_language_spec(lang: &str) -> Result<Arc<dyn LanguageSpec>> {
     let entry = require_enabled_entry(lang)?;
@@ -518,9 +506,9 @@ pub fn create_language_spec(lang: &str) -> Result<Arc<dyn LanguageSpec>> {
 ///
 /// - Returns [`SpacyError::Domain`] (`E048`) if `lang` (and its `LANG_ALIASES` resolution) is
 ///   unregistered or if its `lang-<iso>` Cargo feature flag is disabled in the active build.
-/// - Returns [`SpacyError::Unimplemented`] carrying the corresponding `deferred_id` when the
-///   language feature is enabled in Cargo but its language pack implementation is deferred.
-/// - Returns [`SpacyError::InvalidInput`] if `lang` is an implemented Archetype A language
+/// - Returns [`SpacyError::Config`] if `lang` is a dictionary-backed segmenter compiled without
+///   `bundled-dicts`.
+/// - Returns [`SpacyError::InvalidInput`] if `lang` is an Archetype A language
 ///   that uses [`create_language_spec`] and `spacy-resf-language`'s native `Tokenizer`.
 pub fn create_raw_segmenter(lang: &str) -> Result<Arc<dyn RawSegmenter>> {
     let entry = require_enabled_entry(lang)?;

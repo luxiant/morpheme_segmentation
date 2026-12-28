@@ -27,9 +27,10 @@ Core Runtime Dependencies and Upstream Baseline
   `spacy/lang/tl`, Persian `spacy/lang/fa`, Urdu `spacy/lang/ur`, Hebrew
   `spacy/lang/he`, Arabic `spacy/lang/ar`, Turkish `spacy/lang/tr`, Finnish
   `spacy/lang/fi`, Hungarian `spacy/lang/hu`, Thai `spacy/lang/th`, Chinese
-  `spacy/lang/zh`, Vietnamese `spacy/lang/vi`, and Korean `spacy/lang/ko`),
-  including `TAG_MAP` Sejong part-of-speech mappings, and offline golden
-  tokenizer parity test cases adapted from `spacy/tests/lang/*`.
+  `spacy/lang/zh`, Vietnamese `spacy/lang/vi`, Korean `spacy/lang/ko`, and
+  Japanese `spacy/lang/ja`), including Sejong and UniDic `TAG_MAP`,
+  `TAG_ORTH_MAP`, and `TAG_BIGRAM_MAP` part-of-speech mappings, and offline
+  golden tokenizer parity test cases adapted from `spacy/tests/lang/*`.
 
 ================================================================================
 Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
@@ -231,6 +232,31 @@ Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
   section and UTF-8 byte order, and compressed with zlib level 9 (510,602
   bytes).
 
+- `resources/ja_words.zlib` (Japanese hybrid JUMAN 7.0 stem, grammar, and
+  connection lexicon plus Sudachi character and rewrite definitions)
+  Sources and Composite Licenses:
+  1. Grammar definitions (`dic/JUMAN.grammar`, `dic/JUMAN.kankei`,
+     `dic/JUMAN.katuyou`), compiled connection cost matrix (`dic/JUMAN.connect.c`),
+     all 14 core dictionaries (`dic/*.dic`), `autodic/Auto.dic`,
+     `dic/Rendaku.dic` (rendaku compound variants), and `dic/Rengo.dic` idioms
+     from JUMAN 7.0 (https://github.com/ku-nlp/juman, Copyright (c) 2012 Kyoto
+     University) — 3-Clause BSD License (BSD-3-Clause).
+  2. Character category definitions (`src/main/resources/char.def`), OOV
+     templates (`src/main/resources/unk.def`), and rewrite rules
+     (`src/main/resources/rewrite.def`) from Sudachi
+     (https://github.com/WorksApplications/Sudachi, Copyright (c) 2017-2026
+     Works Applications Co., Ltd.) — Apache License, Version 2.0 (Apache-2.0).
+  Preparation and modifications: Excluded `wikipediadic/Wikipedia.dic`
+  (32,375,375 bytes), stripped S-expression parentheses and semantic comment
+  fields, retained 100% of all 14 core `dic/*.dic` files, `Auto.dic`,
+  `Rendaku.dic`, and `Rengo` idioms (108,215 unique stem groups; 114,647 unique
+  deduplicated postings; 975 `Rengo` stem-prefix combinations), all 15 POS, 38
+  sub-POS, 32 `katuyou` inflection types (612 forms), 6,513 `rensetu_tbl`
+  connection rows, the `250 x 213` connection cost matrix, and Sudachi
+  `char.def`, `unk.def`, and `rewrite.def` in deterministic front-coded binary
+  format (`SPJA0001`; 1,156,514 bytes uncompressed), compressed with zlib level
+  9 (408,650 bytes).
+
 ================================================================================
 Permissive Reference Implementations and Eligible Upstream Sources
 ================================================================================
@@ -301,8 +327,17 @@ permissively licensed projects:
   `CliticCompatibilityEngine` in `src/engines/affix_fst.rs` and `src/langs/b/ar.rs`.
 
 - Sudachi (https://github.com/WorksApplications/Sudachi)
-  Copyright Works Applications Co., Ltd. and Sudachi contributors
+  Copyright (c) 2017-2026 Works Applications Co., Ltd. and Sudachi contributors
   License: Apache License, Version 2.0 (Apache-2.0)
+  Scope: Monotonic three-stage Japanese input text normalization (`rewrite.def`
+  longest-match replacement, `ignoreNormalizeSet`-guarded Unicode NFKC
+  normalization, five-mark prolonged sound collapsing, and post-Kanji
+  parenthesized yomigana masking), `NOOOVBOW`/`NOOOVEOW`/`ALL` `char.def`
+  boundary flags, pure-integer `NumericParser` and `JoinNumericPass`,
+  `JoinKatakanaOovPass`, `SplitMode` (`A`/`B`/`C`) multi-granularity
+  projection, 18/19-column Sudachi CSV `Split_A`/`Split_B` parsing, and test
+  cases adapted in `src/engines/morph_lattice.rs`, `src/langs/d/ja*.rs`, and
+  `tests/fixtures/parity/ja.jsonl`.
 
 - Open Korean Text (https://github.com/open-korean-text/open-korean-text)
   Copyright 2014-2015 Twitter, Inc. and Open Korean Text contributors
@@ -340,9 +375,34 @@ permissively licensed projects:
   consonant-gradation (`*`, `*A`–`*M`) paradigm classifications consumed by the
   clean-room `FinnishSegmenter` in `src/langs/b/fi.rs`.
 
-- JUMAN (https://github.com/ku-nlp/juman)
+- JUMAN 7.0 (https://github.com/ku-nlp/juman)
   Copyright (c) 2012 Kyoto University
+  All rights reserved.
   License: 3-Clause BSD License (BSD-3-Clause)
+  Scope: Japanese 15-POS / 38-sub-POS grammar hierarchy, 32-type `JUMAN.katuyou`
+  runtime stem-and-ending inflection matching (including `-eえ` vowel-row shifts
+  and `カ変動詞来` paradigms), `(4, 1)`-weighted `class_cost * mrph_weight` and
+  `250 x 213` connection-matrix Viterbi scoring, `RENGO_ID` idiom boundary
+  checks, `Rendaku` compound left-context guards, and seven runtime
+  onomatopoeia mora templates adapted clean-room in `src/langs/d/ja*.rs`.
+  BSD 3-Clause Redistribution Notice for JUMAN 7.0:
+  1. Redistributions of source code must retain the above copyright notice,
+     this list of conditions and the following disclaimer.
+  2. Redistributions in binary form must reproduce the above copyright notice,
+     this list of conditions and the following disclaimer in the documentation
+     and/or other materials provided with the distribution.
+  3. The name Kyoto University may not be used to endorse or promote products
+     derived from this software without specific prior written permission.
+  THIS SOFTWARE IS PROVIDED BY KYOTO UNIVERSITY ``AS IS'' AND ANY EXPRESS OR
+  IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+  MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO
+  EVENT SHALL KYOTO UNIVERSITY BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+  PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
+  OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+  WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+  OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+  ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 - MeCab and mecab-ko (https://bitbucket.org/eunjeon/mecab-ko)
   Copyright (c) 2001-2008 Taku Kudo

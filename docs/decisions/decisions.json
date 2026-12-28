@@ -37,7 +37,7 @@
     {
       "id": "DQ-5",
       "title": "기본 내장 사전(bundled-dicts) 언어당 비압축 2 MiB 용량 상한",
-      "statement": "bundled-dicts 피처로 크레이트에 기본 내장하는 사전은 허용 라이선스(Apache-2.0, MIT, BSD, CC0-1.0, CC BY 4.0, CC BY-SA 4.0)를 충족하면서 언어당 비압축 크기가 2 MiB 이하인 핵심 어휘 사전으로 제한한다. 2 MiB를 초과하는 대형 사전(Okt 위키 표제어, Hazm words.dat 전체 원본, PyThaiNLP 위키백과·Volubilis 코퍼스, Jieba dict.txt/dict.txt.big, JUMAN 본사전·Wikipedia.dic, 외부 pymorphy3·SudachiDict·mecab-ko-dic 등)은 크레이트에 내장하지 않고 런타임 외부 로더로 주입한다.",
+      "statement": "bundled-dicts 피처로 크레이트에 기본 내장하는 사전은 허용 라이선스(Apache-2.0, MIT, BSD, CC0-1.0, CC BY 4.0, CC BY-SA 4.0)를 충족하면서 언어당 비압축 크기가 2 MiB 이하인 핵심 어휘 사전으로 제한한다. 2 MiB를 초과하는 대형 사전(Okt 위키 표제어, Hazm words.dat 전체 원본, PyThaiNLP 위키백과·Volubilis 코퍼스, Jieba dict.txt/dict.txt.big, JUMAN 본사전 전체 S-식 원본·Wikipedia.dic, 외부 pymorphy3·SudachiDict·mecab-ko-dic 등)은 크레이트에 내장하지 않고 런타임 외부 로더로 주입한다.",
       "basis": "crates.io 패키지 크기 제한과 컴파일·바이너리 풋프린트를 안정적으로 제어하면서도 기본 설치만으로 핵심 분절 기능이 동작하게 하기 위함이다.",
       "source": "0-1 (2026-12-27)",
       "status": "active"
@@ -592,6 +592,46 @@
       "statement": "DQ-68, DQ-69, DQ-70, DQ-71, DQ-72, DQ-73의 세부 구현 경계를 다음과 같이 확정한다. 첫째, L1 src/span.rs의 RawMorphemeSpan에 선택적 세분 품사 필드 tag: Option<Box<str>>(기본값 None, with_tag 빌더 병기)를 추가해 L5 build_lossless_doc에서 TokenMut::set_tag_str로 기록하고, L3 src/engines/morph_lattice.rs는 기존 공개 심볼 하위 호환성을 보존한 채 루트에서 단일 재노출한다. MeCab·mecab-ko 호환 DenseConnectionMatrix(Arc<[i16]>)는 connector.cpp 실측에 따라 헤더 첫 좌표 lsize를 선행 노드의 우문맥 차원(0 <= prev_right_id < lsize), 둘째 좌표 rsize를 후행 노드의 좌문맥 차원(0 <= next_left_id < rsize)으로 검증하고 index = usize::from(prev_right_id) + usize::from(lsize) * usize::from(next_left_id)(matrix.bin 크기 = 4 + 2 * lsize * rsize 리틀엔디언)로 조회하며, dicrc의 left-space-penalty-factor 짝수 열 (pos_id: u16, penalty: i32) 페널티는 직전 SPACE 스킵으로 preceded_by_space == true인 후보 노드에 한해 가산하고 선택 파일 pos-id.def와 mecab-ko-dic 12열 CSV(11번 expression 열의 + 하위 형태소 분해 포함)를 파싱한다. 둘째, resources/ko_words.zlib(Apache-2.0)는 wikipedia_title_nouns.txt를 배제하고 Okt 코어 33개 평문 사전 전량(noun/ 18종 포함 56,701행, 오염 행 0건)과 freq/entity-freq.txt.gz 고유 어휘 61,643개 전량(중복 1건 \"신라\" 4029 bp 포함, 원본 slice(0, 6)과 오차 0건 동치인 10,000 배율 u16 정수 480..=8865 기록)을 절삭 없이 모두 담는 K1 구성(총 118,344항목, 비압축 1,408,527B, zlib-9 압축 510,602B)으로 수록한다. 셋째, ko_normalize_view는 한글 자모·음절 구간에서 원문 공백을 변형하지 않고 감정 자모 융합 어미 복원, 단일 문자·감정 모음 4회 이상 반복의 3글자 축약, 2음절 3회 이상 반복구의 4글자 축약, 예외 집합 및 용언 가드를 포함한 normalizeCodaN, typos.txt 307쌍 슬라이딩 오타 치환 순서를 따르며, HeuristicProfileScorer는 배율 10,000 고정소수점 i64 선형 산술 평균 getFreqScore와 KoreanPos 선언 순서(0..=27) posTieBreaker 전순서 타이브레이크를 적용한다. 기본 MorphemeSplit(3-A)에서 용언 활용형은 음절 경계 분리형과 별도 PreEomi·Eomi를 완전 분할하고, 받침 융합 후 분리 음절형(\"입니\", \"해서\")은 선행 융합 음절 직후 경계에서 분할하며, -르 불규칙 2음절 융합형(\"불러\", \"불렀\")과 단일 음절 축약·받침 융합형(\"했\", \"왔\", \"봐\", \"만듦\", \"파란\" 등)은 융합 음절 스팬을 보존한 채 후행 어미만 분리하고 lemma와 sub_morphemes에 원형 형태소를 기록한다. 넷째, L5 한국어 기본값에는 writing_system(ltr, has_case=false, has_letters=false), 고유 불용어 58개, 고유 TAG_MAP 43개(+ 복합 태그의 첫 태그 분할 조회 및 OktPos -> Pos 매핑 포함), 단일 글자 부분일치 오탐을 제거한 정밀 ko_like_num(_num_words 39종 완전 일치 및 유효 한글·한자 수사 시퀀스)을 바인딩한다.",
       "basis": "4-1 STOP-0·STOP-1·STOP-2에서 실측한 MeCab·mecab-ko C++ 원문 인덱싱 규격, Open Korean Text의 Scala 정규화·활용·프로파일 수식 및 사전 바이트 크기, spaCy v3.8.21 한국어 어휘 속성이 실제 내장 리소스 및 Rust 구현 코드와 1:1로 일치하도록 고정하기 위함이다.",
       "source": "4-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-75",
+      "title": "이연 O-4 소비 종료(닫힘) 및 전체 39개 언어군(40개 ISO 코드) 전수 활성화 경계",
+      "statement": "Arc 4의 마지막 페이즈인 4-2에서 L3 경로 재작성 패스(JoinNumericPass, JoinKatakanaOovPass) 및 다중 입도(JapaneseSplitMode::A/B/C) 투영 확장, L4 일본어(ja) JUMAN 7.0 + Sudachi 하이브리드 형태소 분절기(JapaneseSegmenter, JapaneseOptions) 및 압축 내장 사전(resources/ja_words.zlib) 구축, L5 BlankOptions 통합 및 spaCy ja 어휘 속성·TAG_MAP 바인딩, 한·일 통합 엣지케이스·초장문 스트레스·처리량 및 오프라인 골든 Parity 검증(Phase 4.4)을 완수하여 목표 39개 대상 언어군(40개 ISO 피처, 내장 사전 14종) 전수 활성화를 달성한다. 이에 따라 결정 원장의 마지막 미해소 이연 항목 O-4 상태를 발화에서 닫힘(close_reason: \"소비\")으로 전환하고, LANGUAGE_CATALOG의 ja 항목은 이력 추적 필드 deferred_id: \"O-4\"를 보존한 채 is_implemented: true로 활성화하여 런타임 SpacyError::Unimplemented 반환 분기를 크레이트 전역에서 완전히 제거한다.",
+      "basis": "마스터 로드맵의 39개 언어군(40개 ISO 코드) 규칙 기반 분절기 구현을 모두 완결하고, 미구현 이연 에러 분기가 프로덕션 라우터에 잔존하지 않도록 원장과 코드의 참조 무결성을 마감하기 위함이다.",
+      "source": "4-2 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-76",
+      "title": "일본어(ja) Stage 1 단조 정규화 체인 및 원자적 코드포인트 역투영 규격",
+      "statement": "일본어 입력 정규화기(ja_normalize_view)는 Sudachi(Apache-2.0)의 3단 입력 텍스트 플러그인 체인(DefaultInputTextPlugin의 rewrite.def 2열 최장일치 치환·소문자화·1열 ignoreNormalizeSet 보호 집합 제외 유니코드 NFKC 정규화, ProlongedSoundMarkInputTextPlugin의 연속 장음 부호군 단일 \"ー\" 축약, IgnoreYomiganaPlugin의 한자 직후 최대 4자 괄호 요미가나 마스킹 [ignore_yomigana: true 기본값])을 원문에 새로운 공백을 삽입하지 않는 단조 NormalizedView EditSegment로 구현하며 무변형 시 Cow::Borrowed 패스트패스를 유지한다. NFKC 합자 확장이나 한자 뒤 괄호 요미가나 마스킹으로 인해 단일 원문 UTF-8 코드포인트 내부에서 다중 형태소가 분화되거나 원문 바이트가 마스킹될 때는 project_pieces_atomically 규칙으로 빈 토큰(E031) 방출과 코드포인트 중간 절단을 금지하고 해당 원문 바이트 전체를 선행 어간·어절 스팬에 원자적으로 귀속시킨 뒤 세부 형태소를 norm_form, lemma, RawMorphemeSpan::sub_morphemes(Token._.morphemes)에 기록한다.",
+      "basis": "일본어 전각·합자 표기 정규화와 한자 뒤 괄호 읽기 무시 기능을 지원하면서도 빈 토큰 생성 없이 Doc::text() == input 무손실 원문 복원 불변식(F-3, DQ-10)을 일관되게 보존하기 위함이다.",
+      "source": "4-2 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-77",
+      "title": "일본어(ja) JUMAN 7.0 + Sudachi 하이브리드 내장 사전(ja_words.zlib) 구축 및 DQ-5 코어 어간 정제 경계",
+      "statement": "기본 내장 일본어 사전(resources/ja_words.zlib, BSD-3-Clause + Apache-2.0 복합 귀속)은 Wikipedia.dic을 배제하고 JUMAN 7.0(BSD-3-Clause)의 문법(JUMAN.grammar)·활용 패러다임(JUMAN.katuyou, JUMAN.kankei)·연접 비용표(JUMAN.connect.c, StaticMatrixScorer 가중치 w_conn=4, w_morph=1)·폐쇄류 사전 전량 및 S-식 괄호 주석을 제거한 핵심 어간 정제본과 Sudachi(Apache-2.0)의 char.def·unk.def·rewrite.def를 비압축 1,800,000 B 이하로 직렬화하여 구축한다. 런타임 격자 탐색 시 미활용 어간 트라이 매칭 뒤에 JUMAN.katuyou 활용 어미 패러다임을 결합하여 오단·일단·카변·사변 동사와 이·나형용사·조동사 활용형을 전개하고 기본형 lemma를 복원하며, 코어 어간 정제 서브셋 내장과 정합하도록 DQ-5 본문의 대형 외부 사전 예시 문구를 JUMAN 본사전 전체 S-식 원본·Wikipedia.dic으로 명확화한다.",
+      "basis": "표면형 전체 전개 시 수십 메가바이트로 팽창하는 일본어 용언·형용사 사전을 미활용 어간과 런타임 활용표 결합으로 압축하여 2 MiB 내장 상한(DQ-5)과 허가형 라이선스 경계(F-1) 안에서 자급자족 가능한 일본어 형태소 분석기를 제공하기 위함이다.",
+      "source": "4-2 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-78",
+      "title": "일본어(ja) 경로 재작성 패스(JoinNumeric·JoinKatakanaOov), SplitMode(A/B/C) 투영 및 외부 정적 사전 로더 규격",
+      "statement": "L3 MorphLatticeEngine 후처리로 최적 비터비 경로 위에서 반각·전각 아라비아 숫자와 한자 수사를 단일 수사 토큰으로 병합·정규화하는 JoinNumericPass(NumericParser 포함, enable_numeric_normalize 옵션 제공)와 문자 길이 3 이상의 연속 카타카나 미등록어를 단일 일반명사로 병합하는 JoinKatakanaOovPass를 구현한다. JapaneseOptions에 JapaneseSplitMode::{A, B, C} 별칭을 제공하고 SegmentationGranularity를 MorphemeSplit = A(단단위 최소 형태소, 기본값), CliticSplit = B(중단위 결합어), WordWithMorph = C(장단위 복합명사·고유명사 결합 유지, 조사·조동사·활용어미 등 기능어는 분리 유지)로 내장 하이브리드 사전과 외부 사전 양쪽에 일관되게 투영하며, 외부 대용량 일본어 사전은 BoundedResourceLoader 기반 StaticLatticeDictionary(MeCab·UniDic·Sudachi 호환 CSV/행렬 번들 및 사용자 어휘 추가 API)를 표준으로 지원한다.",
+      "basis": "수사·외래어 과분절을 결정론적 후처리로 억제하고 Sudachi 생태계의 A/B/C 다중 분절 단위를 크레이트 공통 SegmentationGranularity(DQ-8)와 직결하기 위함이다.",
+      "source": "4-2 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-79",
+      "title": "일본어(ja) L5 BlankOptions 통합, spaCy ja 어휘 속성·TAG_MAP 바인딩 및 한·일 통합 스트레스·골든 Parity 기준",
+      "statement": "BlankOptions에 japanese_options: Option<JapaneseOptions> 직접 장착 슬롯을 추가하고 무사전 빌드 기본 호출 시 조용한 단자어·공백 폴백 없이 SpacyError::Config를 반환하며 외부 파일 경로 주입 시 DocTokenizer::is_serializable() == false 계약을 강제한다. L5 SegmenterLanguageSpec::defaults에는 spaCy ja(MIT)의 writing_system(ltr, has_case=false, has_letters=false), STOP_WORDS, TAG_MAP(UniDic 계층 품사 및 JUMAN 품사에서 Pos UPOS·세분 tag로의 매핑), 한자 수사를 포함한 정밀 ja_like_num을 바인딩한다. Sudachi(Apache-2.0)·JUMAN(BSD-3-Clause)·spaCy(MIT) 공식 테스트와 클린룸 문장으로 구성된 tests/fixtures/parity/ja.jsonl(28건 이상)과 한국어(ko)·일본어(ja) 신조어·외래어·혼합 스크립트·단일 코드포인트 융합·max_lattice_edges_per_chunk 경계 초장문 보조 분할 스트레스 테스트 및 39개 언어군 전수 throughput 벤치마크 검증을 구축하여 Arc 4 전체를 완결한다.",
+      "basis": "순수 오프라인 Rust 테스트 환경에서 일본어 형태소 분절의 정확성과 한·일 아키타입 D 엔진의 극한 입력 안정성·결정론·처리량을 일괄 검증하기 위함이다.",
+      "source": "4-2 (2026-12-28)",
       "status": "active"
     }
   ]

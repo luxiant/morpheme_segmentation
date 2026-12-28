@@ -1054,3 +1054,171 @@ fn korean_colloquial_fusions_and_mixed_scripts_preserve_lossless_text_across_all
         }
     }
 }
+
+// DD:DQ-76 — Verify Japanese 3-stage monotonic Sudachi normalization, 50+ whitespace-creating NFKC codepoint guards, prolonged marks, and yomigana masking preserve lossless text.
+// DD:DQ-78 — Verify Japanese SplitMode::{A, B, C} (3-tier SegmentationGranularity) lossless UTF-8 projection without empty tokens.
+#[cfg(feature = "lang-ja")]
+#[test]
+fn japanese_nfkc_whitespace_guards_yomigana_and_split_modes_preserve_lossless_text() {
+    use spacy_segmenters::{BlankOptions, JapaneseOptions, JapaneseUserEntry, blank_with_options};
+
+    // Every single Unicode scalar whose compatibility decomposition starts with or introduces
+    // whitespace (`U+00A8 ¨`, `U+00AF ¯`, `U+00B4 ´`, `U+00B8 ¸`, `U+02D8`..`U+02DD`,
+    // `U+037A ͺ`, `U+0384`..`U+0385`, `U+1FBD`..`U+1FFE`, `U+2017 ‗`, `U+203E ‾`,
+    // `U+309B ゛`, `U+309C ゜`, `U+FBB2`..`U+FBC1`, `U+FDFA ﷺ`, `U+FDFB ﷻ`,
+    // `U+FE70`..`U+FE7E`, `U+FF3E ＾`, `U+FF40 ｀`, `U+FFE3 ￣`) must remain non-whitespace.
+    let ws_expanding_guard_sample = concat!(
+        "東京¨タワー¯近く´¸˘˙˚˛˜˝ͺ΄΅",
+        "᾽῾῀῁῍῎῏῝῞῟῭΅´῾‗‾゛゜",
+        "﮲﮳﮴﮵﮶﮷﮸﮹﮺﮻ﯼﯽﯾﯿ﯀﯁ﷺﷻ",
+        "ﹰﹱﹲﹴﹶﹷﹻﹼﹽﹾ＾｀￣完"
+    );
+
+    let custom_opts = JapaneseOptions::new().with_extra_entries([
+        JapaneseUserEntry::proper_noun("東京"),
+        JapaneseUserEntry::noun("タワー"),
+        JapaneseUserEntry::proper_noun("徳島"),
+        JapaneseUserEntry::noun("選挙"),
+        JapaneseUserEntry::noun("管理"),
+        JapaneseUserEntry::noun("委員"),
+        JapaneseUserEntry::noun("会"),
+    ]);
+
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  ㈱東京\u{3000}タワー… 徳島(とくしま)に行(い)く! 👨‍👩‍👧‍👦🦀\r\n\t徳島（とくしま） エーービ〜〜〜シ〰〰  ",
+        "選挙管理委員会と客室乗務員、二千二十六年四月100万円、アイウエオとァイウ。",
+        ws_expanding_guard_sample,
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        for ignore_yomi in [true, false] {
+            let nlp = blank_with_options(
+                "ja",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_register_extensions(true)
+                    .with_japanese_options(custom_opts.clone().with_ignore_yomigana(ignore_yomi)),
+            )
+            .unwrap();
+
+            for &input in &cases {
+                let doc = nlp.call(input).unwrap();
+                assert_eq!(doc.text(), input);
+                for tok in doc.iter() {
+                    assert!(!tok.text().is_empty());
+                }
+            }
+            let guard_doc = nlp.call(ws_expanding_guard_sample).unwrap();
+            assert!(
+                guard_doc.iter().all(|t| !t.is_space()),
+                "NFKC whitespace-expanding codepoints must never emit Pos::Space tokens"
+            );
+
+            #[cfg(feature = "bundled-dicts")]
+            {
+                let bundled_nlp = blank_with_options(
+                    "ja",
+                    BlankOptions::new()
+                        .with_granularity(gran)
+                        .with_register_extensions(true)
+                        .with_japanese_options(
+                            JapaneseOptions::new().with_ignore_yomigana(ignore_yomi),
+                        ),
+                )
+                .unwrap();
+                for &input in &cases {
+                    let doc = bundled_nlp.call(input).unwrap();
+                    assert_eq!(doc.text(), input);
+                    for tok in doc.iter() {
+                        assert!(!tok.text().is_empty());
+                    }
+                }
+                let bundled_guard = bundled_nlp.call(ws_expanding_guard_sample).unwrap();
+                assert!(bundled_guard.iter().all(|t| !t.is_space()));
+            }
+        }
+    }
+}
+
+// DD:DQ-69 — Stress-test deterministic oversized single-line splitting across max_lattice_edges_per_chunk on Korean and Japanese inputs.
+// DD:DQ-79 — Verify Korean (ko) and Japanese (ja) oversized multi-sentence single-line inputs preserve Doc::text() == input without panic or E031.
+#[cfg(all(
+    any(feature = "lang-ko", feature = "lang-ja"),
+    feature = "bundled-dicts"
+))]
+#[test]
+fn korean_and_japanese_oversized_single_line_stress_splits_deterministically_within_lattice_edge_bounds()
+ {
+    use spacy_segmenters::{BlankOptions, SegmenterLimits, blank_with_options};
+
+    // Tight lattice edge ceiling (`1024`) forces `split_oversized_line_ranges` to subdivide
+    // multi-kilobyte single-line inputs at deterministic sentence/clause boundaries without
+    // hitting `max_lattice_edges_per_chunk` or producing empty tokens.
+    let tight_limits = SegmenterLimits::new().with_max_lattice_edges_per_chunk(1024);
+
+    #[cfg(feature = "lang-ko")]
+    {
+        let ko_unit = "서울 타워 근처에 살고 있는 연구원들이 아름다운 강아지와 공원을 걸었다가 노래를 불러 입니닼ㅋㅋㅋㅋ! ";
+        let ko_oversized: String = std::iter::repeat_n(ko_unit, 80).collect();
+        assert!(ko_oversized.len() > 8_192 && !ko_oversized.contains('\n'));
+
+        for gran in [
+            SegmentationGranularity::MorphemeSplit,
+            SegmentationGranularity::CliticSplit,
+            SegmentationGranularity::WordWithMorph,
+        ] {
+            let ko_nlp = blank_with_options(
+                "ko",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_limits(tight_limits)
+                    .with_register_extensions(true),
+            )
+            .unwrap();
+            let doc1 = ko_nlp.call(&ko_oversized).unwrap();
+            let doc2 = ko_nlp.call(&ko_oversized).unwrap();
+            assert_eq!(doc1.text(), ko_oversized);
+            assert_eq!(doc1.len(), doc2.len());
+            for (t1, t2) in doc1.iter().zip(doc2.iter()) {
+                assert!(!t1.text().is_empty());
+                assert_eq!(t1.text(), t2.text());
+            }
+        }
+    }
+
+    #[cfg(feature = "lang-ja")]
+    {
+        let ja_unit = "東京タワーの近くに住んでいる選挙管理委員会の研究員が二千二十六年四月に100万円で徳島(とくしま)に行く電車に乗りました。";
+        let ja_oversized: String = std::iter::repeat_n(ja_unit, 80).collect();
+        assert!(ja_oversized.len() > 9_000 && !ja_oversized.contains('\n'));
+
+        for gran in [
+            SegmentationGranularity::MorphemeSplit,
+            SegmentationGranularity::CliticSplit,
+            SegmentationGranularity::WordWithMorph,
+        ] {
+            let ja_nlp = blank_with_options(
+                "ja",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_limits(tight_limits)
+                    .with_register_extensions(true),
+            )
+            .unwrap();
+            let doc1 = ja_nlp.call(&ja_oversized).unwrap();
+            let doc2 = ja_nlp.call(&ja_oversized).unwrap();
+            assert_eq!(doc1.text(), ja_oversized);
+            assert_eq!(doc1.len(), doc2.len());
+            for (t1, t2) in doc1.iter().zip(doc2.iter()) {
+                assert!(!t1.text().is_empty());
+                assert_eq!(t1.text(), t2.text());
+            }
+        }
+    }
+}

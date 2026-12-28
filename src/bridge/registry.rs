@@ -55,6 +55,8 @@ use crate::langs::c::th::{ThaiNewmmOptions, ThaiNewmmSegmenter};
 use crate::langs::c::vi::{VietnameseOptions, VietnameseSegmenter};
 #[cfg(feature = "lang-zh")]
 use crate::langs::c::zh::{ChineseJiebaOptions, ChineseJiebaSegmenter};
+#[cfg(feature = "lang-ja")]
+use crate::langs::d::ja::{JapaneseOptions, JapaneseSegmenter};
 #[cfg(feature = "lang-ko")]
 use crate::langs::d::ko::{KoreanOptions, KoreanSegmenter};
 use crate::langs::{
@@ -80,9 +82,11 @@ use crate::limits::SegmenterLimits;
 // DD:DQ-59 — Bind HebrewOptions and ArabicOptions direct injection slots and propagate external resource serializability.
 // DD:DQ-61 — Route all 10 active Archetype B languages (including tr, fi, hu) through SegmenterLanguageSpec and BlankOptions.
 // DD:DQ-66 — Bind TurkishOptions, FinnishOptions, and HungarianOptions direct injection slots and external .hfstol serializability.
-// DD:DQ-68 — Route active Korean (ko) under Archetype D while propagating O-4 Unimplemented on Japanese (ja).
-// DD:DQ-72 — Propagate is_serializable() == false when KoreanOptions references external mecab-ko or user lexicon files.
+// DD:DQ-68 — Route active Korean (ko) under Archetype D.
+// DD:DQ-72 — Propagate is_serializable() == false when KoreanOptions or JapaneseOptions references external dictionary or user lexicon files.
 // DD:DQ-73 — Bind Korean STOP_WORDS, WritingSystem, LIKE_NUM, and BlankOptions::korean_options direct injection.
+// DD:DQ-75 — Route active Japanese (ja) under Archetype D so all 40 ISO codes across 39 language groups are active.
+// DD:DQ-79 — Bind Japanese STOP_WORDS, WritingSystem, LIKE_NUM, and BlankOptions::japanese_options direct injection.
 
 /// Canonical `@tokenizers` factory identifier registered in [`RegistryHub`].
 pub const SEGMENTER_TOKENIZER_FACTORY: &str = "spacy_segmenters.SegmenterTokenizer.v1";
@@ -273,6 +277,9 @@ pub struct BlankOptions<'a> {
     /// Optional Korean (`ko`) `Open Korean Text` / external `mecab-ko` configuration and lexicon overrides.
     #[cfg(feature = "lang-ko")]
     pub korean_options: Option<KoreanOptions>,
+    /// Optional Japanese (`ja`) `JUMAN 7.0` + `Sudachi` / external static dictionary configuration and lexicon overrides.
+    #[cfg(feature = "lang-ja")]
+    pub japanese_options: Option<JapaneseOptions>,
     /// Optional caller-managed [`LanguageRegistry`].
     pub lang_registry: Option<&'a LanguageRegistry>,
     /// Optional caller-managed [`FactoryRegistry`] (defaults to `spacy-rules` built-in factories).
@@ -346,6 +353,10 @@ impl fmt::Debug for BlankOptions<'_> {
         #[cfg(feature = "lang-ko")]
         {
             s.field("korean_options", &self.korean_options);
+        }
+        #[cfg(feature = "lang-ja")]
+        {
+            s.field("japanese_options", &self.japanese_options);
         }
         s.field("lang_registry", &self.lang_registry)
             .field("factory_registry", &self.factory_registry)
@@ -497,6 +508,14 @@ impl<'a> BlankOptions<'a> {
         self.korean_options = Some(korean_options);
         self
     }
+
+    /// Configures Japanese (`ja`) `JUMAN 7.0` + `Sudachi` or external static dictionary options.
+    #[cfg(feature = "lang-ja")]
+    #[must_use]
+    pub fn with_japanese_options(mut self, japanese_options: JapaneseOptions) -> Self {
+        self.japanese_options = Some(japanese_options);
+        self
+    }
 }
 
 /// Creates a blank `spacy-resf` [`Language`] pipeline configured for `lang` with default [`BlankOptions`].
@@ -504,8 +523,7 @@ impl<'a> BlankOptions<'a> {
 /// # Errors
 ///
 /// - Returns [`SpacyError::Domain`] (`E048`) if `lang` is unknown or its Cargo `lang-*` feature is disabled.
-/// - Returns [`SpacyError::Unimplemented`] if `lang`'s Cargo feature is enabled while its language
-///   pack remains deferred.
+/// - Returns [`SpacyError::Config`] if `lang` is a dictionary-backed segmenter compiled without `bundled-dicts`.
 pub fn blank(lang: &str) -> Result<Language> {
     blank_with_options(lang, BlankOptions::default())
 }
@@ -520,7 +538,8 @@ pub fn blank(lang: &str) -> Result<Language> {
 ///
 /// - Returns [`SpacyError::Domain`] (`E048`) if `lang` is unregistered or disabled in Cargo features.
 /// - Returns [`SpacyError::Domain`] (`E958` / `E150`) on config or vocabulary language conflicts.
-/// - Returns [`SpacyError::Unimplemented`] when the target language pack is deferred.
+/// - Returns [`SpacyError::Config`] if a dictionary-backed segmenter lacks both `bundled-dicts` and
+///   an explicit custom or external lexicon override.
 pub fn blank_with_options(lang: &str, mut options: BlankOptions<'_>) -> Result<Language> {
     let canonical_target = resolve_lang_alias(lang);
     let owned_lang_reg = match options.lang_registry {
@@ -736,7 +755,8 @@ type DirectSegmenterTriple = (&'static str, Arc<dyn RawSegmenter>, bool);
     feature = "lang-tr",
     feature = "lang-fi",
     feature = "lang-hu",
-    feature = "lang-ko"
+    feature = "lang-ko",
+    feature = "lang-ja"
 ))]
 fn extract_custom_direct_segmenter(
     lang: &str,
@@ -919,6 +939,19 @@ fn extract_custom_direct_segmenter(
             out = Some(("ko", Arc::new(seg), serializable));
         }
     }
+    #[cfg(feature = "lang-ja")]
+    if let Some(ja_opts) = options.japanese_options.take() {
+        if canonical_target != "ja" {
+            return Err(SpacyError::InvalidInput(format!(
+                "BlankOptions::japanese_options is only valid for Japanese ('ja'), found '{lang}'"
+            )));
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !ja_opts.uses_external_resources();
+            let seg = JapaneseSegmenter::with_options(ja_opts)?;
+            out = Some(("ja", Arc::new(seg), serializable));
+        }
+    }
     Ok(out)
 }
 
@@ -935,7 +968,8 @@ fn extract_custom_direct_segmenter(
     feature = "lang-tr",
     feature = "lang-fi",
     feature = "lang-hu",
-    feature = "lang-ko"
+    feature = "lang-ko",
+    feature = "lang-ja"
 )))]
 const fn extract_custom_direct_segmenter(
     _lang: &str,

@@ -66,8 +66,12 @@ use spacy_segmenters::{
 // DD:DQ-68 — Confirm ko is active under Archetype D while only ja preserves SpacyError::Unimplemented { deferred_id: "O-4" }.
 // DD:DQ-69 — Validate atomic UTF-8 reverse projection, dual i64 lattice scorers, and multithreaded Korean DocBin determinism.
 // DD:DQ-70 — Validate Korean 3-tier SegmentationGranularity, Okt irregular predicate lemmas, and colloquial normalization.
-// DD:DQ-72 — Validate external mecab-ko static dictionary directory loading, left-space-penalty-factor switching, and is_serializable() == false.
+// DD:DQ-72 — Validate external mecab-ko and Japanese static dictionary directory loading, left-space-penalty-factor switching, and is_serializable() == false.
 // DD:DQ-73 — Validate Korean BlankOptions, STOP_WORDS (58), TAG_MAP (43 + OktPos), precision ko_like_num, and no-dict SpacyError::Config.
+// DD:DQ-75 — Confirm all 40 ISO catalog entries across all 39 language groups are implemented with zero O-1..O-4 Unimplemented errors.
+// DD:DQ-77 — Validate Japanese JUMAN 7.0 + Sudachi hybrid segmentation, katuyou lemmas, Rengo idioms, and onomatopoeia templates.
+// DD:DQ-78 — Validate Japanese SplitMode::{A, B, C}, JoinNumericPass, JoinKatakanaOovPass, and external Sudachi/UniDic CSV dictionary bundles.
+// DD:DQ-79 — Validate Japanese BlankOptions, STOP_WORDS (154), TAG_MAP (54) + TAG_ORTH_MAP + TAG_BIGRAM_MAP, precision ja_like_num, Sentencizer, Matcher, and multithreaded DocBin determinism.
 
 #[test]
 fn pipeline_integrates_sentencizer_matcher_docbin_and_explain() {
@@ -292,65 +296,42 @@ fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
         assert!(!err2.to_string().contains("DD:"));
     }
 
-    // Verify Korean (`ko`) is active while Japanese (`ja`) remains deferred under `O-4`.
-    let ko_entry = lookup_catalog_entry("ko").unwrap();
-    assert!(ko_entry.is_implemented);
-    assert_eq!(ko_entry.deferred_id, "O-4");
-
-    let ja_entry = lookup_catalog_entry("ja").unwrap();
-    assert!(!ja_entry.is_implemented);
-    assert_eq!(ja_entry.deferred_id, "O-4");
-    let ja_err = match ja_entry.instantiate_enabled() {
-        Ok(_) => panic!("expected deferred error for ja"),
-        Err(e) => e,
-    };
+    // Verify all 40 ISO codes across 39 language groups (including Korean `ko` and Japanese `ja`
+    // carrying historical `deferred_id = "O-4"`) are active with zero remaining unimplemented entries.
+    for iso in ["ko", "ja"] {
+        let entry = lookup_catalog_entry(iso).unwrap();
+        assert!(entry.is_implemented, "expected '{iso}' to be implemented");
+        assert_eq!(entry.deferred_id, "O-4");
+    }
     assert!(
-        matches!(ja_err, SpacyError::Unimplemented { deferred_id } if deferred_id == "O-4"),
-        "expected Unimplemented(O-4), got {ja_err:?}"
+        LANGUAGE_CATALOG.iter().all(|e| e.is_implemented),
+        "all 40 ISO codes across 39 language groups must have is_implemented == true"
     );
-    assert!(!ja_err.to_string().contains("DD:"));
 
     // Across the full 40-entry catalog:
+    // - Zero `SpacyError::Unimplemented` errors exist anywhere in the crate (`O-1`..`O-4` all closed).
     // - Disabled languages return Domain(E048).
-    // - Enabled and implemented languages construct a working Language pipeline via blank()
+    // - Enabled languages construct a working Language pipeline via blank()
     //   (or return explicit SpacyError::Config for Archetypes B/C/D when bundled-dicts is disabled).
-    // - Enabled and still-deferred languages return Unimplemented(deferred_id).
     for entry in LANGUAGE_CATALOG {
+        assert!(entry.is_implemented);
         if entry.is_feature_enabled {
             assert!(lang_reg.contains(entry.lang_code));
-            if entry.is_implemented {
-                if matches!(
-                    entry.archetype,
-                    EngineArchetype::ArchetypeB
-                        | EngineArchetype::ArchetypeC
-                        | EngineArchetype::ArchetypeD
-                ) && !cfg!(feature = "bundled-dicts")
-                {
-                    let blank_err = blank(entry.lang_code).unwrap_err();
-                    assert!(matches!(blank_err, SpacyError::Config(_)));
-                    assert!(!blank_err.to_string().contains("DD:"));
-                } else {
-                    let nlp = blank(entry.lang_code).unwrap();
-                    assert_eq!(nlp.lang(), entry.lang_code);
-                    let doc = nlp.call("Hello, world!").unwrap();
-                    assert_eq!(doc.text(), "Hello, world!");
-                }
-            } else {
+            if matches!(
+                entry.archetype,
+                EngineArchetype::ArchetypeB
+                    | EngineArchetype::ArchetypeC
+                    | EngineArchetype::ArchetypeD
+            ) && !cfg!(feature = "bundled-dicts")
+            {
                 let blank_err = blank(entry.lang_code).unwrap_err();
-                let raw_err = match create_raw_segmenter(entry.lang_code) {
-                    Ok(_) => panic!("expected error while {} is deferred", entry.lang_code),
-                    Err(e) => e,
-                };
+                assert!(matches!(blank_err, SpacyError::Config(_)));
                 assert!(!blank_err.to_string().contains("DD:"));
-                assert!(!raw_err.to_string().contains("DD:"));
-                assert!(matches!(
-                    blank_err,
-                    SpacyError::Unimplemented { deferred_id } if deferred_id == entry.deferred_id
-                ));
-                assert!(matches!(
-                    raw_err,
-                    SpacyError::Unimplemented { deferred_id } if deferred_id == entry.deferred_id
-                ));
+            } else {
+                let nlp = blank(entry.lang_code).unwrap();
+                assert_eq!(nlp.lang(), entry.lang_code);
+                let doc = nlp.call("Hello, world!").unwrap();
+                assert_eq!(doc.text(), "Hello, world!");
             }
         } else {
             assert!(!lang_reg.contains(entry.lang_code));
@@ -1344,13 +1325,16 @@ fn all_10_archetype_b_languages_eliminate_o3_unimplemented_errors() {
         }
     }
 
-    // Only Japanese (`ja` under `O-4`) remains unimplemented across the entire 40-entry catalog.
+    // Zero entries remain unimplemented across the entire 40-entry catalog (`O-1`..`O-4` all closed).
     let unimplemented: Vec<&str> = LANGUAGE_CATALOG
         .iter()
         .filter(|e| !e.is_implemented)
         .map(|e| e.lang_code)
         .collect();
-    assert_eq!(unimplemented, vec!["ja"]);
+    assert!(
+        unimplemented.is_empty(),
+        "expected zero unimplemented catalog entries across 40 ISO codes, found {unimplemented:?}"
+    );
 }
 
 #[cfg(feature = "lang-id")]
@@ -3079,4 +3063,319 @@ fn korean_pipeline_covers_granularities_tags_morphemes_stopwords_like_num_and_ex
     assert_eq!(spaced.get(2).unwrap().pos(), Pos::Verb);
     assert_eq!(spaced.get(2).unwrap().lemma_().unwrap().as_ref(), "알리");
     assert_eq!(spaced.get(3).unwrap().pos(), Pos::Punct);
+}
+
+#[test]
+fn all_40_catalog_iso_codes_across_39_language_groups_eliminate_all_unimplemented_errors() {
+    assert_eq!(LANGUAGE_CATALOG.len(), 40);
+    for entry in LANGUAGE_CATALOG {
+        assert!(
+            entry.is_implemented,
+            "catalog ISO '{}' ({}) must be active (`is_implemented == true`)",
+            entry.lang_code, entry.language_name
+        );
+        assert!(matches!(entry.deferred_id, "O-1" | "O-2" | "O-3" | "O-4"));
+
+        if entry.is_feature_enabled {
+            let res = blank(entry.lang_code);
+            assert!(
+                !matches!(res, Err(SpacyError::Unimplemented { .. })),
+                "enabled ISO '{}' returned SpacyError::Unimplemented",
+                entry.lang_code
+            );
+        } else {
+            let err = blank(entry.lang_code).unwrap_err();
+            assert_eq!(err.code(), Some("E048"));
+            assert!(!matches!(err, SpacyError::Unimplemented { .. }));
+        }
+    }
+}
+
+#[cfg(feature = "lang-ja")]
+#[test]
+fn japanese_pipeline_covers_split_modes_tags_morphemes_stopwords_like_num_and_external_csv_dir() {
+    use spacy_core::parts_of_speech::Pos;
+    use spacy_segmenters::{
+        JapaneseOptions, JapaneseSplitMode, JapaneseUserEntry, blank_with_options,
+    };
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        let err = blank("ja").unwrap_err();
+        assert!(matches!(err, SpacyError::Config(_)));
+        assert!(!err.to_string().contains("DD:"));
+    }
+
+    // Alias "jpn" -> "ja" with in-memory custom user entries (`is_serializable() == true`).
+    let mut custom_nlp = blank_with_options(
+        "jpn",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_japanese_options(JapaneseOptions::new().with_extra_entries([
+                JapaneseUserEntry::proper_noun("東京"),
+                JapaneseUserEntry::noun("タワー"),
+            ])),
+    )
+    .unwrap();
+    assert_eq!(custom_nlp.lang(), "ja");
+    assert!(custom_nlp.tokenizer().is_serializable());
+    assert!(custom_nlp.tokenizer().to_bytes(&[]).is_ok());
+
+    // Writing system (`ltr`, `has_case = false`, `has_letters = false`):
+    assert_eq!(custom_nlp.vocab().writing_system().direction, "ltr");
+    assert!(!custom_nlp.vocab().writing_system().has_case);
+    assert!(!custom_nlp.vocab().writing_system().has_letters);
+
+    // 154 unique Japanese STOP_WORDS + precision ja_like_num:
+    for sw in [
+        "あ", "ある", "これ", "する", "です", "ます", "の", "は", "一",
+    ] {
+        assert!(
+            custom_nlp.vocab().is_stop_word(sw).unwrap(),
+            "expected '{sw}' in Japanese STOP_WORDS"
+        );
+    }
+    assert!(!custom_nlp.vocab().is_stop_word("東京").unwrap());
+
+    for num_tok in [
+        "0",
+        "100",
+        "1,000",
+        "１，２３４．５",
+        "1/2",
+        "二千二十六",
+        "百二十三万",
+        "一億五千万",
+        "零",
+        "〇",
+    ] {
+        assert!(
+            custom_nlp.vocab().get_str(num_tok).unwrap().like_num(),
+            "expected like_num == true for {num_tok:?}"
+        );
+    }
+    for non_num in ["100円", "二千二十六年", "東京", "一つ"] {
+        assert!(
+            !custom_nlp.vocab().get_str(non_num).unwrap().like_num(),
+            "expected like_num == false for {non_num:?}"
+        );
+    }
+
+    custom_nlp
+        .add_pipe("sentencizer", AddPipeOptions::default())
+        .unwrap();
+    let custom_doc = custom_nlp.call("東京タワー。東京！東京？").unwrap();
+    assert_eq!(custom_doc.text(), "東京タワー。東京！東京？");
+    assert_eq!(custom_doc.sents().unwrap().len(), 3);
+
+    #[cfg(feature = "bundled-dicts")]
+    {
+        let mut ja_nlp =
+            blank_with_options("ja", BlankOptions::new().with_register_extensions(true)).unwrap();
+        ja_nlp
+            .add_pipe("sentencizer", AddPipeOptions::default())
+            .unwrap();
+
+        let sample = "東京タワーの近くに住んでいます。徳島(とくしま)に行く！一緒に勉強しますか？";
+        let doc = ja_nlp.call(sample).unwrap();
+        assert_eq!(doc.text(), sample);
+        assert_eq!(doc.sents().unwrap().len(), 3);
+
+        assert_eq!(doc.get(0).unwrap().text(), "東京");
+        assert_eq!(
+            doc.get(0).unwrap().tag_().unwrap().as_ref(),
+            "名詞-固有名詞-地名-一般"
+        );
+        assert_eq!(doc.get(0).unwrap().pos(), Pos::Propn);
+        assert_eq!(doc.get(5).unwrap().text(), "住ん");
+        assert_eq!(doc.get(5).unwrap().lemma_().unwrap().as_ref(), "住む");
+        assert_eq!(doc.get(5).unwrap().pos(), Pos::Verb);
+        assert_eq!(doc.get(10).unwrap().text(), "徳島(とくしま)");
+        assert_eq!(doc.get(10).unwrap().norm_().unwrap().as_ref(), "徳島");
+        assert_eq!(doc.get(10).unwrap().lemma_().unwrap().as_ref(), "徳島");
+
+        // TAG_BIGRAM_MAP verification: `勉強` (`名詞-普通名詞-サ変可能`) + `し` (`動詞-非自立可能`) -> `VERB` + `AUX`!
+        let study_idx = doc
+            .iter()
+            .position(|t| t.text() == "勉強")
+            .expect("expected 勉強 token");
+        assert_eq!(doc.get(study_idx).unwrap().pos(), Pos::Verb);
+        assert_eq!(doc.get(study_idx + 1).unwrap().pos(), Pos::Aux);
+
+        for tok in doc.iter() {
+            if !tok.is_space() {
+                let recs = get_token_morphemes(tok).unwrap();
+                assert!(!recs.is_empty());
+                for r in &recs {
+                    assert_eq!(&doc.text()[r.byte_span.clone()], r.surface);
+                }
+            }
+        }
+
+        // SplitMode::B (`CliticSplit`) and SplitMode::C (`WordWithMorph`) with `Token._.morphemes`:
+        let b_nlp = blank_with_options(
+            "ja",
+            BlankOptions::new()
+                .with_register_extensions(true)
+                .with_japanese_options(
+                    JapaneseOptions::new().with_split_mode(JapaneseSplitMode::B),
+                ),
+        )
+        .unwrap();
+        let b_doc = b_nlp.call("選挙管理委員会に行く。").unwrap();
+        let b_toks: Vec<&str> = b_doc.iter().map(|t| t.text()).collect();
+        assert_eq!(b_toks, vec!["選挙", "管理", "委員会", "に", "行く", "。"]);
+        assert_eq!(get_token_morphemes(b_doc.get(2).unwrap()).unwrap().len(), 2);
+
+        let c_nlp = blank_with_options(
+            "ja",
+            BlankOptions::new()
+                .with_register_extensions(true)
+                .with_japanese_options(
+                    JapaneseOptions::new().with_split_mode(JapaneseSplitMode::C),
+                ),
+        )
+        .unwrap();
+        let c_doc = c_nlp.call("選挙管理委員会に行く。").unwrap();
+        let c_toks: Vec<&str> = c_doc.iter().map(|t| t.text()).collect();
+        assert_eq!(c_toks, vec!["選挙管理委員会", "に", "行く", "。"]);
+        assert_eq!(get_token_morphemes(c_doc.get(0).unwrap()).unwrap().len(), 4);
+
+        let mut matcher = Matcher::new(Arc::clone(ja_nlp.vocab()));
+        matcher
+            .add(
+                "LIVE_NEAR",
+                vec![vec![
+                    TokenPattern::new().with_lemma("住む"),
+                    TokenPattern::new().with_orth("で"),
+                ]],
+            )
+            .unwrap();
+        assert_eq!(matcher.call(&doc).unwrap().len(), 1);
+
+        // Multi-threaded `Send + Sync` DocBin determinism:
+        let shared = Arc::new(ja_nlp);
+        let baseline = {
+            let mut bin = DocBin::new();
+            bin.add(&shared.call(sample).unwrap()).unwrap();
+            bin.to_bytes().unwrap()
+        };
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let c = Arc::clone(&shared);
+            handles.push(thread::spawn(move || {
+                let d = c.call(sample).unwrap();
+                let mut bin = DocBin::new();
+                bin.add(&d).unwrap();
+                bin.to_bytes().unwrap()
+            }));
+        }
+        for h in handles {
+            assert_eq!(h.join().unwrap(), baseline);
+        }
+    }
+
+    // Synthetic external Sudachi-format CSV dictionary bundle (`Split_A` / `Split_B` columns)
+    // verifying `SplitMode::A/B/C` switching and `is_serializable() == false`:
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "spacy_seg_sudachi_ja_{}_{}",
+        std::process::id(),
+        stamp
+    ));
+    fs::create_dir_all(&tmp_dir).unwrap();
+    fs::write(
+        tmp_dir.join("char.def"),
+        "DEFAULT 0 1 0\nSPACE 0 1 0\nKANJI 0 0 2\nHIRAGANA 0 1 2\n0x0020 SPACE\n0x3041..0x309F HIRAGANA\n0x4E00..0x9FFF KANJI\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp_dir.join("unk.def"),
+        "DEFAULT,0,0,5000,補助記号,一般,*,*,*,*\nSPACE,0,0,5000,空白,*,*,*,*,*\nKANJI,1,1,6000,名詞,普通名詞,一般,*,*,*\nHIRAGANA,1,1,6000,名詞,普通名詞,一般,*,*,*\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp_dir.join("matrix.def"),
+        "3 3\n0 0 0\n0 1 0\n0 2 0\n1 0 0\n1 1 100\n1 2 50\n2 0 0\n2 1 100\n2 2 100\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp_dir.join("lex.csv"),
+        concat!(
+            "Surface,Left_ID,Right_ID,Cost,Headword,POS1,POS2,POS3,POS4,POS5,POS6,Normalized_Form,Dictionary_Form,Split_A,Split_B\n",
+            "選挙,-1,-1,3000,選挙,名詞,普通名詞,サ変可能,*,*,*,選挙,選挙,*,*\n",
+            "管理,-1,-1,3000,管理,名詞,普通名詞,サ変可能,*,*,*,管理,管理,*,*\n",
+            "委員,-1,-1,3000,委員,名詞,普通名詞,一般,*,*,*,委員,委員,*,*\n",
+            "会,-1,-1,3000,会,名詞,普通名詞,一般,*,*,*,会,会,*,*\n",
+            "委員会,-1,-1,2800,委員会,名詞,普通名詞,一般,*,*,*,委員会,委員会,2/3,*\n",
+            "選挙管理委員会,1,1,2000,選挙管理委員会,名詞,固有名詞,一般,*,*,*,選挙管理委員会,選挙管理委員会,0/1/2/3,0/1/4\n",
+            "です,2,2,1000,です,助動詞,*,*,*,助動詞-デス,終止形-一般,です,です,*,*\n",
+        ),
+    )
+    .unwrap();
+
+    let ext_a = blank_with_options(
+        "ja",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_japanese_options(
+                JapaneseOptions::new()
+                    .with_split_mode(JapaneseSplitMode::A)
+                    .with_external_mecab_dic_dir(&tmp_dir),
+            ),
+    )
+    .unwrap();
+    let ext_b = blank_with_options(
+        "ja",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_japanese_options(
+                JapaneseOptions::new()
+                    .with_split_mode(JapaneseSplitMode::B)
+                    .with_external_mecab_dic_dir(&tmp_dir),
+            ),
+    )
+    .unwrap();
+    let ext_c = blank_with_options(
+        "ja",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_japanese_options(
+                JapaneseOptions::new()
+                    .with_split_mode(JapaneseSplitMode::C)
+                    .with_external_mecab_dic_dir(&tmp_dir),
+            ),
+    )
+    .unwrap();
+    let _ = fs::remove_dir_all(&tmp_dir);
+
+    assert!(!ext_a.tokenizer().is_serializable());
+    assert!(matches!(
+        ext_a.tokenizer().to_bytes(&[]),
+        Err(SpacyError::Serialization { .. })
+    ));
+
+    let da = ext_a.call("選挙管理委員会です").unwrap();
+    let db = ext_b.call("選挙管理委員会です").unwrap();
+    let dc = ext_c.call("選挙管理委員会です").unwrap();
+    assert_eq!(
+        da.iter().map(|t| t.text()).collect::<Vec<_>>(),
+        vec!["選挙", "管理", "委員", "会", "です"]
+    );
+    assert_eq!(
+        db.iter().map(|t| t.text()).collect::<Vec<_>>(),
+        vec!["選挙", "管理", "委員会", "です"]
+    );
+    assert_eq!(
+        dc.iter().map(|t| t.text()).collect::<Vec<_>>(),
+        vec!["選挙管理委員会", "です"]
+    );
+    assert_eq!(dc.get(0).unwrap().pos(), Pos::Propn);
+    assert_eq!(dc.get(1).unwrap().pos(), Pos::Aux);
+    assert_eq!(get_token_morphemes(dc.get(0).unwrap()).unwrap().len(), 4);
 }

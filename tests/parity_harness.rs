@@ -39,6 +39,8 @@ use spacy_segmenters::SegmenterDocTokenizer;
 // DD:DQ-66 — Verify simultaneous expected_tokens, expected_spaces, expected_lemmas, Sentencizer, and DocBin round-trips across tr, fi, and hu.
 // DD:DQ-70 — Verify Korean ("ko") blank pipeline default MorphemeSplit segmentation, irregular predicate lemmas, and colloquial norms.
 // DD:DQ-73 — Verify >= 28 Korean offline golden JSONL parity fixtures, Sentencizer, and DocBin round-trips.
+// DD:DQ-77 — Verify Japanese ("ja") blank pipeline default MorphemeSplit (SplitMode::A) hybrid JUMAN 7.0 + Sudachi segmentation and katuyou lemmas.
+// DD:DQ-79 — Verify >= 28 Japanese offline golden JSONL parity fixtures, Sentencizer, and DocBin round-trips, completing all 40 ISO parity suites.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParityFixture {
@@ -570,4 +572,10 @@ fn parity_hu_matches_wiktionary_spacy_clitic_fixtures() {
 #[test]
 fn parity_ko_matches_okt_spacy_morpheme_fixtures() {
     run_language_parity_suite_with_upstream("ko", 28, "okt-2.3.1-spacy-3.8.21-morpheme-v1");
+}
+
+#[cfg(all(feature = "lang-ja", feature = "bundled-dicts"))]
+#[test]
+fn parity_ja_matches_juman_sudachi_spacy_morpheme_fixtures() {
+    run_language_parity_suite_with_upstream("ja", 28, "juman-7.0-sudachi-spacy-3.8.21-morpheme-v1");
 }
