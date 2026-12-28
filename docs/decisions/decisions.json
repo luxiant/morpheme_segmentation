@@ -481,6 +481,54 @@
       "basis": "3-2 STOP-0·STOP-1·STOP-2에서 실측한 통합 Camel Morph MSA v1.0 DB와 히브리어 Wiktionary 표제어·굴절형 분포, 코어 어휘 우선 조회 경계, spaCy v3.8.21 예외 충돌 제거 규칙이 내장 리소스 및 코드와 1:1로 일치하도록 고정하기 위함이다.",
       "source": "3-2 (2026-12-28)",
       "status": "active"
+    },
+    {
+      "id": "DQ-61",
+      "title": "아키타입 B 9개 언어군(10개 ISO 피처) 전수 활성화 완결 및 이연 O-3 소비 종료",
+      "statement": "Arc 3의 마지막 페이즈인 3-3에서 L2 순수 Rust .hfstol 바이너리 FstRuntime 확장, L3 서브엔진 B3 MorphotacticFstEngine, 그리고 우랄·튀르크 교착어 3개 언어(튀르키예어 tr, 핀란드어 fi, 헝가리어 hu) 분절기를 구현하여 아키타입 B 대상 9개 언어군(10개 ISO 코드: id, ms, tl, fa, ur, he, ar, tr, fi, hu) 전수를 활성화하고 크레이트 누적 활성 범위를 37개 언어군(38개 ISO 코드)으로 확장한다. 이에 따라 결정 원장의 이연 항목 O-3 상태를 발화에서 닫힘(close_reason: \"소비\")으로 전환하고 아키타입 B 생성자와 라우터에 남아 있던 SpacyError::Unimplemented { deferred_id: \"O-3\" } 분기를 모두 제거하며, 후속 Arc 4 대상인 아키타입 D(O-4: ko, ja)만 기존 살아 있음 상태와 미구현 에러 반환을 유지한다.",
+      "basis": "오스트로네시아어·페르시아/우르두어·셈어군에 이어 우랄·튀르크 교착어 3종과 외부 .hfstol 런타임까지 아키타입 B 전체 범위를 완결하여 호출자가 O-3 미구현 오류 없이 10개 ISO 피처 전수를 일관된 파이프라인으로 사용할 수 있게 하기 위함이다.",
+      "source": "3-3 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-62",
+      "title": "L2 순수 Rust .hfstol 바이너리 FstRuntime(FlagDiacriticOperation·i64 가중치) 및 L3 MorphotacticFstEngine 규격",
+      "statement": "Omorfi(GPL-3.0) 및 emMorph(GPL-3.0)의 코드를 참조·복사하지 않고 공개된 HFST Optimized-Lookup 런타임 바이너리 명세(HFST\\0 헤더, TransducerHeader, @P/R/U/D/C/N.FEAT.VAL@ 6종 Flag Diacritic 연산을 포함한 TransducerAlphabet, 중첩 압축 IndexTable, 무가중 및 가중 TransitionTable)에 기반하여 L2 src/lexicon/fst.rs의 FstRuntime에 순수 안전 Rust(#![deny(unsafe_code)]) 스트리밍 .hfstol 로더와 실행기를 추가한다(기존 FstRuntime 공개 API 하위 호환 보존). BoundedResourceLoader 바이트·심볼·상태·전이 상한을 강제하고, f32 가중치는 적재 시점에 고정소수점 i64 정수로 양자화하며(F-2, F-4), 호출 로컬 Flag Diacritic 레지스터 슬라이스와 상태 방문 상한(SegmenterLimits::max_lattice_edges_per_chunk)으로 Send + Sync 무잠금 유계 실행을 보장한다. L3 src/engines/affix_fst.rs에는 내장 어근 트라이+형태음운 접미 연쇄 분석기와 선택적 외부 .hfstol FstRuntime 어댑터(Omorfi [WORD_ID=...]/[UPOS=...], emMorph lemma[/Pos], TRmorph 분석 태그 파서 포함)를 통합하는 MorphotacticFstEngine을 구현한다.",
+      "basis": "C/C++ HFST 바인딩이나 GPL 코드 오염 없이 표준 .hfstol 트랜스듀서를 안전하고 결정론적으로 실행하면서 내장 규칙 분석기와 동일한 AnalyzedWord 투영 파이프라인으로 통합하기 위함이다.",
+      "source": "3-3 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-63",
+      "title": "튀르키예어(tr) Zemberek-NLP(Apache-2.0) 규칙 형태배열·어근 사전 이식 및 아포스트로피 굴절 경계 규격",
+      "statement": "튀르키예어(tr)는 Zemberek-NLP v0.20(Apache-2.0)에서 통계 모호성 해소기(model_15k_v25.bin), 퍼셉트론 정규화기, 신경망 파서·NER을 영구 배제하고(F-2), 터키어 고유 대소문자 변환(İ <-> i, I <-> ı), RootAttribute 비트플래그(Voicing, NoVoicing, InverseHarmony, Doubling, LastVowelDrop, ProgressiveVowelDrop, Aorist_I/A 등)가 패킹된 어근 사전(master-dictionary.dict·abbreviations.dict·proper.dict 등 정제본, 비압축 1.8 MB 이하 resources/tr_words.zlib, Apache-2.0), 그리고 모음조화·자음연화/경음화 복원을 수행하는 명사·동사·대명사·수사 교착 접미사 슬롯 상태기계를 순수 Rust TurkishSegmenter(TurkishOptions)로 구현한다(TRmorph MIT 테스트 교차 검증 포함). 기본 CliticSplit 입도에서는 UD_Turkish-BOUN 및 spaCy spacy/lang/tr(MIT) 관례에 따라 일반 교착 어미와 고유명사·숫자·약어 아포스트로피 굴절형(İstanbul'dan, 2026'da, A.B.D.'de)을 모두 단일 토큰으로 유지하며 lemma와 sub_morphemes를 기록하고(split_apostrophe_case: false 기본값, 토글 시 분리; MorphemeSplit에서는 어근과 연속 교착 접미사 슬롯 분할), 외부 .dict/.hfstol 로더와 spaCy tr의 STOP_WORDS·tr_like_num(서수 접미사 포함)·약어 예외를 바인딩한다.",
+      "basis": "Apache-2.0 정본 어근 속성과 형태음운 규칙만으로 튀르키예어 교착 굴절의 정확한 원형 복원(lemma)과 표준 토큰 경계를 달성하기 위함이다.",
+      "source": "3-3 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-64",
+      "title": "핀란드어(fi) Omorfi(GPL-3.0) 격리, Kotus 2024(CC BY 4.0) 굴절 사전 및 클린룸 자음교체·후접어 분절기 규격",
+      "statement": "핀란드어(fi)는 Omorfi(전량 GPL-3.0)의 코드와 사전 열람·내장을 영구 배제하고(F-1, DQ-48), 핀란드 국립언어연구소 Kotus Nykysuomen sanalista 2024(nykysuomensanalista2024.txt, CC BY 4.0)에서 표제어와 공식 굴절·자음교체 등급 번호를 추출해 비압축 1.8 MB 이하로 정제·압축한 resources/fi_words.zlib로 기본 내장하며 NOTICE·README.md에 CC BY 4.0 귀속을 명시한다. 클린룸 FinnishSegmenter(FinnishOptions)는 전설/후설 모음조화, Kotus 정량·정성 자음교체(kk/k, pp/p, tt/t, nt/nn, nk/ng, lt/ll, rt/rr, mp/mm, t/d, k/∅/v), 명사 15격·복수·소유 접미사 및 동사 인칭·시제 어미 박리, 유계 2단 복합어 어근 분해를 수행한다. 기본 CliticSplit 입도에서는 격·소유 어미(talossani)는 어간에 유지하되 spaCy spacy/lang/fi(MIT)의 접속사+부정동사 축약(ettei -> ett[NORM=\"että\"] + ei 등)과 어간이 검증된 후접 불변화사(-kin, -kaan/-kään, -ko/-kö, -han/-hän, -pa/-pä, -s)를 분할하며(split_enclitic_particles: true 기본값, 토글 제공), 외부 .hfstol 로더와 spaCy fi의 STOP_WORDS·fi_like_num·약어 예외를 바인딩한다.",
+      "basis": "GPL 오염 없이 공식 CC BY 4.0 현대 핀란드어 어휘·굴절 등급과 클린룸 자음교체 규칙으로 격변화 원형 복원, 복합어 분석, 후접 불변화사 분절을 제공하기 위함이다.",
+      "source": "3-3 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-65",
+      "title": "헝가리어(hu) emMorph(GPL/CC BY-NC-SA) 격리, Wiktionary(CC BY-SA 4.0) 사전 및 클린룸 모음조화·-e 접어 분절기 규격",
+      "statement": "헝가리어(hu)는 emMorph(코드 GPL-3.0 및 어휘 DB CC BY-NC-SA 4.0 비상업 제한)의 코드·데이터 열람과 내장을 영구 배제하고(F-1, DQ-48), Wiktionary(kaikki.org-dictionary-Hungarian.jsonl, CC BY-SA 4.0)에서 비어근 품사·다어절을 제외한 단일어 표제어를 비압축 1.8 MB 이하로 스트리밍 정제·압축하여 resources/hu_words.zlib로 기본 내장하며 NOTICE·README.md에 CC BY-SA 4.0 귀속을 명시한다. 클린룸 HungarianSegmenter(HungarianOptions)는 3원 모음조화(후설 / 전설 비원순 / 전설 원순), 어말 단모음 장음화 복원(a -> á, e -> é: alma <-> almával), 이중자음(sz, zs, cs, gy, ly, ny, ty)을 반영한 -val/-vel·-vá/-vé 자음 동화 복원(kézzel -> kéz), 복수·소유·18격 명사 접미사 및 동사 활용 박리를 수행한다. 기본 CliticSplit 입도에서는 일반 격·소유 어미(almával)와 하이픈 결합 숫자·약어 격어미(2026-ban)는 단일 토큰으로 유지하고 spaCy spacy/lang/hu(MIT)와 일치하게 하이픈 결합 의문 후접 불변화사 -e(tudod-e -> tudod + -e)만 분할하며(split_interrogative_clitic: true 기본값, 토글 제공), 외부 .hfstol 로더와 spaCy hu의 STOP_WORDS·약어/온도(°C) 예외 및 표준 헝가리어 기수·서수 기반 클린룸 hu_like_num을 바인딩한다.",
+      "basis": "GPL 및 비상업 제한 자산을 완전히 격리하면서도 헝가리어 18격·자음동화·장음화 어근 복원과 표준 의문 접어 분절 및 수사 판정 일관성을 확보하기 위함이다.",
+      "source": "3-3 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-66",
+      "title": "아키타입 B(3-3) L5 BlankOptions 통합, 합성 .hfstol 검증 및 10개 ISO 피처 전수 오프라인 골든 Parity 기준",
+      "statement": "L5 브리지(SegmenterLanguageSpec::defaults, register_segmenter_languages, blank, blank_with_options)는 활성화된 우랄·튀르크 3개 언어(tr, fi, hu)를 SegmenterDocTokenizer 파이프라인에 연결하여 STOP_WORDS와 like_num을 바인딩하고, BlankOptions에 언어별 옵션 슬롯(turkish_options, finnish_options, hungarian_options) 직접 장착 경로를 제공한다. bundled-dicts 비활성 빌드에서 커스텀·외부 사전을 주입하지 않고 tr, fi, hu 분절기를 초기화하면 명시적 SpacyError::Config를 반환하며 외부 사전·.hfstol 파일 주입 인스턴스는 is_serializable() == false를 반환한다. GPL 바이너리를 저장소에 커밋하지 않고 순수 Rust 테스트 빌더로 생성한 합성 .hfstol 트랜스듀서로 무가중·가중(i64 양자화)·FlagDiacritic 6종 연산·방문 상한·외부 어댑터를 검증하며, 오프라인 골든 Parity 픽스처(tests/fixtures/parity/{tr,fi,hu}.jsonl, 각 25건 이상, Apache-2.0·MIT 테스트 및 클린룸 문장만 사용)로 기본 CliticSplit 기준 expected_tokens·expected_spaces·expected_lemmas 3종 동시 일치, 3단 입도 전환 시 Doc::text() == input 무손실 복원, 아키타입 B 10개 ISO 코드 전수의 O-3 미구현 에러 완전 소거를 통합 검증한다.",
+      "basis": "저장소에 카피레프트 바이너리 픽스처를 반입하지 않고도 .hfstol 런타임과 아키타입 B 9개 언어군(10개 ISO 코드) 전체 파이프라인의 결정론적 완결성을 오프라인으로 검증하기 위함이다.",
+      "source": "3-3 (2026-12-28)",
+      "status": "active"
     }
   ]
 }

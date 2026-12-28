@@ -1,5 +1,6 @@
 //! Archetype B line-level scanner, 3-tier granularity byte projector, bounded affix-stripping
-//! state machine, monotonic RTL normalization builders, and Semitic clitic compatibility contracts.
+//! state machine, monotonic RTL normalization builders, Semitic clitic compatibility contracts,
+//! and morphotactic suffix-slot / external `.hfstol` FST integration.
 //!
 //! Provides shared `Send + Sync` Layer 3 infrastructure for the 9 Archetype B agglutinative,
 //! clitic, and FST language families (`id`/`ms`, `tl`, `fa`, `ur`, `he`, `ar`, `tr`, `fi`, `hu`)
@@ -40,7 +41,8 @@ use crate::span::{RawMorphemeSpan, RawSubMorpheme, validate_monotonic_spans};
 // DD:DQ-56 — Implement 3-trie TableAB/BC/AC CliticCompatibilityEngine, 64-candidate i64 ranker, and BAMA/.db loaders.
 // DD:DQ-57 — Preserve word-internal Hebrew Gershayim and internal/trailing Unicode Geresh without breaking quote tokens.
 // DD:DQ-58 — Support UD_Arabic-PADT definite-article attachment toggles and fused Lam-Alef norm composition.
-// DD:O-3 — Establish AffixRuleMachine and CliticCompatibilityEngine contracts for Archetype B.
+// DD:DQ-62 — Implement Sub-Engine B3 MorphotacticFstEngine uniting root-trie morphotactics and external .hfstol adapters.
+// DD:O-3 — Establish AffixRuleMachine, CliticCompatibilityEngine, and MorphotacticFstEngine contracts for Archetype B.
 
 /// Default maximum sequential affix-stripping depth per word in [`AffixRuleMachine`] (`6`).
 pub const DEFAULT_MAX_AFFIX_STRIP_DEPTH: usize = 6;
@@ -58,6 +60,7 @@ const _: fn() = || {
     assert_send_sync::<AffixRuleMachine>();
     assert_send_sync::<RtlCharNormalizer>();
     assert_send_sync::<CliticCompatibilityEngine>();
+    assert_send_sync::<MorphotacticFstEngine>();
 };
 
 // ---------------------------------------------------------------------------
@@ -4401,6 +4404,1316 @@ fn extract_db_feat<'a>(feat_str: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
+// ---------------------------------------------------------------------------
+// Sub-Engine B3: MorphotacticFstEngine & External .hfstol Output Adapters
+// ---------------------------------------------------------------------------
+
+/// Morphological analysis string format emitted by an external `.hfstol` transducer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FstAnalysisFormat {
+    /// Omorfi-style bracketed feature-value tags (for example
+    /// `"[WORD_ID=talo][UPOS=NOUN][NUM=SG][CASE=INE][CLIT=KIN]"`).
+    OmorfiBracketed,
+    /// emMorph-style bracketed tags (for example `"alma[/N][Ins]"` or `"vas[/N]+út[/N][Nom]"`).
+    EmMorphBracketed,
+    /// TRmorph-style angle-bracketed tags (for example `"ev<N><pl><loc>"`).
+    TrMorphTagged,
+    /// Plus-separated morphological tags (for example `"ev+NOUN+PL+LOC"`).
+    PlusSeparated,
+}
+
+impl FstAnalysisFormat {
+    /// Infers the [`FstAnalysisFormat`] of a raw transducer analysis string by its delimiters.
+    #[must_use]
+    pub fn detect(raw: &str) -> Self {
+        let trimmed = raw.trim();
+        if trimmed.starts_with("[WORD_ID=")
+            || trimmed.contains("][UPOS=")
+            || trimmed.contains("][POS=")
+        {
+            Self::OmorfiBracketed
+        } else if trimmed.contains("[/") {
+            Self::EmMorphBracketed
+        } else if trimmed.contains('<') && trimmed.ends_with('>') {
+            Self::TrMorphTagged
+        } else {
+            Self::PlusSeparated
+        }
+    }
+}
+
+/// Structured lemma, part-of-speech, feature map, and morpheme tags decoded from an external FST
+/// output string via [`parse_fst_analysis`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedFstAnalysis {
+    /// Reconstructed dictionary lemma (`WORD_ID` or leading stem).
+    pub lemma: Box<str>,
+    /// Optional Universal Dependencies coarse part-of-speech tag.
+    pub upos: Option<Pos>,
+    /// Deterministically sorted morphological feature `key=value` pairs.
+    pub feats: BTreeMap<Box<str>, Box<str>>,
+    /// Ordered raw morphological tags following the stem.
+    pub morpheme_tags: Vec<Box<str>>,
+    /// Optional trailing clitic tag when marked by the transducer (for example `"KIN"`, `"-e"`).
+    pub clitic_tag: Option<Box<str>>,
+    /// Fixed-point `i64` weight associated with this transduction path.
+    pub weight: i64,
+}
+
+/// Parses a raw external `.hfstol` analysis output string according to `format`.
+///
+/// Returns `None` if `raw` is empty or fails to yield a non-empty base `lemma`.
+#[must_use]
+pub fn parse_fst_analysis(
+    raw: &str,
+    format: FstAnalysisFormat,
+    weight: i64,
+) -> Option<ParsedFstAnalysis> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    match format {
+        FstAnalysisFormat::OmorfiBracketed => parse_omorfi_bracketed(trimmed, weight),
+        FstAnalysisFormat::EmMorphBracketed => parse_emmorph_bracketed(trimmed, weight),
+        FstAnalysisFormat::TrMorphTagged => parse_trmorph_tagged(trimmed, weight),
+        FstAnalysisFormat::PlusSeparated => parse_plus_separated(trimmed, weight),
+    }
+}
+
+fn parse_omorfi_bracketed(raw: &str, weight: i64) -> Option<ParsedFstAnalysis> {
+    let mut lemma = String::new();
+    let mut upos = None;
+    let mut feats: BTreeMap<Box<str>, Box<str>> = BTreeMap::new();
+    let mut morpheme_tags: Vec<Box<str>> = Vec::new();
+    let mut clitic_tag: Option<Box<str>> = None;
+
+    let mut rest = raw;
+    while let Some(open) = rest.find('[') {
+        let after_open = &rest[open + 1..];
+        let close = after_open.find(']')?;
+        let token = &after_open[..close];
+        rest = &after_open[close + 1..];
+
+        if let Some((k, v)) = token.split_once('=') {
+            let key = k.trim();
+            let val = v.trim();
+            match key {
+                "WORD_ID" if !val.is_empty() => {
+                    lemma.push_str(val);
+                }
+                "UPOS" | "POS" => {
+                    if let Some(mapped) = map_fst_coarse_pos_tag(val) {
+                        // Head of a Finnish compound is its final constituent.
+                        upos = Some(mapped);
+                    }
+                }
+                "NUM" | "NUMBER" => {
+                    if let Some(num_val) = map_number_value(val) {
+                        feats.insert(Box::from("Number"), Box::from(num_val));
+                    }
+                    morpheme_tags.push(Box::from(token));
+                }
+                "CASE" => {
+                    if let Some(case_val) = map_case_value(val) {
+                        feats.insert(Box::from("Case"), Box::from(case_val));
+                    }
+                    morpheme_tags.push(Box::from(token));
+                }
+                "TENSE" => {
+                    if let Some(t_val) = map_tense_value(val) {
+                        feats.insert(Box::from("Tense"), Box::from(t_val));
+                    }
+                    morpheme_tags.push(Box::from(token));
+                }
+                "VOICE" => {
+                    let v_norm = match val.to_ascii_uppercase().as_str() {
+                        "ACT" | "ACTIVE" => Some("Act"),
+                        "PSS" | "PASS" | "PASSIVE" => Some("Pass"),
+                        _ => None,
+                    };
+                    if let Some(vn) = v_norm {
+                        feats.insert(Box::from("Voice"), Box::from(vn));
+                    }
+                    morpheme_tags.push(Box::from(token));
+                }
+                "PERS" | "PERSON" => {
+                    apply_person_number_combo(val, &mut feats);
+                    morpheme_tags.push(Box::from(token));
+                }
+                "POSS" => {
+                    feats.insert(Box::from("Poss"), Box::from("Yes"));
+                    morpheme_tags.push(Box::from(token));
+                }
+                "CLIT" | "CLITIC" if !val.is_empty() => {
+                    let norm_clit = canonical_title_ascii(val);
+                    feats.insert(Box::from("Clitic"), norm_clit.clone().into_boxed_str());
+                    clitic_tag = Some(Box::from(val));
+                    morpheme_tags.push(Box::from(token));
+                }
+                "BOUNDARY" => {
+                    morpheme_tags.push(Box::from(token));
+                }
+                _ => {
+                    morpheme_tags.push(Box::from(token));
+                }
+            }
+        } else if !token.is_empty() {
+            morpheme_tags.push(Box::from(token));
+        }
+    }
+
+    if lemma.is_empty() {
+        return None;
+    }
+
+    Some(ParsedFstAnalysis {
+        lemma: lemma.into_boxed_str(),
+        upos,
+        feats,
+        morpheme_tags,
+        clitic_tag,
+        weight,
+    })
+}
+
+fn parse_emmorph_bracketed(raw: &str, weight: i64) -> Option<ParsedFstAnalysis> {
+    let mut lemma = String::new();
+    let mut upos = None;
+    let mut feats: BTreeMap<Box<str>, Box<str>> = BTreeMap::new();
+    let mut morpheme_tags: Vec<Box<str>> = Vec::new();
+    let mut clitic_tag: Option<Box<str>> = None;
+
+    for comp in raw.split('+') {
+        let comp = comp.trim();
+        if comp.is_empty() {
+            continue;
+        }
+        let first_bracket = comp.find('[').unwrap_or(comp.len());
+        let stem_part = comp[..first_bracket].trim();
+        if !stem_part.is_empty() {
+            lemma.push_str(stem_part);
+        }
+
+        let mut rest = &comp[first_bracket..];
+        while let Some(open) = rest.find('[') {
+            let after_open = &rest[open + 1..];
+            let close = after_open.find(']')?;
+            let tag = after_open[..close].trim();
+            rest = &after_open[close + 1..];
+
+            if let Some(pos_code) = tag.strip_prefix('/') {
+                if let Some(mapped) = map_emmorph_pos(pos_code) {
+                    upos = Some(mapped);
+                }
+            } else if !tag.is_empty() {
+                apply_generic_morph_tag(tag, &mut feats, &mut clitic_tag);
+                morpheme_tags.push(Box::from(tag));
+            }
+        }
+    }
+
+    if lemma.is_empty() {
+        return None;
+    }
+
+    Some(ParsedFstAnalysis {
+        lemma: lemma.into_boxed_str(),
+        upos,
+        feats,
+        morpheme_tags,
+        clitic_tag,
+        weight,
+    })
+}
+
+fn parse_trmorph_tagged(raw: &str, weight: i64) -> Option<ParsedFstAnalysis> {
+    let first_lt = raw.find('<')?;
+    let lemma_str = raw[..first_lt].trim();
+    if lemma_str.is_empty() {
+        return None;
+    }
+
+    let mut upos = None;
+    let mut feats: BTreeMap<Box<str>, Box<str>> = BTreeMap::new();
+    let mut morpheme_tags: Vec<Box<str>> = Vec::new();
+    let mut clitic_tag: Option<Box<str>> = None;
+
+    let mut rest = &raw[first_lt..];
+    while let Some(open) = rest.find('<') {
+        let after_open = &rest[open + 1..];
+        let close = after_open.find('>')?;
+        let raw_tag = after_open[..close].trim();
+        rest = &after_open[close + 1..];
+        if raw_tag.is_empty() {
+            continue;
+        }
+        // Handle TRmorph sub-tags like `N:prop` or `V:caus`.
+        let primary_tag = raw_tag.split(':').next().unwrap_or(raw_tag);
+        if upos.is_none()
+            && let Some(mapped) = map_fst_coarse_pos_tag(primary_tag)
+        {
+            upos = Some(mapped);
+            if raw_tag.contains(":prop") {
+                upos = Some(Pos::Propn);
+            }
+            continue;
+        }
+        apply_generic_morph_tag(primary_tag, &mut feats, &mut clitic_tag);
+        morpheme_tags.push(Box::from(raw_tag));
+    }
+
+    Some(ParsedFstAnalysis {
+        lemma: Box::from(lemma_str),
+        upos,
+        feats,
+        morpheme_tags,
+        clitic_tag,
+        weight,
+    })
+}
+
+fn parse_plus_separated(raw: &str, weight: i64) -> Option<ParsedFstAnalysis> {
+    let mut parts = raw.split('+');
+    let lemma_str = parts.next()?.trim();
+    if lemma_str.is_empty() {
+        return None;
+    }
+
+    let mut upos = None;
+    let mut feats: BTreeMap<Box<str>, Box<str>> = BTreeMap::new();
+    let mut morpheme_tags: Vec<Box<str>> = Vec::new();
+    let mut clitic_tag: Option<Box<str>> = None;
+
+    for raw_tag in parts {
+        let tag = raw_tag.trim();
+        if tag.is_empty() {
+            continue;
+        }
+        if upos.is_none()
+            && let Some(mapped) = map_fst_coarse_pos_tag(tag)
+        {
+            upos = Some(mapped);
+            continue;
+        }
+        apply_generic_morph_tag(tag, &mut feats, &mut clitic_tag);
+        morpheme_tags.push(Box::from(tag));
+    }
+
+    Some(ParsedFstAnalysis {
+        lemma: Box::from(lemma_str),
+        upos,
+        feats,
+        morpheme_tags,
+        clitic_tag,
+        weight,
+    })
+}
+
+fn map_emmorph_pos(code: &str) -> Option<Pos> {
+    let base = code.split('|').next().unwrap_or(code);
+    if code.starts_with("N|Pro") || code.starts_with("Det|Pro") {
+        return Some(Pos::Pron);
+    }
+    if code.starts_with("Det|Art") {
+        return Some(Pos::Det);
+    }
+    match base {
+        "N" => Some(Pos::Noun),
+        "Prop" => Some(Pos::Propn),
+        "V" => Some(Pos::Verb),
+        "Adj" => Some(Pos::Adj),
+        "Adv" => Some(Pos::Adv),
+        "Num" => Some(Pos::Num),
+        "Post" => Some(Pos::Adp),
+        "Cnj" => Some(Pos::Cconj),
+        "Det" => Some(Pos::Det),
+        "Prev" => Some(Pos::Part),
+        "Inj-Utt" => Some(Pos::Intj),
+        "Punct" => Some(Pos::Punct),
+        _ => map_fst_coarse_pos_tag(base),
+    }
+}
+
+fn map_fst_coarse_pos_tag(tag: &str) -> Option<Pos> {
+    match tag.to_ascii_uppercase().as_str() {
+        "N" | "NOUN" => Some(Pos::Noun),
+        "NP" | "PROP" | "PROPN" => Some(Pos::Propn),
+        "V" | "VERB" => Some(Pos::Verb),
+        "AUX" => Some(Pos::Aux),
+        "A" | "ADJ" => Some(Pos::Adj),
+        "ADV" => Some(Pos::Adv),
+        "PRN" | "PRON" => Some(Pos::Pron),
+        "NUM" => Some(Pos::Num),
+        "ADP" | "POSTP" | "PREP" => Some(Pos::Adp),
+        "CNJ" | "CONJ" | "CCONJ" => Some(Pos::Cconj),
+        "SCONJ" => Some(Pos::Sconj),
+        "DET" => Some(Pos::Det),
+        "PART" | "QUES" => Some(Pos::Part),
+        "IJ" | "INTJ" | "INTERJ" => Some(Pos::Intj),
+        "PUNC" | "PUNCT" => Some(Pos::Punct),
+        "SYM" => Some(Pos::Sym),
+        _ => None,
+    }
+}
+
+fn map_number_value(val: &str) -> Option<&'static str> {
+    match val.to_ascii_uppercase().as_str() {
+        "SG" | "SING" | "1S" | "2S" | "3S" | "SG1" | "SG2" | "SG3" => Some("Sing"),
+        "PL" | "PLUR" | "1P" | "2P" | "3P" | "PL1" | "PL2" | "PL3" => Some("Plur"),
+        _ => None,
+    }
+}
+
+fn map_case_value(val: &str) -> Option<&'static str> {
+    match val.to_ascii_uppercase().as_str() {
+        "NOM" => Some("Nom"),
+        "ACC" => Some("Acc"),
+        "DAT" => Some("Dat"),
+        "GEN" => Some("Gen"),
+        "LOC" => Some("Loc"),
+        "ABL" => Some("Abl"),
+        "INS" | "INST" => Some("Ins"),
+        "INE" => Some("Ine"),
+        "ELA" => Some("Ela"),
+        "ILL" => Some("Ill"),
+        "ADE" => Some("Ade"),
+        "ALL" => Some("All"),
+        "PAR" | "PTV" => Some("Par"),
+        "ESS" => Some("Ess"),
+        "TRA" | "TRANSL" => Some("Tra"),
+        "ABE" => Some("Abe"),
+        "COM" => Some("Com"),
+        "SUP" | "SUPE" => Some("Sup"),
+        "SUB" | "SUBL" => Some("Sub"),
+        "DEL" => Some("Del"),
+        "TER" => Some("Ter"),
+        "CAU" => Some("Cau"),
+        "EQU" => Some("Equ"),
+        _ => None,
+    }
+}
+
+fn map_tense_value(val: &str) -> Option<&'static str> {
+    match val.to_ascii_uppercase().as_str() {
+        "PST" | "PAST" => Some("Past"),
+        "PRS" | "PRES" | "PRESENT" | "PROG" | "AOR" => Some("Pres"),
+        "FUT" | "FUTURE" => Some("Fut"),
+        _ => None,
+    }
+}
+
+fn apply_person_number_combo(val: &str, feats: &mut BTreeMap<Box<str>, Box<str>>) {
+    match val.to_ascii_uppercase().as_str() {
+        "1S" | "SG1" | "1SG" => {
+            feats.insert(Box::from("Person"), Box::from("1"));
+            feats.insert(Box::from("Number"), Box::from("Sing"));
+        }
+        "2S" | "SG2" | "2SG" => {
+            feats.insert(Box::from("Person"), Box::from("2"));
+            feats.insert(Box::from("Number"), Box::from("Sing"));
+        }
+        "3S" | "SG3" | "3SG" => {
+            feats.insert(Box::from("Person"), Box::from("3"));
+            feats.insert(Box::from("Number"), Box::from("Sing"));
+        }
+        "1P" | "PL1" | "1PL" => {
+            feats.insert(Box::from("Person"), Box::from("1"));
+            feats.insert(Box::from("Number"), Box::from("Plur"));
+        }
+        "2P" | "PL2" | "2PL" => {
+            feats.insert(Box::from("Person"), Box::from("2"));
+            feats.insert(Box::from("Number"), Box::from("Plur"));
+        }
+        "3P" | "PL3" | "3PL" => {
+            feats.insert(Box::from("Person"), Box::from("3"));
+            feats.insert(Box::from("Number"), Box::from("Plur"));
+        }
+        _ => {}
+    }
+}
+
+fn apply_generic_morph_tag(
+    tag: &str,
+    feats: &mut BTreeMap<Box<str>, Box<str>>,
+    clitic_tag: &mut Option<Box<str>>,
+) {
+    let head = tag.split(':').next().unwrap_or(tag);
+    if let Some(num_v) = map_number_value(head) {
+        feats.insert(Box::from("Number"), Box::from(num_v));
+    }
+    if let Some(case_v) = map_case_value(head) {
+        feats.insert(Box::from("Case"), Box::from(case_v));
+        return;
+    }
+    if let Some(tense_v) = map_tense_value(head) {
+        feats.insert(Box::from("Tense"), Box::from(tense_v));
+        return;
+    }
+    apply_person_number_combo(head, feats);
+
+    let upper = head.to_ascii_uppercase();
+    if upper == "NEG" {
+        feats.insert(Box::from("Polarity"), Box::from("Neg"));
+    } else if upper == "PASS" {
+        feats.insert(Box::from("Voice"), Box::from("Pass"));
+    } else if upper == "CAUS" {
+        feats.insert(Box::from("Voice"), Box::from("Cau"));
+    } else if upper.starts_with("POSS")
+        || matches!(
+            upper.as_str(),
+            "P1S" | "P2S" | "P3S" | "P1P" | "P2P" | "P3P"
+        )
+    {
+        feats.insert(Box::from("Poss"), Box::from("Yes"));
+    } else if upper.starts_with("PST.") {
+        feats.insert(Box::from("Tense"), Box::from("Past"));
+    } else if upper.starts_with("PRS.") {
+        feats.insert(Box::from("Tense"), Box::from("Pres"));
+    } else if matches!(
+        upper.as_str(),
+        "KIN" | "KAAN" | "KÄÄN" | "KO" | "KÖ" | "HAN" | "HÄN" | "PA" | "PÄ" | "QST" | "-E"
+    ) {
+        let norm_c = canonical_title_ascii(head.trim_start_matches('-'));
+        feats.insert(Box::from("Clitic"), norm_c.into_boxed_str());
+        *clitic_tag = Some(Box::from(head));
+    }
+}
+
+fn canonical_title_ascii(s: &str) -> String {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for ch in first.to_uppercase() {
+        out.push(ch);
+    }
+    for ch in chars {
+        for lo in ch.to_lowercase() {
+            out.push(lo);
+        }
+    }
+    out
+}
+
+/// Root stem entry indexed inside [`MorphotacticFstEngine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MorphotacticRootEntry {
+    /// Surface stem lookup key stored in the engine's [`SafeDoubleArrayTrie`].
+    pub surface_stem: Box<str>,
+    /// Canonical dictionary lemma emitted when this stem matches.
+    pub lemma: Box<str>,
+    /// Optional Universal Dependencies part-of-speech tag.
+    pub upos: Option<Pos>,
+    /// Bitmask of morphological paradigm categories licensed by this root.
+    pub category_mask: u32,
+    /// Bitmask of morphophonemic properties (for example vowel-harmony or consonant-voicing flags).
+    pub phon_flags: u32,
+    /// Fixed-point integer base cost (`0` by default; lower values rank higher).
+    pub base_weight: i64,
+    /// When `true`, this stem is a bound oblique/allomorph stem and requires at least one stripped suffix.
+    pub is_bound: bool,
+    /// Static diagnostic rule tag for provenance tracking.
+    pub rule_tag: &'static str,
+}
+
+impl MorphotacticRootEntry {
+    /// Creates a [`MorphotacticRootEntry`] with default category mask (`1`) and zero weight.
+    #[must_use]
+    pub fn new(
+        surface_stem: impl Into<Box<str>>,
+        lemma: impl Into<Box<str>>,
+        rule_tag: &'static str,
+    ) -> Self {
+        Self {
+            surface_stem: surface_stem.into(),
+            lemma: lemma.into(),
+            upos: None,
+            category_mask: 1,
+            phon_flags: 0,
+            base_weight: 0,
+            is_bound: false,
+            rule_tag,
+        }
+    }
+
+    /// Sets the coarse Universal Dependencies part-of-speech tag.
+    #[must_use]
+    pub const fn with_upos(mut self, upos: Pos) -> Self {
+        self.upos = Some(upos);
+        self
+    }
+
+    /// Sets the morphological category bitmask (`category_mask`).
+    #[must_use]
+    pub const fn with_category_mask(mut self, category_mask: u32) -> Self {
+        self.category_mask = category_mask;
+        self
+    }
+
+    /// Sets the morphophonemic attribute bitmask (`phon_flags`).
+    #[must_use]
+    pub const fn with_phon_flags(mut self, phon_flags: u32) -> Self {
+        self.phon_flags = phon_flags;
+        self
+    }
+
+    /// Sets the base fixed-point `i64` weight.
+    #[must_use]
+    pub const fn with_base_weight(mut self, base_weight: i64) -> Self {
+        self.base_weight = base_weight;
+        self
+    }
+
+    /// Marks whether this root entry is a bound allomorph stem that requires at least one suffix.
+    #[must_use]
+    pub const fn with_bound(mut self, is_bound: bool) -> Self {
+        self.is_bound = is_bound;
+        self
+    }
+}
+
+/// Ordered morphophonemic suffix or enclitic transition rule inside [`MorphotacticFstEngine`].
+///
+/// Right-to-left stripping transitions from larger `slot` numbers (outer enclitics and case
+/// markers) toward smaller `slot` numbers (inner plural, possessive, or voice markers) while
+/// preserving exact character-to-original-byte boundaries across stem allomorph restorations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MorphotacticSuffixRule {
+    /// Morphotactic slot index (outer suffixes carry larger values than inner suffixes).
+    pub slot: u16,
+    /// When `true`, allows another rule in the same `slot` to strip after this rule.
+    pub allow_same_slot: bool,
+    /// Non-empty surface suffix stripped from the right edge of the working stem.
+    pub surface_suffix: Box<str>,
+    /// Number of trailing Unicode scalars on the remaining stem replaced by [`Self::stem_restoration`].
+    pub stem_drop_chars: usize,
+    /// Stem-final allomorph restoration characters substituted during inner lookup.
+    pub stem_restoration: Box<str>,
+    /// Minimum Unicode scalar count required in the restored stem after stripping.
+    pub min_stem_chars: usize,
+    /// Structural [`MorphemeRole`] (`Suffix` or `Enclitic`) governing Stage 3 detachment.
+    pub role: MorphemeRole,
+    /// Bitmask requiring `(root.category_mask & required_category_mask) != 0`.
+    pub required_category_mask: u32,
+    /// Bitmask requiring `(root.phon_flags & required_phon_mask) == required_phon_mask`.
+    pub required_phon_mask: u32,
+    /// Bitmask requiring `(root.phon_flags & forbidden_phon_mask) == 0`.
+    pub forbidden_phon_mask: u32,
+    /// Optional normalized surface override (`NORM`) when detached as an independent token.
+    pub norm_override: Option<Box<str>>,
+    /// Morphological feature `key=value` annotations contributed by this suffix.
+    pub feats: BTreeMap<Box<str>, Box<str>>,
+    /// Fixed-point integer transition penalty added when this suffix is stripped (default `1_000`).
+    pub penalty_weight: i64,
+    /// Static diagnostic identifier of this suffix rule.
+    pub rule_tag: &'static str,
+}
+
+impl MorphotacticSuffixRule {
+    /// Creates a [`MorphotacticSuffixRule`] at `slot` stripping `surface_suffix` with `role`.
+    #[must_use]
+    pub fn new(
+        slot: u16,
+        surface_suffix: impl Into<Box<str>>,
+        role: MorphemeRole,
+        required_category_mask: u32,
+        rule_tag: &'static str,
+    ) -> Self {
+        Self {
+            slot,
+            allow_same_slot: false,
+            surface_suffix: surface_suffix.into(),
+            stem_drop_chars: 0,
+            stem_restoration: Box::from(""),
+            min_stem_chars: 2,
+            role,
+            required_category_mask,
+            required_phon_mask: 0,
+            forbidden_phon_mask: 0,
+            norm_override: None,
+            feats: BTreeMap::new(),
+            penalty_weight: 1_000,
+            rule_tag,
+        }
+    }
+
+    /// Configures stem-final allomorph restoration (`stem_drop_chars` trailing characters replaced
+    /// by `stem_restoration` during inner lookup).
+    #[must_use]
+    pub fn with_allomorph(
+        mut self,
+        stem_drop_chars: usize,
+        stem_restoration: impl Into<Box<str>>,
+    ) -> Self {
+        self.stem_drop_chars = stem_drop_chars;
+        self.stem_restoration = stem_restoration.into();
+        self
+    }
+
+    /// Allows recursive stacking within the same morphotactic `slot`.
+    #[must_use]
+    pub const fn with_allow_same_slot(mut self, allow: bool) -> Self {
+        self.allow_same_slot = allow;
+        self
+    }
+
+    /// Overrides the minimum Unicode scalar count required in the restored stem.
+    #[must_use]
+    pub const fn with_min_stem_chars(mut self, min_stem_chars: usize) -> Self {
+        self.min_stem_chars = min_stem_chars;
+        self
+    }
+
+    /// Sets required and forbidden `phon_flags` masks verified against matched roots.
+    #[must_use]
+    pub const fn with_phon_constraints(
+        mut self,
+        required_phon_mask: u32,
+        forbidden_phon_mask: u32,
+    ) -> Self {
+        self.required_phon_mask = required_phon_mask;
+        self.forbidden_phon_mask = forbidden_phon_mask;
+        self
+    }
+
+    /// Sets an optional `NORM` override for detached enclitic/suffix projection.
+    #[must_use]
+    pub fn with_norm_override(mut self, norm_override: impl Into<Box<str>>) -> Self {
+        self.norm_override = Some(norm_override.into());
+        self
+    }
+
+    /// Inserts a morphological feature `key=value` pair on this suffix rule.
+    #[must_use]
+    pub fn with_feat(mut self, key: impl Into<Box<str>>, value: impl Into<Box<str>>) -> Self {
+        self.feats.insert(key.into(), value.into());
+        self
+    }
+
+    /// Overrides the fixed-point `i64` transition penalty weight.
+    #[must_use]
+    pub const fn with_penalty_weight(mut self, penalty_weight: i64) -> Self {
+        self.penalty_weight = penalty_weight;
+        self
+    }
+}
+
+/// Ranked root + suffix-chain decomposition discovered by [`MorphotacticFstEngine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MorphotacticCandidate {
+    /// Verified dictionary lemma of the root.
+    pub lemma: Box<str>,
+    /// Optional Universal Dependencies part-of-speech tag of the root.
+    pub upos: Option<Pos>,
+    /// Cumulative fixed-point `i64` cost (root `base_weight` + stripped suffix penalties).
+    pub total_weight: i64,
+    /// Number of stripped suffixes/enclitics (`0` for direct root match).
+    pub strip_depth: usize,
+    /// Exact half-open UTF-8 byte range of the stem core in `chunk_text`.
+    pub stem_orig_span: Range<usize>,
+    /// Left-to-right ordered suffix and enclitic morphemes partitioning `stem_orig_span.end..word_end`.
+    pub suffix_morphemes: Vec<AnalyzedMorpheme>,
+    /// Combined word-level morphological features accumulated from root and suffix chain.
+    pub feats: BTreeMap<Box<str>, Box<str>>,
+    /// Diagnostic tag of the matched root entry.
+    pub rule_tag: &'static str,
+}
+
+fn compare_morphotactic_candidates(
+    a: &MorphotacticCandidate,
+    b: &MorphotacticCandidate,
+) -> Ordering {
+    let a_stem_bytes = a.stem_orig_span.end.saturating_sub(a.stem_orig_span.start);
+    let b_stem_bytes = b.stem_orig_span.end.saturating_sub(b.stem_orig_span.start);
+    a.total_weight
+        .cmp(&b.total_weight)
+        .then_with(|| a.strip_depth.cmp(&b.strip_depth))
+        .then_with(|| b_stem_bytes.cmp(&a_stem_bytes))
+        .then_with(|| a.lemma.cmp(&b.lemma))
+}
+
+/// Sub-Engine B3 uniting a [`SafeDoubleArrayTrie`] root lexicon and ordered morphophonemic
+/// suffix-slot stripping machine with an optional external `.hfstol` [`FstRuntime`] adapter.
+#[derive(Debug, Clone)]
+pub struct MorphotacticFstEngine {
+    lang_code: &'static str,
+    root_trie: SafeDoubleArrayTrie,
+    root_groups: Arc<[Box<[MorphotacticRootEntry]>]>,
+    suffix_rules: Arc<[MorphotacticSuffixRule]>,
+    external_fst: Option<(FstRuntime, FstAnalysisFormat)>,
+    max_strip_depth: usize,
+    max_candidates: usize,
+}
+
+impl MorphotacticFstEngine {
+    /// Compiles a [`MorphotacticFstEngine`] for `lang_code` from `roots` and `suffix_rules`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if any root has an empty `surface_stem` or `lemma`, or
+    /// if any suffix rule has an empty `surface_suffix` or non-suffix/enclitic role.
+    pub fn new(
+        lang_code: &'static str,
+        roots: Vec<MorphotacticRootEntry>,
+        mut suffix_rules: Vec<MorphotacticSuffixRule>,
+    ) -> Result<Self> {
+        let mut grouped: BTreeMap<Box<str>, Vec<MorphotacticRootEntry>> = BTreeMap::new();
+        for root in roots {
+            if root.surface_stem.is_empty() || root.lemma.is_empty() {
+                return Err(SpacyError::InvalidInput(format!(
+                    "MorphotacticFstEngine ({lang_code}) root surface_stem and lemma must be non-empty"
+                )));
+            }
+            grouped
+                .entry(root.surface_stem.clone())
+                .or_default()
+                .push(root);
+        }
+
+        for (idx, rule) in suffix_rules.iter().enumerate() {
+            if rule.surface_suffix.is_empty() {
+                return Err(SpacyError::InvalidInput(format!(
+                    "MorphotacticSuffixRule[{idx}] in '{lang_code}' must have a non-empty surface_suffix"
+                )));
+            }
+            if !matches!(rule.role, MorphemeRole::Suffix | MorphemeRole::Enclitic) {
+                return Err(SpacyError::InvalidInput(format!(
+                    "MorphotacticSuffixRule[{idx}] in '{lang_code}' must use Suffix or Enclitic role"
+                )));
+            }
+        }
+
+        // Deterministic evaluation order: outer slots first, longest suffix first, then rule_tag.
+        suffix_rules.sort_by(|a, b| {
+            b.slot
+                .cmp(&a.slot)
+                .then_with(|| b.surface_suffix.len().cmp(&a.surface_suffix.len()))
+                .then_with(|| a.surface_suffix.cmp(&b.surface_suffix))
+                .then_with(|| a.rule_tag.cmp(b.rule_tag))
+        });
+
+        let mut trie_pairs: Vec<(&str, u32)> = Vec::with_capacity(grouped.len());
+        let mut group_vec: Vec<Box<[MorphotacticRootEntry]>> = Vec::with_capacity(grouped.len());
+
+        for (idx, (_key, mut bucket)) in grouped.into_iter().enumerate() {
+            bucket.sort_by(|a, b| {
+                a.base_weight
+                    .cmp(&b.base_weight)
+                    .then_with(|| a.lemma.cmp(&b.lemma))
+                    .then_with(|| a.category_mask.cmp(&b.category_mask))
+            });
+            let id = u32::try_from(idx).map_err(|_| {
+                SpacyError::InvalidInput(String::from(
+                    "MorphotacticFstEngine root group count exceeds u32::MAX",
+                ))
+            })?;
+            group_vec.push(bucket.into_boxed_slice());
+            let _ = id;
+        }
+
+        for (idx, grp) in group_vec.iter().enumerate() {
+            #[allow(clippy::cast_possible_truncation)]
+            let id = idx as u32;
+            trie_pairs.push((grp[0].surface_stem.as_ref(), id));
+        }
+
+        let root_trie = if trie_pairs.is_empty() {
+            SafeDoubleArrayTrie::empty()
+        } else {
+            SafeDoubleArrayTrie::from_sorted_entries(&trie_pairs)?
+        };
+
+        Ok(Self {
+            lang_code,
+            root_trie,
+            root_groups: Arc::from(group_vec),
+            suffix_rules: Arc::from(suffix_rules),
+            external_fst: None,
+            max_strip_depth: DEFAULT_MAX_AFFIX_STRIP_DEPTH,
+            max_candidates: DEFAULT_MAX_AFFIX_BRANCH_CANDIDATES,
+        })
+    }
+
+    /// Attaches a pre-loaded external `.hfstol` [`FstRuntime`] and its [`FstAnalysisFormat`].
+    #[must_use]
+    pub fn with_external_fst(mut self, fst: FstRuntime, format: FstAnalysisFormat) -> Self {
+        self.external_fst = Some((fst, format));
+        self
+    }
+
+    /// Streams and attaches an external `.hfstol` transducer from `reader` under `limits`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`FstRuntime::from_hfstol_reader`] errors.
+    pub fn with_external_hfstol_reader<R: Read>(
+        mut self,
+        reader: R,
+        format: FstAnalysisFormat,
+        limits: &SegmenterLimits,
+    ) -> Result<Self> {
+        let fst = FstRuntime::from_hfstol_reader(reader, limits)?;
+        self.external_fst = Some((fst, format));
+        Ok(self)
+    }
+
+    /// Loads and attaches an external `.hfstol` transducer from `path` under `limits`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`FstRuntime::from_hfstol_file`] errors.
+    pub fn with_external_hfstol_file(
+        mut self,
+        path: impl AsRef<Path>,
+        format: FstAnalysisFormat,
+        limits: &SegmenterLimits,
+    ) -> Result<Self> {
+        let fst = FstRuntime::from_hfstol_file(path, limits)?;
+        self.external_fst = Some((fst, format));
+        Ok(self)
+    }
+
+    /// Overrides the maximum right-to-left suffix stripping depth per word (default `6`).
+    #[must_use]
+    pub const fn with_max_strip_depth(mut self, max_strip_depth: usize) -> Self {
+        self.max_strip_depth = max_strip_depth;
+        self
+    }
+
+    /// Overrides the maximum candidate branches explored per word (default `64`).
+    #[must_use]
+    pub const fn with_max_candidates(mut self, max_candidates: usize) -> Self {
+        self.max_candidates = max_candidates;
+        self
+    }
+
+    /// Returns the canonical ISO language code of this engine.
+    #[must_use]
+    pub const fn lang_code(&self) -> &'static str {
+        self.lang_code
+    }
+
+    /// Returns `true` when an external `.hfstol` [`FstRuntime`] is attached.
+    #[must_use]
+    pub const fn has_external_fst(&self) -> bool {
+        self.external_fst.is_some()
+    }
+
+    /// Borrows the attached external `.hfstol` [`FstRuntime`], if present.
+    #[must_use]
+    pub fn external_fst(&self) -> Option<&FstRuntime> {
+        self.external_fst.as_ref().map(|(fst, _)| fst)
+    }
+
+    /// Looks up all [`MorphotacticRootEntry`] records matching `stem` exactly.
+    #[must_use]
+    pub fn lookup_roots(&self, stem: &str) -> &[MorphotacticRootEntry] {
+        let Some(group_id) = self.root_trie.exact_match(stem) else {
+            return &[];
+        };
+        self.root_groups
+            .get(group_id as usize)
+            .map_or(&[], Box::as_ref)
+    }
+
+    /// Explores bounded right-to-left suffix-slot derivations over `lookup_word` while preserving
+    /// exact character-aligned UTF-8 byte spans into `chunk_text[word_span]`.
+    ///
+    /// `lookup_word` must contain the same number of Unicode scalar values as
+    /// `&chunk_text[word_span]` (for example after 1-to-1 Turkish `'İ' -> 'i'` / `'I' -> 'ı'`
+    /// case-folding).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if `word_span` is empty, misaligned with UTF-8
+    /// boundaries, or disagrees in character count with `lookup_word`.
+    pub fn search_builtin_candidates(
+        &self,
+        chunk_text: &str,
+        word_span: Range<usize>,
+        lookup_word: &str,
+    ) -> Result<Vec<MorphotacticCandidate>> {
+        validate_non_empty_utf8_range(chunk_text, &word_span, "morphotactic word_span")?;
+        let orig_word = &chunk_text[word_span.clone()];
+        let orig_bounds: Vec<(usize, usize)> = orig_word
+            .char_indices()
+            .map(|(rel, ch)| {
+                let s = word_span.start + rel;
+                (s, s + ch.len_utf8())
+            })
+            .collect();
+        let lookup_chars: Vec<char> = lookup_word.chars().collect();
+        if lookup_chars.len() != orig_bounds.len() {
+            return Err(SpacyError::InvalidInput(format!(
+                "MorphotacticFstEngine lookup_word char count ({}) disagrees with original span char count ({})",
+                lookup_chars.len(),
+                orig_bounds.len()
+            )));
+        }
+
+        #[derive(Clone)]
+        struct StripState {
+            working_stem: String,
+            char_bounds: Vec<(usize, usize)>,
+            last_slot: u16,
+            required_cat_union: u32,
+            required_phon_mask: u32,
+            forbidden_phon_mask: u32,
+            accum_weight: i64,
+            // Stored outer-to-inner; reversed when emitting a candidate.
+            outer_to_inner_morphs: Vec<AnalyzedMorpheme>,
+            accum_feats: BTreeMap<Box<str>, Box<str>>,
+        }
+
+        let mut candidates: Vec<MorphotacticCandidate> = Vec::new();
+
+        // Direct root check (`strip_depth == 0`) skips bound allomorph stems (`is_bound == true`).
+        for root in self.lookup_roots(lookup_word) {
+            if root.is_bound {
+                continue;
+            }
+            candidates.push(MorphotacticCandidate {
+                lemma: root.lemma.clone(),
+                upos: root.upos,
+                total_weight: root.base_weight,
+                strip_depth: 0,
+                stem_orig_span: word_span.clone(),
+                suffix_morphemes: Vec::new(),
+                feats: BTreeMap::new(),
+                rule_tag: root.rule_tag,
+            });
+        }
+
+        if self.max_strip_depth == 0 || self.max_candidates == 0 || self.suffix_rules.is_empty() {
+            candidates.sort_by(compare_morphotactic_candidates);
+            return Ok(candidates);
+        }
+
+        let mut queue: VecDeque<StripState> = VecDeque::new();
+        let mut visited: BTreeSet<(usize, u16, String)> = BTreeSet::new();
+        queue.push_back(StripState {
+            working_stem: String::from(lookup_word),
+            char_bounds: orig_bounds,
+            last_slot: u16::MAX,
+            required_cat_union: u32::MAX,
+            required_phon_mask: 0,
+            forbidden_phon_mask: 0,
+            accum_weight: 0,
+            outer_to_inner_morphs: Vec::new(),
+            accum_feats: BTreeMap::new(),
+        });
+
+        let mut explored = 0usize;
+
+        'bfs: while let Some(state) = queue.pop_front() {
+            if state.outer_to_inner_morphs.len() >= self.max_strip_depth {
+                continue;
+            }
+            let next_depth = state.outer_to_inner_morphs.len() + 1;
+
+            for rule in self.suffix_rules.iter() {
+                let slot_ok = if rule.allow_same_slot {
+                    rule.slot <= state.last_slot
+                } else {
+                    rule.slot < state.last_slot
+                };
+                if !slot_ok {
+                    continue;
+                }
+
+                let next_cat_mask = state.required_cat_union & rule.required_category_mask;
+                if next_cat_mask == 0 {
+                    continue;
+                }
+                let next_req_phon = state.required_phon_mask | rule.required_phon_mask;
+                let next_forb_phon = state.forbidden_phon_mask | rule.forbidden_phon_mask;
+                if (next_req_phon & next_forb_phon) != 0 {
+                    continue;
+                }
+
+                let Some(stem_before_restore) = state
+                    .working_stem
+                    .strip_suffix(rule.surface_suffix.as_ref())
+                else {
+                    continue;
+                };
+
+                let suffix_char_len = rule.surface_suffix.chars().count();
+                if state.char_bounds.len() <= suffix_char_len {
+                    continue;
+                }
+                let split_char_idx = state.char_bounds.len() - suffix_char_len;
+                if split_char_idx < rule.stem_drop_chars {
+                    continue;
+                }
+
+                let suffix_orig_start = state.char_bounds[split_char_idx].0;
+                let suffix_orig_end = state.char_bounds[state.char_bounds.len() - 1].1;
+                if suffix_orig_start >= suffix_orig_end {
+                    continue;
+                }
+
+                // Build restored lookup stem and aligned per-char original byte bounds.
+                let mut next_bounds = state.char_bounds[..split_char_idx].to_vec();
+                let mut restored_stem =
+                    String::with_capacity(stem_before_restore.len() + rule.stem_restoration.len());
+
+                if rule.stem_drop_chars == 0 && rule.stem_restoration.is_empty() {
+                    restored_stem.push_str(stem_before_restore);
+                } else {
+                    let keep_chars = split_char_idx - rule.stem_drop_chars;
+                    for ch in stem_before_restore.chars().take(keep_chars) {
+                        restored_stem.push(ch);
+                    }
+                    let anchor_bound = if rule.stem_drop_chars > 0 {
+                        let first_dropped = state.char_bounds[keep_chars].0;
+                        let last_dropped = state.char_bounds[split_char_idx - 1].1;
+                        next_bounds.truncate(keep_chars);
+                        (first_dropped, last_dropped)
+                    } else {
+                        // Pure insertion at the right edge of `next_bounds` (e.g. dropped final vowel).
+                        let last_idx = next_bounds.len() - 1;
+                        next_bounds[last_idx]
+                    };
+
+                    let rest_chars: Vec<char> = rule.stem_restoration.chars().collect();
+                    if rest_chars.is_empty() {
+                        // Dropped geminate character(s): fold `anchor_bound.1` into preceding char so
+                        // `stem_orig_span.end == suffix_orig_start` stays contiguous!
+                        if let Some(last_b) = next_bounds.last_mut() {
+                            last_b.1 = anchor_bound.1;
+                        } else {
+                            continue;
+                        }
+                    } else {
+                        for ch in rest_chars {
+                            restored_stem.push(ch);
+                            next_bounds.push(anchor_bound);
+                        }
+                    }
+                }
+
+                if next_bounds.len() < rule.min_stem_chars || next_bounds.is_empty() {
+                    continue;
+                }
+                let stem_orig_start = next_bounds[0].0;
+                let stem_orig_end = next_bounds[next_bounds.len() - 1].1;
+                if stem_orig_start >= stem_orig_end || stem_orig_end != suffix_orig_start {
+                    continue;
+                }
+
+                let mut morph = AnalyzedMorpheme::new(
+                    rule.role,
+                    suffix_orig_start..suffix_orig_end,
+                    rule.rule_tag,
+                );
+                if rule.role == MorphemeRole::Enclitic {
+                    morph = morph.with_lemma(rule.surface_suffix.clone());
+                }
+                if let Some(ref norm_ov) = rule.norm_override {
+                    morph = morph.with_norm_form(norm_ov.clone());
+                }
+                for (k, v) in &rule.feats {
+                    morph.feats.insert(k.clone(), v.clone());
+                }
+
+                let mut next_morphs = state.outer_to_inner_morphs.clone();
+                next_morphs.push(morph);
+
+                let mut next_feats = state.accum_feats.clone();
+                for (k, v) in &rule.feats {
+                    next_feats.entry(k.clone()).or_insert_with(|| v.clone());
+                }
+                let next_weight = state.accum_weight.saturating_add(rule.penalty_weight);
+
+                for root in self.lookup_roots(&restored_stem) {
+                    if (root.category_mask & next_cat_mask) == 0 {
+                        continue;
+                    }
+                    if (root.phon_flags & next_req_phon) != next_req_phon {
+                        continue;
+                    }
+                    // Stem-boundary adjacency constraints (`forbidden_phon_mask`, such as
+                    // pre-vocalic voiced stems) apply strictly to the innermost suffix touching `root`.
+                    if (root.phon_flags & rule.forbidden_phon_mask) != 0 {
+                        continue;
+                    }
+
+                    let mut ordered_suffixes = next_morphs.clone();
+                    ordered_suffixes.reverse();
+                    candidates.push(MorphotacticCandidate {
+                        lemma: root.lemma.clone(),
+                        upos: root.upos,
+                        total_weight: root.base_weight.saturating_add(next_weight),
+                        strip_depth: next_depth,
+                        stem_orig_span: stem_orig_start..stem_orig_end,
+                        suffix_morphemes: ordered_suffixes,
+                        feats: next_feats.clone(),
+                        rule_tag: root.rule_tag,
+                    });
+                }
+
+                let visit_key = (next_depth, rule.slot, restored_stem.clone());
+                if visited.insert(visit_key) {
+                    explored += 1;
+                    queue.push_back(StripState {
+                        working_stem: restored_stem,
+                        char_bounds: next_bounds,
+                        last_slot: rule.slot,
+                        required_cat_union: next_cat_mask,
+                        required_phon_mask: next_req_phon,
+                        forbidden_phon_mask: next_forb_phon,
+                        accum_weight: next_weight,
+                        outer_to_inner_morphs: next_morphs,
+                        accum_feats: next_feats,
+                    });
+                    if explored >= self.max_candidates {
+                        break 'bfs;
+                    }
+                }
+            }
+        }
+
+        candidates.sort_by(compare_morphotactic_candidates);
+        Ok(candidates)
+    }
+
+    /// Analyzes `chunk_text[word_span]` (using 1-to-1 case-folded `lookup_word` for built-in root
+    /// and suffix lookup), preferring an attached external `.hfstol` [`FstRuntime`] when present.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`FstRuntime::lookup_surface`] or [`Self::search_builtin_candidates`] errors.
+    pub fn analyze_word_with_lookup(
+        &self,
+        chunk_text: &str,
+        word_span: Range<usize>,
+        lookup_word: &str,
+    ) -> Result<Option<AnalyzedWord>> {
+        validate_non_empty_utf8_range(chunk_text, &word_span, "morphotactic word_span")?;
+        let orig_word = &chunk_text[word_span.clone()];
+
+        if let Some((ref fst, format)) = self.external_fst {
+            let mut fst_hits = fst.lookup_surface(orig_word)?;
+            if fst_hits.is_empty() && lookup_word != orig_word {
+                fst_hits = fst.lookup_surface(lookup_word)?;
+            }
+            for (raw_analysis, weight) in fst_hits {
+                let effective_fmt = if matches!(format, FstAnalysisFormat::PlusSeparated)
+                    && !raw_analysis.contains('+')
+                {
+                    FstAnalysisFormat::detect(&raw_analysis)
+                } else {
+                    format
+                };
+                if let Some(parsed) = parse_fst_analysis(&raw_analysis, effective_fmt, weight) {
+                    let builtin = if lookup_word.chars().count() == orig_word.chars().count() {
+                        self.search_builtin_candidates(chunk_text, word_span.clone(), lookup_word)?
+                    } else {
+                        Vec::new()
+                    };
+
+                    let aligned_builtin = builtin
+                        .iter()
+                        .find(|c| c.lemma.eq_ignore_ascii_case(&parsed.lemma))
+                        .or_else(|| {
+                            if parsed.clitic_tag.is_some() {
+                                builtin.iter().find(|c| {
+                                    c.suffix_morphemes
+                                        .iter()
+                                        .any(|m| m.role == MorphemeRole::Enclitic)
+                                })
+                            } else {
+                                None
+                            }
+                        });
+
+                    let mut word = AnalyzedWord::new(word_span.clone(), "EXTERNAL_HFSTOL")
+                        .with_lemma(parsed.lemma.clone());
+                    if let Some(pos) = parsed.upos {
+                        word = word.with_upos(pos);
+                    }
+                    word.feats.clone_from(&parsed.feats);
+
+                    if let Some(cand) = aligned_builtin {
+                        let mut morphs = Vec::with_capacity(1 + cand.suffix_morphemes.len());
+                        let mut stem_m = AnalyzedMorpheme::new(
+                            MorphemeRole::Stem,
+                            cand.stem_orig_span.clone(),
+                            "EXTERNAL_HFSTOL_STEM",
+                        )
+                        .with_lemma(parsed.lemma);
+                        if let Some(pos) = parsed.upos.or(cand.upos) {
+                            stem_m = stem_m.with_upos(pos);
+                        }
+                        morphs.push(stem_m);
+                        morphs.extend(cand.suffix_morphemes.iter().cloned());
+                        word = word.with_morphemes(morphs);
+                    } else {
+                        let mut stem_m = AnalyzedMorpheme::new(
+                            MorphemeRole::Stem,
+                            word_span,
+                            "EXTERNAL_HFSTOL_STEM",
+                        )
+                        .with_lemma(parsed.lemma);
+                        if let Some(pos) = parsed.upos {
+                            stem_m = stem_m.with_upos(pos);
+                        }
+                        stem_m.feats.clone_from(&parsed.feats);
+                        word = word.with_morphemes(vec![stem_m]);
+                    }
+                    return Ok(Some(word));
+                }
+            }
+        }
+
+        let Some(best) = self
+            .search_builtin_candidates(chunk_text, word_span.clone(), lookup_word)?
+            .into_iter()
+            .next()
+        else {
+            return Ok(None);
+        };
+
+        let mut word = AnalyzedWord::new(word_span, best.rule_tag).with_lemma(best.lemma.clone());
+        if let Some(pos) = best.upos {
+            word = word.with_upos(pos);
+        }
+        word.feats.clone_from(&best.feats);
+
+        let mut morphs = Vec::with_capacity(1 + best.suffix_morphemes.len());
+        let mut stem_m =
+            AnalyzedMorpheme::new(MorphemeRole::Stem, best.stem_orig_span, best.rule_tag)
+                .with_lemma(best.lemma);
+        if let Some(pos) = best.upos {
+            stem_m = stem_m.with_upos(pos);
+        }
+        morphs.push(stem_m);
+        morphs.extend(best.suffix_morphemes);
+        word = word.with_morphemes(morphs);
+
+        Ok(Some(word))
+    }
+
+    /// Convenience wrapper analyzing `chunk_text[word_span]` using its exact surface characters.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`Self::analyze_word_with_lookup`] errors.
+    pub fn analyze_word(
+        &self,
+        chunk_text: &str,
+        word_span: Range<usize>,
+    ) -> Result<Option<AnalyzedWord>> {
+        validate_non_empty_utf8_range(chunk_text, &word_span, "morphotactic word_span")?;
+        let surface = &chunk_text[word_span.clone()];
+        self.analyze_word_with_lookup(chunk_text, word_span, surface)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5032,5 +6345,344 @@ P002 S001
             ),
             Err(SpacyError::InvalidInput(_))
         ));
+    }
+
+    fn build_minimal_hfstol_bytes(weighted: bool, pairs: &[(&[&str], &str, f32)]) -> Vec<u8> {
+        use crate::lexicon::{
+            HFSTOL_MAGIC, HFSTOL_NO_SYMBOL_NUMBER, HFSTOL_NO_TABLE_INDEX,
+            HFSTOL_TRANSITION_TARGET_TABLE_START,
+        };
+
+        let mut input_syms = vec![String::from("@_EPSILON_SYMBOL_@")];
+        let mut out_only_syms: Vec<String> = Vec::new();
+
+        for (in_toks, out_str, _) in pairs {
+            for &tok in *in_toks {
+                if !input_syms.iter().any(|s| s == tok) {
+                    input_syms.push(String::from(tok));
+                }
+            }
+            if !input_syms.iter().any(|s| s == out_str)
+                && !out_only_syms.iter().any(|s| s == out_str)
+            {
+                out_only_syms.push(String::from(*out_str));
+            }
+        }
+
+        let num_input = u16::try_from(input_syms.len()).unwrap();
+        let mut all_syms = input_syms.clone();
+        all_syms.extend(out_only_syms);
+        let num_syms = u16::try_from(all_syms.len()).unwrap();
+
+        let sym_id = |name: &str| -> u16 {
+            u16::try_from(all_syms.iter().position(|s| s == name).unwrap()).unwrap()
+        };
+
+        // State 0 lives in IndexTable (`0 .. 1 + num_input`); intermediate and final chain states
+        // live directly in TransitionTable (`>= HFSTOL_TRANSITION_TARGET_TABLE_START`).
+        let mut index_entries =
+            vec![(HFSTOL_NO_SYMBOL_NUMBER, HFSTOL_NO_TABLE_INDEX); usize::from(num_input) + 1];
+        let mut trans_entries: Vec<(u16, u16, u32, f32)> = Vec::new();
+
+        type TailBranch<'a> = (&'a [&'a str], u16, f32);
+        type RootArcSpec = (u16, u32, f32);
+
+        let mut by_first: BTreeMap<u16, Vec<TailBranch<'_>>> = BTreeMap::new();
+        for (in_toks, out_str, w) in pairs {
+            let first = sym_id(in_toks[0]);
+            let out_id = sym_id(out_str);
+            by_first
+                .entry(first)
+                .or_default()
+                .push((&in_toks[1..], out_id, *w));
+        }
+
+        // First allocate direct chains for tails so we know their TransitionTable target addresses.
+        let mut first_buckets_ready: Vec<(u16, Vec<RootArcSpec>)> = Vec::new();
+        let mut total_arcs = 0_u32;
+
+        for (first_sym, branches) in by_first {
+            let mut root_arcs = Vec::new();
+            for (rest_toks, final_out_sym, final_w) in branches {
+                // Final leaf state in TransitionTable:
+                let final_addr = HFSTOL_TRANSITION_TARGET_TABLE_START
+                    + u32::try_from(trans_entries.len()).unwrap();
+                trans_entries.push((HFSTOL_NO_SYMBOL_NUMBER, HFSTOL_NO_SYMBOL_NUMBER, 1, 0.0));
+                trans_entries.push((
+                    HFSTOL_NO_SYMBOL_NUMBER,
+                    HFSTOL_NO_SYMBOL_NUMBER,
+                    HFSTOL_NO_TABLE_INDEX,
+                    0.0,
+                ));
+
+                let mut next_target = final_addr;
+                for (rev_idx, &tok) in rest_toks.iter().rev().enumerate() {
+                    let in_id = sym_id(tok);
+                    let emit_id = if rev_idx == 0 { final_out_sym } else { 0 };
+                    let arc_w = if rev_idx == 0 { final_w } else { 0.0 };
+                    let st_addr = HFSTOL_TRANSITION_TARGET_TABLE_START
+                        + u32::try_from(trans_entries.len()).unwrap();
+                    trans_entries.push((in_id, emit_id, next_target, arc_w));
+                    trans_entries.push((
+                        HFSTOL_NO_SYMBOL_NUMBER,
+                        HFSTOL_NO_SYMBOL_NUMBER,
+                        HFSTOL_NO_TABLE_INDEX,
+                        0.0,
+                    ));
+                    total_arcs += 1;
+                    next_target = st_addr;
+                }
+
+                if rest_toks.is_empty() {
+                    root_arcs.push((final_out_sym, next_target, final_w));
+                } else {
+                    root_arcs.push((0, next_target, 0.0));
+                }
+                total_arcs += 1;
+            }
+            first_buckets_ready.push((first_sym, root_arcs));
+        }
+
+        for (first_sym, root_arcs) in first_buckets_ready {
+            let bucket_addr =
+                HFSTOL_TRANSITION_TARGET_TABLE_START + u32::try_from(trans_entries.len()).unwrap();
+            index_entries[1 + usize::from(first_sym)] = (first_sym, bucket_addr);
+            for (out_id, dst, w) in root_arcs {
+                trans_entries.push((first_sym, out_id, dst, w));
+            }
+            trans_entries.push((
+                HFSTOL_NO_SYMBOL_NUMBER,
+                HFSTOL_NO_SYMBOL_NUMBER,
+                HFSTOL_NO_TABLE_INDEX,
+                0.0,
+            ));
+        }
+
+        let mut out = Vec::new();
+        out.extend_from_slice(HFSTOL_MAGIC);
+        let props: &[u8] = if weighted {
+            b"version\x003.3\0type\0HFST_OLW\0\0"
+        } else {
+            b"version\x003.3\0type\0HFST_OL\0\0"
+        };
+        out.extend_from_slice(&u16::try_from(props.len()).unwrap().to_le_bytes());
+        out.push(0);
+        out.extend_from_slice(props);
+
+        out.extend_from_slice(&num_input.to_le_bytes());
+        out.extend_from_slice(&num_syms.to_le_bytes());
+        out.extend_from_slice(&u32::try_from(index_entries.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(&u32::try_from(trans_entries.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(&(1_u32 + total_arcs).to_le_bytes());
+        out.extend_from_slice(&total_arcs.to_le_bytes());
+        out.extend_from_slice(&u32::from(weighted).to_le_bytes());
+        for _ in 0..8 {
+            out.extend_from_slice(&0_u32.to_le_bytes());
+        }
+
+        for s in &all_syms {
+            out.extend_from_slice(s.as_bytes());
+            out.push(0);
+        }
+        for (in_s, tgt) in index_entries {
+            out.extend_from_slice(&in_s.to_le_bytes());
+            out.extend_from_slice(&tgt.to_le_bytes());
+        }
+        for (in_s, out_s, tgt, w) in trans_entries {
+            out.extend_from_slice(&in_s.to_le_bytes());
+            out.extend_from_slice(&out_s.to_le_bytes());
+            out.extend_from_slice(&tgt.to_le_bytes());
+            if weighted {
+                out.extend_from_slice(&w.to_bits().to_le_bytes());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn parse_fst_analysis_supports_omorfi_emmorph_trmorph_and_plus_separated_formats() {
+        let om = parse_fst_analysis(
+            "[WORD_ID=kirja][UPOS=NOUN][BOUNDARY=COMPOUND][WORD_ID=kauppa][UPOS=NOUN][NUM=SG][CASE=INE][CLIT=KIN]",
+            FstAnalysisFormat::OmorfiBracketed,
+            250_000,
+        )
+        .unwrap();
+        assert_eq!(om.lemma.as_ref(), "kirjakauppa");
+        assert_eq!(om.upos, Some(Pos::Noun));
+        assert_eq!(om.feats.get("Number").map(Box::as_ref), Some("Sing"));
+        assert_eq!(om.feats.get("Case").map(Box::as_ref), Some("Ine"));
+        assert_eq!(om.feats.get("Clitic").map(Box::as_ref), Some("Kin"));
+        assert_eq!(om.clitic_tag.as_deref(), Some("KIN"));
+
+        let em = parse_fst_analysis("alma[/N][Pl][Ins]", FstAnalysisFormat::EmMorphBracketed, 0)
+            .unwrap();
+        assert_eq!(em.lemma.as_ref(), "alma");
+        assert_eq!(em.upos, Some(Pos::Noun));
+        assert_eq!(em.feats.get("Number").map(Box::as_ref), Some("Plur"));
+        assert_eq!(em.feats.get("Case").map(Box::as_ref), Some("Ins"));
+
+        let trm = parse_fst_analysis(
+            "İstanbul<N:prop><loc>",
+            FstAnalysisFormat::TrMorphTagged,
+            100_000,
+        )
+        .unwrap();
+        assert_eq!(trm.lemma.as_ref(), "İstanbul");
+        assert_eq!(trm.upos, Some(Pos::Propn));
+        assert_eq!(trm.feats.get("Case").map(Box::as_ref), Some("Loc"));
+
+        let plus =
+            parse_fst_analysis("ev+NOUN+PL+ABL", FstAnalysisFormat::PlusSeparated, 0).unwrap();
+        assert_eq!(plus.lemma.as_ref(), "ev");
+        assert_eq!(plus.upos, Some(Pos::Noun));
+        assert_eq!(plus.feats.get("Number").map(Box::as_ref), Some("Plur"));
+        assert_eq!(plus.feats.get("Case").map(Box::as_ref), Some("Abl"));
+    }
+
+    #[test]
+    fn morphotactic_fst_engine_projects_slots_allomorphs_turkish_casing_and_external_hfstol() {
+        const CAT_NOUN: u32 = 1;
+        const PHON_FRONT: u32 = 1 << 0;
+        const PHON_BACK: u32 = 1 << 1;
+        const PHON_VOICING: u32 = 1 << 2;
+
+        let roots = vec![
+            MorphotacticRootEntry::new("ev", "ev", "TR_NOUN")
+                .with_upos(Pos::Noun)
+                .with_category_mask(CAT_NOUN)
+                .with_phon_flags(PHON_FRONT),
+            MorphotacticRootEntry::new("istanbul", "İstanbul", "TR_PROPN")
+                .with_upos(Pos::Propn)
+                .with_category_mask(CAT_NOUN)
+                .with_phon_flags(PHON_BACK),
+            MorphotacticRootEntry::new("kitap", "kitap", "TR_NOUN")
+                .with_upos(Pos::Noun)
+                .with_category_mask(CAT_NOUN)
+                .with_phon_flags(PHON_BACK | PHON_VOICING),
+            MorphotacticRootEntry::new("talo", "talo", "FI_NOUN")
+                .with_upos(Pos::Noun)
+                .with_category_mask(CAT_NOUN)
+                .with_phon_flags(PHON_BACK),
+            MorphotacticRootEntry::new("alma", "alma", "HU_NOUN")
+                .with_upos(Pos::Noun)
+                .with_category_mask(CAT_NOUN)
+                .with_phon_flags(PHON_BACK),
+        ];
+
+        let rules = vec![
+            MorphotacticSuffixRule::new(40, "kin", MorphemeRole::Enclitic, CAT_NOUN, "FI_CLIT_KIN")
+                .with_feat("Clitic", "Kin"),
+            MorphotacticSuffixRule::new(30, "ssa", MorphemeRole::Suffix, CAT_NOUN, "FI_INE")
+                .with_phon_constraints(PHON_BACK, 0)
+                .with_feat("Case", "Ine"),
+            MorphotacticSuffixRule::new(30, "de", MorphemeRole::Suffix, CAT_NOUN, "TR_LOC_FRONT")
+                .with_phon_constraints(PHON_FRONT, 0)
+                .with_feat("Case", "Loc"),
+            MorphotacticSuffixRule::new(30, "da", MorphemeRole::Suffix, CAT_NOUN, "TR_LOC_BACK")
+                .with_phon_constraints(PHON_BACK, 0)
+                .with_feat("Case", "Loc"),
+            // Voiced stop restoration (`kitab` + `ı` -> `kitap` + `ı`, testing 1-byte `b`/`p` & 2-byte `ı`).
+            MorphotacticSuffixRule::new(30, "ı", MorphemeRole::Suffix, CAT_NOUN, "TR_ACC_VOICED")
+                .with_allomorph(1, "p")
+                .with_phon_constraints(PHON_BACK | PHON_VOICING, 0)
+                .with_feat("Case", "Acc"),
+            // Vowel-lengthening restoration (`almá` [5 B] + `val` [3 B] -> `alma` [4 B]).
+            MorphotacticSuffixRule::new(30, "val", MorphemeRole::Suffix, CAT_NOUN, "HU_INS_LEN")
+                .with_allomorph(1, "a")
+                .with_phon_constraints(PHON_BACK, 0)
+                .with_feat("Case", "Ins"),
+            MorphotacticSuffixRule::new(10, "ler", MorphemeRole::Suffix, CAT_NOUN, "TR_PL_FRONT")
+                .with_phon_constraints(PHON_FRONT, 0)
+                .with_feat("Number", "Plur"),
+        ];
+
+        let engine = MorphotacticFstEngine::new("multi", roots.clone(), rules.clone()).unwrap();
+
+        // 1. Multi-byte Turkish `'İ'` (2 bytes) -> `'i'` (1 byte) lookup preserves exact original bytes!
+        let ist_text = "İstanbulda";
+        let ist_word = engine
+            .analyze_word_with_lookup(ist_text, 0..ist_text.len(), "istanbulda")
+            .unwrap()
+            .unwrap();
+        assert_eq!(ist_word.lemma.as_deref(), Some("İstanbul"));
+        let ist_ms =
+            project_analyzed_word(ist_text, &ist_word, SegmentationGranularity::MorphemeSplit)
+                .unwrap();
+        let ist_pieces: Vec<&str> = ist_ms
+            .iter()
+            .map(|s| &ist_text[s.orig_span.clone()])
+            .collect();
+        assert_eq!(ist_pieces, vec!["İstanbul", "da"]);
+
+        // 2. Multi-byte stem allomorph restoration (`"almával"` -> `"almá"` + `"val"`, lemma `"alma"`).
+        let alma_text = "almával";
+        let alma_word = engine
+            .analyze_word(alma_text, 0..alma_text.len())
+            .unwrap()
+            .unwrap();
+        assert_eq!(alma_word.lemma.as_deref(), Some("alma"));
+        let alma_ms = project_analyzed_word(
+            alma_text,
+            &alma_word,
+            SegmentationGranularity::MorphemeSplit,
+        )
+        .unwrap();
+        let alma_pieces: Vec<&str> = alma_ms
+            .iter()
+            .map(|s| &alma_text[s.orig_span.clone()])
+            .collect();
+        assert_eq!(alma_pieces, vec!["almá", "val"]);
+
+        // 3. Finnish case suffix stays attached in CliticSplit while `-kin` enclitic splits!
+        let fi_text = "talossakin";
+        let fi_word = engine
+            .analyze_word(fi_text, 0..fi_text.len())
+            .unwrap()
+            .unwrap();
+        let fi_cs =
+            project_analyzed_word(fi_text, &fi_word, SegmentationGranularity::CliticSplit).unwrap();
+        let fi_cs_pieces: Vec<&str> = fi_cs
+            .iter()
+            .map(|s| &fi_text[s.orig_span.clone()])
+            .collect();
+        assert_eq!(fi_cs_pieces, vec!["talossa", "kin"]);
+        assert_eq!(fi_cs[0].lemma.as_deref(), Some("talo"));
+
+        let fi_ms =
+            project_analyzed_word(fi_text, &fi_word, SegmentationGranularity::MorphemeSplit)
+                .unwrap();
+        let fi_ms_pieces: Vec<&str> = fi_ms
+            .iter()
+            .map(|s| &fi_text[s.orig_span.clone()])
+            .collect();
+        assert_eq!(fi_ms_pieces, vec!["talo", "ssa", "kin"]);
+
+        // 4. External synthetic `.hfstol` (`OmorfiBracketed`) overrides lemma/features cleanly.
+        let hfstol_bytes = build_minimal_hfstol_bytes(
+            true,
+            &[(
+                &["k", "ä", "s", "i", "k", "i", "n"],
+                "[WORD_ID=käsi][UPOS=NOUN][NUM=SG][CASE=NOM][CLIT=KIN]",
+                0.5,
+            )],
+        );
+        let ext_engine = MorphotacticFstEngine::new("fi", roots, rules)
+            .unwrap()
+            .with_external_hfstol_reader(
+                hfstol_bytes.as_slice(),
+                FstAnalysisFormat::OmorfiBracketed,
+                &SegmenterLimits::default(),
+            )
+            .unwrap();
+        assert!(ext_engine.has_external_fst());
+
+        let kasi_text = "käsikin";
+        let kasi_word = ext_engine
+            .analyze_word(kasi_text, 0..kasi_text.len())
+            .unwrap()
+            .unwrap();
+        assert_eq!(kasi_word.lemma.as_deref(), Some("käsi"));
+        assert_eq!(kasi_word.upos, Some(Pos::Noun));
+        assert_eq!(kasi_word.feats.get("Clitic").map(Box::as_ref), Some("Kin"));
     }
 }

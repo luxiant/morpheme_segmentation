@@ -839,3 +839,158 @@ fn arabic_rtl_tashkeel_tatweel_lil_fusion_and_units_preserve_lossless_text_acros
         }
     }
 }
+
+// DD:DQ-63 — Verify lossless Doc::text() == input across all 3 granularities on Turkish İ/ı casing, apostrophe inflections, and numerals.
+#[cfg(feature = "lang-tr")]
+#[test]
+fn turkish_dotted_i_apostrophes_and_morphophonemics_preserve_lossless_text_across_all_granularities()
+ {
+    use spacy_segmenters::{BlankOptions, TurkishOptions, blank_with_options};
+
+    let base_opts = TurkishOptions::new().with_replace_dict_lines([
+        "İstanbul [P:Noun,Prop]",
+        "Ankara [P:Noun,Prop]",
+        "kitap [P:Noun]",
+        "burun [P:Noun; A:LastVowelDrop]",
+        "şehir [P:Noun; A:LastVowelDrop]",
+        "hak [P:Noun; A:Doubling,NoVoicing]",
+        "zeytinyağı [P:Noun; A:CompoundP3sg; Roots:zeytin-yağ]",
+        "incelemek [P:Verb]",
+        "kullanmak [P:Verb]",
+        "bulmak [P:Verb]",
+    ]);
+
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  İSTANBUL'DAN ve Ank.'da 1914'teki AB kararını Dr.la & A.B.D.'de inceledi! 👨‍👩‍👧‍👦🦀\r\n\t-4ten +6ya 9’daki 2-3-1987 3-B  ",
+        "Kitabımız burnu şehrin hakkı zeytinyağları kullanılmıyordu bulamadım https://www.duygu.com.tr'dan.",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        for split_apos in [false, true] {
+            let nlp = blank_with_options(
+                "tr",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_register_extensions(true)
+                    .with_turkish_options(base_opts.clone().with_split_apostrophe_case(split_apos)),
+            )
+            .unwrap();
+
+            for &input in &cases {
+                let doc = nlp.call(input).unwrap();
+                assert_eq!(doc.text(), input);
+                for tok in doc.iter() {
+                    assert!(!tok.text().is_empty());
+                }
+            }
+        }
+    }
+}
+
+// DD:DQ-64 — Verify lossless Doc::text() == input across all 3 granularities on Finnish gradation, enclitic particles, contractions, and colon inflections.
+#[cfg(feature = "lang-fi")]
+#[test]
+fn finnish_gradation_enclitics_contractions_and_colons_preserve_lossless_text_across_all_granularities()
+ {
+    use spacy_segmenters::{BlankOptions, FinnishOptions, blank_with_options};
+
+    let base_opts = FinnishOptions::new().with_replace_dict_lines([
+        "talo\ts\t1",
+        "katu\ts\t1*F",
+        "käsi\ts\t27",
+        "kirja\ts\t9",
+        "kauppa\ts\t9*B",
+        "tulla\tv\t67",
+        "päättää\tv\t53*C",
+    ]);
+
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  Päätimme ettemme tule! Talokin, talossani ja kadulla onko kirjoja? 👨‍👩‍👧‍👦🦀\r\n\tVTT:ssa EU:n n:o 14:s 1700-luvulle taide-elokuva  ",
+        "Miksei ja vaikkeivat käy kirjakaupassa ennen v:ta 2026, esim. klo 15.30.",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        for split_enc in [true, false] {
+            let nlp = blank_with_options(
+                "fi",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_register_extensions(true)
+                    .with_finnish_options(
+                        base_opts.clone().with_split_enclitic_particles(split_enc),
+                    ),
+            )
+            .unwrap();
+
+            for &input in &cases {
+                let doc = nlp.call(input).unwrap();
+                assert_eq!(doc.text(), input);
+                for tok in doc.iter() {
+                    assert!(!tok.text().is_empty());
+                }
+            }
+        }
+    }
+}
+
+// DD:DQ-65 — Verify lossless Doc::text() == input across all 3 granularities on Hungarian vowel lengthening, digraph assimilation, -e clitics, and temperatures.
+#[cfg(feature = "lang-hu")]
+#[test]
+fn hungarian_lengthening_assimilation_e_clitic_and_degrees_preserve_lossless_text_across_all_granularities()
+ {
+    use spacy_segmenters::{BlankOptions, HungarianOptions, blank_with_options};
+
+    let base_opts = HungarianOptions::new()
+        .with_replace_words([
+            "alma", "zene", "kéz", "busz", "király", "tud", "lakik", "ló", "bokor",
+        ])
+        .with_oblique_stem("lov", "ló")
+        .with_oblique_stem("bokr", "bokor")
+        .with_direct_form("tudod", "tud");
+
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  Tudod-e, hogy almával, kézzel, busszal és királlyal jöttek? 👨‍👩‍👧‍👦🦀\r\n\tLakik-e vs Lakik-elem és (lakik)-e!  ",
+        "2026-ban a 99° és 99°-ben, 100°C-ben, 100°C. meg 20 °C. valamint -0,99%-ben és 5$-ban.",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        for split_q in [true, false] {
+            let nlp = blank_with_options(
+                "hu",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_register_extensions(true)
+                    .with_hungarian_options(
+                        base_opts.clone().with_split_interrogative_clitic(split_q),
+                    ),
+            )
+            .unwrap();
+
+            for &input in &cases {
+                let doc = nlp.call(input).unwrap();
+                assert_eq!(doc.text(), input);
+                for tok in doc.iter() {
+                    assert!(!tok.text().is_empty());
+                }
+            }
+        }
+    }
+}

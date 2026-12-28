@@ -33,6 +33,10 @@ use spacy_segmenters::SegmenterDocTokenizer;
 // DD:DQ-57 — Verify Hebrew ("he") blank pipeline against >= 25 clean-room Wiktionary + spaCy v3.8.21 RTL JSONL parity fixtures.
 // DD:DQ-58 — Verify Arabic ("ar") blank pipeline against >= 25 Camel Morph MSA v1.0 + spaCy v3.8.21 RTL JSONL parity fixtures.
 // DD:DQ-59 — Verify simultaneous expected_tokens, expected_spaces, expected_lemmas, Sentencizer, and DocBin round-trips for he and ar.
+// DD:DQ-63 — Verify Turkish ("tr") blank pipeline against >= 25 Zemberek + spaCy v3.8.21 JSONL parity fixtures.
+// DD:DQ-64 — Verify Finnish ("fi") blank pipeline against >= 25 clean-room Kotus 2024 + spaCy v3.8.21 JSONL parity fixtures.
+// DD:DQ-65 — Verify Hungarian ("hu") blank pipeline against >= 25 clean-room Wiktionary + spaCy v3.8.21 JSONL parity fixtures.
+// DD:DQ-66 — Verify simultaneous expected_tokens, expected_spaces, expected_lemmas, Sentencizer, and DocBin round-trips across tr, fi, and hu.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParityFixture {
@@ -277,11 +281,12 @@ fn run_language_parity_suite_with_upstream(
         .unwrap();
 
     let mut bin = DocBin::new();
+    let mut failures = Vec::new();
     for (idx, case) in fixtures.iter().enumerate() {
         assert_eq!(case.upstream_version, expected_upstream);
         let doc = nlp.call(&case.input).unwrap();
         if let Some(diff) = verify_parity_case(&doc, case) {
-            panic!("{lang_code} fixture #{idx} failed parity verification:\n{diff}");
+            failures.push(format!("{lang_code} fixture #{idx}:\n{diff}"));
         }
         let sents = doc.sents().unwrap();
         if !doc.is_empty() && doc.iter().any(|t| !t.is_space()) {
@@ -292,6 +297,12 @@ fn run_language_parity_suite_with_upstream(
         }
         bin.add(&doc).unwrap();
     }
+    assert!(
+        failures.is_empty(),
+        "{lang_code} parity failures ({}):\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
 
     let payload = bin.to_bytes().unwrap();
     let restored = DocBin::from_bytes(&payload)
@@ -529,4 +540,26 @@ fn parity_he_matches_clean_room_wiktionary_spacy_fixtures() {
 #[test]
 fn parity_ar_matches_camel_morph_spacy_fixtures() {
     run_language_parity_suite_with_upstream("ar", 25, "camel-morph-msa-1.0-spacy-3.8.21-clitic-v1");
+}
+
+#[cfg(all(feature = "lang-tr", feature = "bundled-dicts"))]
+#[test]
+fn parity_tr_matches_zemberek_spacy_clitic_fixtures() {
+    run_language_parity_suite_with_upstream("tr", 25, "zemberek-0.17.1-spacy-3.8.21-clitic-v1");
+}
+
+#[cfg(all(feature = "lang-fi", feature = "bundled-dicts"))]
+#[test]
+fn parity_fi_matches_kotus_spacy_clitic_fixtures() {
+    run_language_parity_suite_with_upstream("fi", 25, "kotus-2024-spacy-3.8.21-clitic-v1");
+}
+
+#[cfg(all(feature = "lang-hu", feature = "bundled-dicts"))]
+#[test]
+fn parity_hu_matches_wiktionary_spacy_clitic_fixtures() {
+    run_language_parity_suite_with_upstream(
+        "hu",
+        25,
+        "wiktionary-cc-by-sa-4.0-spacy-3.8.21-clitic-v1",
+    );
 }

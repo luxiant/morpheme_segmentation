@@ -35,12 +35,18 @@ use crate::engines::{EngineArchetype, RawSegmenter, SegmentationGranularity};
 use crate::langs::b::ar::{ArabicOptions, ArabicSegmenter};
 #[cfg(feature = "lang-fa")]
 use crate::langs::b::fa::{PersianHazmOptions, PersianHazmSegmenter};
+#[cfg(feature = "lang-fi")]
+use crate::langs::b::fi::{FinnishOptions, FinnishSegmenter};
 #[cfg(feature = "lang-he")]
 use crate::langs::b::he::{HebrewOptions, HebrewSegmenter};
+#[cfg(feature = "lang-hu")]
+use crate::langs::b::hu::{HungarianOptions, HungarianSegmenter};
 #[cfg(feature = "lang-id")]
 use crate::langs::b::id::{MalayIndonesianOptions, MalayIndonesianSegmenter};
 #[cfg(feature = "lang-tl")]
 use crate::langs::b::tl::{TagalogAffixOptions, TagalogAffixSegmenter};
+#[cfg(feature = "lang-tr")]
+use crate::langs::b::tr::{TurkishOptions, TurkishSegmenter};
 #[cfg(feature = "lang-ur")]
 use crate::langs::b::ur::{UrduOptions, UrduSegmenter};
 #[cfg(feature = "lang-th")]
@@ -70,6 +76,8 @@ use crate::limits::SegmenterLimits;
 // DD:DQ-53 — Bind Archetype B defaults (STOP_WORDS, LIKE_NUM, IS_CURRENCY, RTL WritingSystem) and custom BlankOptions overrides.
 // DD:DQ-55 — Route active Semitic languages (he, ar) through SegmenterLanguageSpec and BlankOptions.
 // DD:DQ-59 — Bind HebrewOptions and ArabicOptions direct injection slots and propagate external resource serializability.
+// DD:DQ-61 — Route all 10 active Archetype B languages (including tr, fi, hu) through SegmenterLanguageSpec and BlankOptions.
+// DD:DQ-66 — Bind TurkishOptions, FinnishOptions, and HungarianOptions direct injection slots and external .hfstol serializability.
 
 /// Canonical `@tokenizers` factory identifier registered in [`RegistryHub`].
 pub const SEGMENTER_TOKENIZER_FACTORY: &str = "spacy_segmenters.SegmenterTokenizer.v1";
@@ -247,6 +255,15 @@ pub struct BlankOptions<'a> {
     /// Optional Arabic (`ar`) Camel Morph / BAMA / ALMORGEANA configuration and lexicon overrides.
     #[cfg(feature = "lang-ar")]
     pub arabic_options: Option<ArabicOptions>,
+    /// Optional Turkish (`tr`) `Zemberek` / external `.hfstol` configuration and lexicon overrides.
+    #[cfg(feature = "lang-tr")]
+    pub turkish_options: Option<TurkishOptions>,
+    /// Optional Finnish (`fi`) Kotus / external `.hfstol` configuration and lexicon overrides.
+    #[cfg(feature = "lang-fi")]
+    pub finnish_options: Option<FinnishOptions>,
+    /// Optional Hungarian (`hu`) Wiktionary / external `.hfstol` configuration and lexicon overrides.
+    #[cfg(feature = "lang-hu")]
+    pub hungarian_options: Option<HungarianOptions>,
     /// Optional caller-managed [`LanguageRegistry`].
     pub lang_registry: Option<&'a LanguageRegistry>,
     /// Optional caller-managed [`FactoryRegistry`] (defaults to `spacy-rules` built-in factories).
@@ -304,6 +321,18 @@ impl fmt::Debug for BlankOptions<'_> {
         #[cfg(feature = "lang-ar")]
         {
             s.field("arabic_options", &self.arabic_options);
+        }
+        #[cfg(feature = "lang-tr")]
+        {
+            s.field("turkish_options", &self.turkish_options);
+        }
+        #[cfg(feature = "lang-fi")]
+        {
+            s.field("finnish_options", &self.finnish_options);
+        }
+        #[cfg(feature = "lang-hu")]
+        {
+            s.field("hungarian_options", &self.hungarian_options);
         }
         s.field("lang_registry", &self.lang_registry)
             .field("factory_registry", &self.factory_registry)
@@ -421,6 +450,30 @@ impl<'a> BlankOptions<'a> {
     #[must_use]
     pub fn with_arabic_options(mut self, arabic_options: ArabicOptions) -> Self {
         self.arabic_options = Some(arabic_options);
+        self
+    }
+
+    /// Configures Turkish (`tr`) apostrophe-case and custom/external `.dict` or `.hfstol` options.
+    #[cfg(feature = "lang-tr")]
+    #[must_use]
+    pub fn with_turkish_options(mut self, turkish_options: TurkishOptions) -> Self {
+        self.turkish_options = Some(turkish_options);
+        self
+    }
+
+    /// Configures Finnish (`fi`) enclitic-particle and custom/external Kotus or `.hfstol` options.
+    #[cfg(feature = "lang-fi")]
+    #[must_use]
+    pub fn with_finnish_options(mut self, finnish_options: FinnishOptions) -> Self {
+        self.finnish_options = Some(finnish_options);
+        self
+    }
+
+    /// Configures Hungarian (`hu`) `-e` clitic and custom/external lexicon or `.hfstol` options.
+    #[cfg(feature = "lang-hu")]
+    #[must_use]
+    pub fn with_hungarian_options(mut self, hungarian_options: HungarianOptions) -> Self {
+        self.hungarian_options = Some(hungarian_options);
         self
     }
 }
@@ -658,7 +711,10 @@ type DirectSegmenterTriple = (&'static str, Arc<dyn RawSegmenter>, bool);
     feature = "lang-fa",
     feature = "lang-ur",
     feature = "lang-he",
-    feature = "lang-ar"
+    feature = "lang-ar",
+    feature = "lang-tr",
+    feature = "lang-fi",
+    feature = "lang-hu"
 ))]
 fn extract_custom_direct_segmenter(
     lang: &str,
@@ -789,6 +845,45 @@ fn extract_custom_direct_segmenter(
             out = Some(("ar", Arc::new(seg), serializable));
         }
     }
+    #[cfg(feature = "lang-tr")]
+    if let Some(tr_opts) = options.turkish_options.take() {
+        if canonical_target != "tr" {
+            return Err(SpacyError::InvalidInput(format!(
+                "BlankOptions::turkish_options is only valid for Turkish ('tr'), found '{lang}'"
+            )));
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !tr_opts.uses_external_resources();
+            let seg = TurkishSegmenter::with_options(tr_opts)?;
+            out = Some(("tr", Arc::new(seg), serializable));
+        }
+    }
+    #[cfg(feature = "lang-fi")]
+    if let Some(fi_opts) = options.finnish_options.take() {
+        if canonical_target != "fi" {
+            return Err(SpacyError::InvalidInput(format!(
+                "BlankOptions::finnish_options is only valid for Finnish ('fi'), found '{lang}'"
+            )));
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !fi_opts.uses_external_resources();
+            let seg = FinnishSegmenter::with_options(fi_opts)?;
+            out = Some(("fi", Arc::new(seg), serializable));
+        }
+    }
+    #[cfg(feature = "lang-hu")]
+    if let Some(hu_opts) = options.hungarian_options.take() {
+        if canonical_target != "hu" {
+            return Err(SpacyError::InvalidInput(format!(
+                "BlankOptions::hungarian_options is only valid for Hungarian ('hu'), found '{lang}'"
+            )));
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !hu_opts.uses_external_resources();
+            let seg = HungarianSegmenter::with_options(hu_opts)?;
+            out = Some(("hu", Arc::new(seg), serializable));
+        }
+    }
     Ok(out)
 }
 
@@ -801,7 +896,10 @@ fn extract_custom_direct_segmenter(
     feature = "lang-fa",
     feature = "lang-ur",
     feature = "lang-he",
-    feature = "lang-ar"
+    feature = "lang-ar",
+    feature = "lang-tr",
+    feature = "lang-fi",
+    feature = "lang-hu"
 )))]
 const fn extract_custom_direct_segmenter(
     _lang: &str,

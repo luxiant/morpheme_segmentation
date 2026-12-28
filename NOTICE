@@ -25,7 +25,8 @@ Core Runtime Dependencies and Upstream Baseline
   LIKE_NUM, IS_CURRENCY, and writing-system tables adapted from `spacy/lang/*`
   (including Indonesian `spacy/lang/id`, Malay `spacy/lang/ms`, Tagalog
   `spacy/lang/tl`, Persian `spacy/lang/fa`, Urdu `spacy/lang/ur`, Hebrew
-  `spacy/lang/he`, Arabic `spacy/lang/ar`, Thai `spacy/lang/th`, Chinese
+  `spacy/lang/he`, Arabic `spacy/lang/ar`, Turkish `spacy/lang/tr`, Finnish
+  `spacy/lang/fi`, Hungarian `spacy/lang/hu`, Thai `spacy/lang/th`, Chinese
   `spacy/lang/zh`, and Vietnamese `spacy/lang/vi`), and offline golden
   tokenizer parity test cases adapted from `spacy/tests/lang/*`.
 
@@ -161,6 +162,57 @@ Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
   with zlib level 9 (385,371 bytes). No GPL `PyArabic`, `AraMorph`, or
   `calima-msa-r13` assets are included in this file.
 
+- `resources/tr_words.zlib` (Turkish root, lemma, part-of-speech, and
+  morphophonemic root-attribute lexicon)
+  Source: `morphology/src/main/resources/tr/*.dict` (`master-dictionary.dict`,
+  `abbreviations.dict`, `proper.dict`, `non-tdk.dict`, `person-names.dict`,
+  `locations-tr.dict`, `proper-from-corpus.dict`, `informal.dict`,
+  `tdk-obsolete.dict`) and `special-dictionary-item-root-suffix-data` from
+  Zemberek-NLP (https://github.com/ahmetaa/zemberek-nlp)
+  Copyright 2018 Ahmet A. Akin, Mehmet D. Akin
+  License: Apache License, Version 2.0 (Apache-2.0)
+  Preparation and modifications: Parsed all nine `.dict` files (including
+  case-insensitive `Pr:`/`pr:` pronunciation tags) and five special root-suffix
+  items (`su`, `akarsu`, `aksu`, `biz`, `siz`), computed automatic
+  `TurkishDictionaryLoader` root attributes and 924 `CompoundP3sgRoot` entries,
+  serialized 95,901 entries into a deterministic compact TSV representation
+  (1,404,204 bytes uncompressed), and compressed with zlib level 9 (379,728
+  bytes). Zemberek's statistical disambiguation model (`model_15k_v25.bin`) is
+  excluded.
+
+- `resources/fi_words.zlib` (Finnish headword, part-of-speech, and Kotus
+  inflection/consonant-gradation lexicon)
+  Source: `Nykysuomen sanalista` (2024 release, `nykysuomensanalista2024.txt`)
+  published by Kotimaisten kielten keskus — Institute for the Languages of
+  Finland (Kotus, https://kaino.kotus.fi/sanat/nykysuomi/)
+  Copyright: Kotimaisten kielten keskus (Institute for the Languages of Finland)
+  License: Creative Commons Attribution 4.0 International
+  (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/)
+  Preparation and modifications: Encoded all 50 `Sanaluokka` part-of-speech
+  strings via bijective short codes while preserving every `Taivutustiedot`
+  inflection class (`1`–`78`, `99`) and consonant-gradation marker (`*`,
+  `*A`–`*M`) across all 104,263 unique headwords (104,363 paradigm combinations
+  from 104,743 source rows; 1,648,934 bytes uncompressed), sorted in ascending
+  UTF-8 byte order, and compressed with zlib level 9 (448,736 bytes). No GPL-3.0
+  `Omorfi` source code or lexicon files are included in this file.
+
+- `resources/hu_words.zlib` (Hungarian base lemma, irregular oblique stem, and
+  inflected-form mapping lexicon)
+  Source: Hungarian (`lang_code == "hu"`) headword and inflection entries from
+  Wiktionary (https://www.wiktionary.org/) extracted by wiktextract / kaikki.org
+  (https://kaikki.org/dictionary/Hungarian/)
+  Copyright: Wiktionary contributors and kaikki.org / Tatu Ylonen
+  License: Creative Commons Attribution-ShareAlike 4.0 International
+  (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/)
+  Preparation and modifications: Stream-filtered single-word Hungarian entries
+  excluding affix, phrase, proverb, and punctuation items, and partitioned into
+  35,845 non-`form_of` base lemmas (`#LEMMAS`), 783 irregular plural-derived
+  bound oblique stems (`#OBLIQUE`), and 33,068 direct inflection-to-lemma pairs
+  (`#FORMS`) (69,696 total entries; 1,028,167 bytes uncompressed), sorted in
+  ascending UTF-8 byte order, and compressed with zlib level 9 (279,181 bytes).
+  No GPL-3.0 or `CC BY-NC-SA 4.0` `emMorph` source code or lexicon files are
+  included in this file.
+
 ================================================================================
 Permissive Reference Implementations and Eligible Upstream Sources
 ================================================================================
@@ -241,6 +293,27 @@ permissively licensed projects:
 - Zemberek-NLP (https://github.com/ahmetaa/zemberek-nlp)
   Copyright 2018 Ahmet A. Akin, Mehmet D. Akin
   License: Apache License, Version 2.0 (Apache-2.0)
+  Scope: Turkish `.dict` lexicon attribute grammar, `RootAttribute`
+  morphophonemic flags (`Voicing`, `NoVoicing`, `InverseHarmony`, `Doubling`,
+  `LastVowelDrop`, `ProgressiveVowelDrop`, `CompoundP3sgRoot`), and
+  `TurkishDictionaryLoader` automatic attribute inference adapted in
+  `src/langs/b/tr.rs` without statistical models.
+
+- TRmorph (https://github.com/coltekin/TRmorph)
+  Copyright (c) 2010-2024 Cagri Coltekin
+  License: MIT License
+  Scope: Reference for Turkish morphotactic suffix-slot ordering, two-way and
+  four-way vowel-harmony constraints, and angle-bracketed `<N>`/`<V>` morphological
+  tag conventions (`FstAnalysisFormat::TrMorphTagged`) supported in
+  `src/engines/affix_fst.rs` and `src/langs/b/tr.rs`.
+
+- Kotus — Institute for the Languages of Finland
+  (`Nykysuomen sanalista 2024`, https://kaino.kotus.fi/sanat/nykysuomi/)
+  Copyright Kotimaisten kielten keskus
+  License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+  Scope: Finnish inflection class (`1`–`78`) and quantitative/qualitative
+  consonant-gradation (`*`, `*A`–`*M`) paradigm classifications consumed by the
+  clean-room `FinnishSegmenter` in `src/langs/b/fi.rs`.
 
 - JUMAN (https://github.com/ku-nlp/juman)
   Copyright (c) 2012 Kyoto University

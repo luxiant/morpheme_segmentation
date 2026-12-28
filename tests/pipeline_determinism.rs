@@ -57,6 +57,12 @@ use spacy_segmenters::{
 // DD:DQ-57 — Validate Hebrew RTL WritingSystem, מש״ה וכל״ב proclitics, fused definite articles, Gershayim preservation, STOP_WORDS/LIKE_NUM, and external dictionaries.
 // DD:DQ-58 — Validate Arabic RTL WritingSystem, UD_Arabic-PADT clitic splits, للكتاب fusion, 14كم unit splits, 16 safe exceptions, and STOP_WORDS/LIKE_NUM.
 // DD:DQ-59 — Validate Semitic BlankOptions (hebrew_options, arabic_options), external-loader serializability, and no-dict SpacyError::Config errors.
+// DD:DQ-61 — Confirm all 10 Archetype B languages (ar, fa, fi, he, hu, id, ms, tl, tr, ur) eliminate O-3 Unimplemented errors while O-4 (ja, ko) remains active.
+// DD:DQ-62 — Validate external synthetic .hfstol file loading (TRmorph, Omorfi, emMorph formats) and Token._.morphemes projection across tr, fi, and hu pipelines.
+// DD:DQ-63 — Validate Turkish morphophonemics, apostrophe inflections, multi-word NORM exceptions, STOP_WORDS/LIKE_NUM, and external dict/.hfstol serializability.
+// DD:DQ-64 — Validate Finnish Kotus gradation, enclitic particle splitting, negative contractions, colon inflections, STOP_WORDS/LIKE_NUM, and external dict/.hfstol.
+// DD:DQ-65 — Validate Hungarian vowel lengthening, digraph assimilation, -e interrogative clitic, temperature/date hyphens, STOP_WORDS/LIKE_NUM, and external dict/.hfstol.
+// DD:DQ-66 — Validate BlankOptions (turkish_options, finnish_options, hungarian_options), SpacyError::Config without bundled-dicts, and multithreaded DocBin determinism.
 
 #[test]
 fn pipeline_integrates_sentencizer_matcher_docbin_and_explain() {
@@ -281,8 +287,8 @@ fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
         assert!(!err2.to_string().contains("DD:"));
     }
 
-    // Verify remaining O-3 (Archetype B) and O-4 (Archetype D) deferred errors directly on representative deferred catalog entries.
-    for (iso, expected_deferred) in [("tr", "O-3"), ("ko", "O-4")] {
+    // Verify remaining O-4 (Archetype D: ja, ko) deferred errors directly on catalog entries.
+    for (iso, expected_deferred) in [("ja", "O-4"), ("ko", "O-4")] {
         let entry = lookup_catalog_entry(iso).unwrap();
         assert!(!entry.is_implemented);
         assert_eq!(entry.deferred_id, expected_deferred);
@@ -466,19 +472,13 @@ fn all_3_archetype_c_languages_eliminate_o2_unimplemented_errors() {
         }
     }
 
-    // Confirm zero remaining deferred entries anywhere in LANGUAGE_CATALOG carry closed O-2.
+    // Confirm zero remaining deferred entries anywhere in LANGUAGE_CATALOG carry closed O-1..O-3.
     for entry in LANGUAGE_CATALOG {
         if !entry.is_implemented {
-            assert_ne!(
-                entry.deferred_id, "O-2",
-                "deferred entry '{}' must not reference closed O-2",
-                entry.lang_code
-            );
-            assert!(
-                matches!(entry.deferred_id, "O-3" | "O-4"),
+            assert_eq!(
+                entry.deferred_id, "O-4",
                 "unexpected deferred_id '{}' on '{}'",
-                entry.deferred_id,
-                entry.lang_code
+                entry.deferred_id, entry.lang_code
             );
         }
     }
@@ -1290,9 +1290,8 @@ fn vietnamese_pipeline_covers_compounds_morphemes_stopwords_like_num_rdr_and_nod
 }
 
 #[test]
-fn archetype_b_active_7_and_remaining_o3_3_catalog_contracts_hold() {
-    let active_b = ["ar", "fa", "he", "id", "ms", "tl", "ur"];
-    let deferred_b = ["fi", "hu", "tr"];
+fn all_10_archetype_b_languages_eliminate_o3_unimplemented_errors() {
+    let active_b = ["ar", "fa", "fi", "he", "hu", "id", "ms", "tl", "tr", "ur"];
 
     let all_b: Vec<_> = LANGUAGE_CATALOG
         .iter()
@@ -1306,6 +1305,7 @@ fn archetype_b_active_7_and_remaining_o3_3_catalog_contracts_hold() {
             entry.is_implemented,
             "expected Archetype B '{iso}' to be active"
         );
+        assert_eq!(entry.deferred_id, "O-3");
         if entry.is_feature_enabled {
             if cfg!(feature = "bundled-dicts") {
                 let seg = create_raw_segmenter(iso).unwrap();
@@ -1324,26 +1324,24 @@ fn archetype_b_active_7_and_remaining_o3_3_catalog_contracts_hold() {
                 assert!(matches!(blank_err, SpacyError::Config(_)));
                 assert!(!blank_err.to_string().contains("DD:"));
             }
+        } else {
+            let raw_err = match create_raw_segmenter(iso) {
+                Ok(_) => panic!("expected E048 when '{iso}' feature is disabled"),
+                Err(e) => e,
+            };
+            assert_eq!(raw_err.code(), Some("E048"));
+            let blank_err = blank(iso).unwrap_err();
+            assert_eq!(blank_err.code(), Some("E048"));
         }
     }
 
-    for iso in deferred_b {
-        let entry = lookup_catalog_entry(iso).unwrap();
-        assert!(
-            !entry.is_implemented,
-            "expected Archetype B '{iso}' to remain deferred under O-3"
-        );
-        assert_eq!(entry.deferred_id, "O-3");
-        let inst_err = match entry.instantiate_enabled() {
-            Ok(_) => panic!("expected O-3 Unimplemented for deferred '{iso}'"),
-            Err(e) => e,
-        };
-        assert!(matches!(
-            inst_err,
-            SpacyError::Unimplemented { deferred_id: "O-3" }
-        ));
-        assert!(!inst_err.to_string().contains("DD:"));
-    }
+    // Only Archetype D (`ja`, `ko` under `O-4`) remains unimplemented across the entire 40-entry catalog.
+    let unimplemented: Vec<&str> = LANGUAGE_CATALOG
+        .iter()
+        .filter(|e| !e.is_implemented)
+        .map(|e| e.lang_code)
+        .collect();
+    assert_eq!(unimplemented, vec!["ja", "ko"]);
 }
 
 #[cfg(feature = "lang-id")]
@@ -2241,4 +2239,542 @@ fn arabic_pipeline_covers_rtl_camel_morph_clitics_lil_fusion_units_exceptions_ba
     assert_eq!(bama_doc.text(), "وبكتابهم");
     let bama_toks: Vec<&str> = bama_doc.iter().map(|t| t.text()).collect();
     assert_eq!(bama_toks, vec!["و", "ب", "كتاب", "هم"]);
+}
+
+/// Serializes a self-contained weighted `HFST_OLW` `.hfstol` binary mapping whole-word input
+/// symbols (`(surface, analysis_output, weight)`) from indexed start state `0` to final direct
+/// state `1` without any GPL transducer binary dependencies.
+#[cfg(any(feature = "lang-tr", feature = "lang-fi", feature = "lang-hu"))]
+fn serialize_synthetic_word_hfstol(mappings: &[(&str, &str, f32)]) -> Vec<u8> {
+    use spacy_segmenters::{
+        HFSTOL_MAGIC, HFSTOL_NO_SYMBOL_NUMBER, HFSTOL_NO_TABLE_INDEX,
+        HFSTOL_TRANSITION_TARGET_TABLE_START,
+    };
+
+    let mut input_syms: Vec<&str> = vec!["@_EPSILON_SYMBOL_@"];
+    let mut output_syms: Vec<&str> = Vec::new();
+    for &(surf, out, _) in mappings {
+        if !input_syms.contains(&surf) {
+            input_syms.push(surf);
+        }
+        if !output_syms.contains(&out) {
+            output_syms.push(out);
+        }
+    }
+    let num_input = u16::try_from(input_syms.len()).unwrap();
+    let mut all_syms = input_syms.clone();
+    for out_s in &output_syms {
+        if !all_syms.contains(out_s) {
+            all_syms.push(out_s);
+        }
+    }
+    let num_symbols = u16::try_from(all_syms.len()).unwrap();
+    let sym_id =
+        |s: &str| -> u16 { u16::try_from(all_syms.iter().position(|x| x == &s).unwrap()).unwrap() };
+
+    // State 0 in IndexTable: 1 finality header + `num_input` symbol slots.
+    let mut index_entries: Vec<(u16, u32)> =
+        vec![(HFSTOL_NO_SYMBOL_NUMBER, HFSTOL_NO_TABLE_INDEX); 1 + usize::from(num_input)];
+    // Direct final state 1 at TransitionTable[0..2]: finality record + sentinel terminator.
+    let final_state_target = HFSTOL_TRANSITION_TARGET_TABLE_START;
+    let mut trans_entries: Vec<(u16, u16, u32, f32)> = vec![
+        (HFSTOL_NO_SYMBOL_NUMBER, HFSTOL_NO_SYMBOL_NUMBER, 1, 0.0),
+        (
+            HFSTOL_NO_SYMBOL_NUMBER,
+            HFSTOL_NO_SYMBOL_NUMBER,
+            HFSTOL_NO_TABLE_INDEX,
+            0.0,
+        ),
+    ];
+
+    for (in_idx, &surf) in input_syms.iter().enumerate().skip(1) {
+        let in_id = u16::try_from(in_idx).unwrap();
+        let rel_t0 = u32::try_from(trans_entries.len()).unwrap();
+        index_entries[1 + in_idx] = (in_id, HFSTOL_TRANSITION_TARGET_TABLE_START + rel_t0);
+        for &(m_surf, m_out, w) in mappings {
+            if m_surf == surf {
+                trans_entries.push((in_id, sym_id(m_out), final_state_target, w));
+            }
+        }
+        trans_entries.push((
+            HFSTOL_NO_SYMBOL_NUMBER,
+            HFSTOL_NO_SYMBOL_NUMBER,
+            HFSTOL_NO_TABLE_INDEX,
+            0.0,
+        ));
+    }
+
+    let mut out = Vec::new();
+    out.extend_from_slice(HFSTOL_MAGIC);
+    let props = b"version\x003.3\0type\0HFST_OLW\0\0";
+    out.extend_from_slice(&u16::try_from(props.len()).unwrap().to_le_bytes());
+    out.push(0_u8);
+    out.extend_from_slice(props);
+
+    out.extend_from_slice(&num_input.to_le_bytes());
+    out.extend_from_slice(&num_symbols.to_le_bytes());
+    out.extend_from_slice(&u32::try_from(index_entries.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(&u32::try_from(trans_entries.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(&2_u32.to_le_bytes()); // 2 states
+    out.extend_from_slice(&u32::try_from(mappings.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(&1_u32.to_le_bytes()); // weighted = true
+    for _ in 0..8 {
+        out.extend_from_slice(&0_u32.to_le_bytes());
+    }
+
+    for sym in &all_syms {
+        out.extend_from_slice(sym.as_bytes());
+        out.push(0_u8);
+    }
+    for &(i_sym, target) in &index_entries {
+        out.extend_from_slice(&i_sym.to_le_bytes());
+        out.extend_from_slice(&target.to_le_bytes());
+    }
+    for &(i_sym, o_sym, target, w) in &trans_entries {
+        out.extend_from_slice(&i_sym.to_le_bytes());
+        out.extend_from_slice(&o_sym.to_le_bytes());
+        out.extend_from_slice(&target.to_le_bytes());
+        out.extend_from_slice(&w.to_bits().to_le_bytes());
+    }
+    out
+}
+
+#[cfg(feature = "lang-tr")]
+#[test]
+fn turkish_pipeline_covers_morphophonemics_apostrophes_norms_stopwords_like_num_and_external_hfstol()
+ {
+    use spacy_segmenters::{FstAnalysisFormat, TurkishOptions, blank_with_options};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        let err = blank("tr").unwrap_err();
+        assert!(matches!(err, SpacyError::Config(_)));
+        assert!(!err.to_string().contains("DD:"));
+    }
+
+    let opts = TurkishOptions::new().with_replace_dict_lines([
+        "İstanbul [P:Noun,Prop]",
+        "kitap [P:Noun]",
+        "burun [P:Noun; A:LastVowelDrop]",
+        "şehir [P:Noun; A:LastVowelDrop]",
+        "hak [P:Noun; A:Doubling,NoVoicing]",
+        "zeytinyağı [P:Noun; A:CompoundP3sg; Roots:zeytin-yağ]",
+        "incelemek [P:Verb]",
+        "kullanmak [P:Verb]",
+        "bulmak [P:Verb]",
+    ]);
+
+    let mut nlp = blank_with_options(
+        "tur",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_turkish_options(opts.clone()),
+    )
+    .unwrap();
+    assert_eq!(nlp.lang(), "tr");
+    assert!(nlp.tokenizer().is_serializable());
+    assert!(nlp.vocab().is_stop_word("ancak").unwrap());
+    assert!(nlp.vocab().is_stop_word("ve").unwrap());
+    assert!(nlp.vocab().get_str("birinci").unwrap().like_num());
+    assert!(nlp.vocab().get_str("BİRİNCİ").unwrap().like_num());
+    assert!(nlp.vocab().get_str("BIRINCI").unwrap().like_num());
+    assert!(nlp.vocab().get_str("100üncü").unwrap().like_num());
+    assert!(!nlp.vocab().get_str("kitap").unwrap().like_num());
+
+    nlp.add_pipe("sentencizer", AddPipeOptions::default())
+        .unwrap();
+
+    let sample = "İstanbul'dan AB kitabımız geldi!\nŞehrin zeytinyağları kullanılmıyordu.";
+    let doc = nlp.call(sample).unwrap();
+    assert_eq!(doc.text(), sample);
+    assert_eq!(doc.sents().unwrap().len(), 2);
+    assert_eq!(doc.get(0).unwrap().text(), "İstanbul'dan");
+    assert_eq!(doc.get(0).unwrap().lemma_().unwrap().as_ref(), "İstanbul");
+    assert_eq!(
+        doc.get(1).unwrap().norm_().unwrap().as_ref(),
+        "Avrupa Birliği"
+    );
+    assert_eq!(doc.get(2).unwrap().lemma_().unwrap().as_ref(), "kitap");
+    assert_eq!(doc.get(6).unwrap().lemma_().unwrap().as_ref(), "şehir");
+    assert_eq!(doc.get(7).unwrap().lemma_().unwrap().as_ref(), "zeytinyağı");
+    assert_eq!(doc.get(8).unwrap().lemma_().unwrap().as_ref(), "kullan");
+
+    for tok in doc.iter() {
+        if !tok.is_space() {
+            let recs = get_token_morphemes(tok).unwrap();
+            assert!(!recs.is_empty());
+            for r in &recs {
+                assert_eq!(&doc.text()[r.byte_span.clone()], r.surface);
+            }
+        }
+    }
+
+    let mut matcher = Matcher::new(Arc::clone(nlp.vocab()));
+    matcher
+        .add(
+            "EU_BOOK",
+            vec![vec![
+                TokenPattern::new().with_norm("Avrupa Birliği"),
+                TokenPattern::new().with_lemma("kitap"),
+            ]],
+        )
+        .unwrap();
+    assert_eq!(matcher.call(&doc).unwrap().len(), 1);
+
+    let shared = Arc::new(nlp);
+    let baseline = {
+        let mut bin = DocBin::new();
+        bin.add(&shared.call(sample).unwrap()).unwrap();
+        bin.to_bytes().unwrap()
+    };
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let c = Arc::clone(&shared);
+        handles.push(thread::spawn(move || {
+            let d = c.call(sample).unwrap();
+            let mut bin = DocBin::new();
+            bin.add(&d).unwrap();
+            bin.to_bytes().unwrap()
+        }));
+    }
+    for h in handles {
+        assert_eq!(h.join().unwrap(), baseline);
+    }
+
+    // External synthetic TRmorph-format `.hfstol` file (`is_serializable() == false`):
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_fst = std::env::temp_dir().join(format!(
+        "spacy_seg_tr_fst_{}_{}.hfstol",
+        std::process::id(),
+        stamp
+    ));
+    let fst_bytes = serialize_synthetic_word_hfstol(&[
+        ("evlerden", "ev<N><pl><abl>", 0.25),
+        ("okudum", "oku<V><past><1s>", 0.10),
+    ]);
+    fs::write(&tmp_fst, fst_bytes).unwrap();
+    let fst_nlp = blank_with_options(
+        "tr",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_turkish_options(
+                TurkishOptions::new()
+                    .with_replace_roots(["ev", "oku"])
+                    .with_external_hfstol_path(&tmp_fst)
+                    .with_fst_format(FstAnalysisFormat::TrMorphTagged),
+            ),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp_fst);
+    assert!(!fst_nlp.tokenizer().is_serializable());
+    assert!(matches!(
+        fst_nlp.tokenizer().to_bytes(&[]),
+        Err(SpacyError::Serialization { .. })
+    ));
+    let fst_doc = fst_nlp.call("evlerden okudum").unwrap();
+    assert_eq!(fst_doc.text(), "evlerden okudum");
+    assert_eq!(fst_doc.get(0).unwrap().lemma_().unwrap().as_ref(), "ev");
+    assert_eq!(fst_doc.get(1).unwrap().lemma_().unwrap().as_ref(), "oku");
+    let fst_m0 = get_token_morphemes(fst_doc.get(0).unwrap()).unwrap();
+    assert!(!fst_m0.is_empty());
+    assert_eq!(fst_m0[0].lemma.as_deref(), Some("ev"));
+}
+
+#[cfg(feature = "lang-fi")]
+#[test]
+fn finnish_pipeline_covers_gradation_enclitics_contractions_colons_stopwords_like_num_and_external_hfstol()
+ {
+    use spacy_segmenters::{FinnishOptions, FstAnalysisFormat, blank_with_options};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        let err = blank("fi").unwrap_err();
+        assert!(matches!(err, SpacyError::Config(_)));
+        assert!(!err.to_string().contains("DD:"));
+    }
+
+    let opts = FinnishOptions::new().with_replace_dict_lines([
+        "talo\ts\t1",
+        "katu\ts\t1*F",
+        "kirja\ts\t9",
+        "tulla\tv\t67",
+        "päättää\tv\t53*C",
+    ]);
+
+    let mut nlp = blank_with_options(
+        "fin",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_finnish_options(opts),
+    )
+    .unwrap();
+    assert_eq!(nlp.lang(), "fi");
+    assert!(nlp.tokenizer().is_serializable());
+    assert!(nlp.vocab().is_stop_word("mutta").unwrap());
+    assert!(nlp.vocab().is_stop_word("että").unwrap());
+    assert!(nlp.vocab().get_str("kolmetoista").unwrap().like_num());
+    assert!(nlp.vocab().get_str("miljoona").unwrap().like_num());
+    assert!(!nlp.vocab().get_str("talo").unwrap().like_num());
+
+    nlp.add_pipe("sentencizer", AddPipeOptions::default())
+        .unwrap();
+
+    let sample = "Päätimme ettemme tule!\nOnko talokin VTT:ssa n:o 14:s?";
+    let doc = nlp.call(sample).unwrap();
+    assert_eq!(doc.text(), sample);
+    assert_eq!(doc.sents().unwrap().len(), 2);
+    let toks: Vec<&str> = doc.iter().map(|t| t.text()).collect();
+    assert_eq!(
+        toks,
+        vec![
+            "Päätimme",
+            "ett",
+            "emme",
+            "tule",
+            "!",
+            "\n",
+            "On",
+            "ko",
+            "talo",
+            "kin",
+            "VTT:ssa",
+            "n:o",
+            "14:s",
+            "?"
+        ]
+    );
+    assert_eq!(doc.get(1).unwrap().norm_().unwrap().as_ref(), "että");
+    assert_eq!(doc.get(6).unwrap().lemma_().unwrap().as_ref(), "olla");
+    assert_eq!(doc.get(8).unwrap().lemma_().unwrap().as_ref(), "talo");
+
+    for tok in doc.iter() {
+        if !tok.is_space() {
+            let recs = get_token_morphemes(tok).unwrap();
+            assert!(!recs.is_empty());
+            for r in &recs {
+                assert_eq!(&doc.text()[r.byte_span.clone()], r.surface);
+            }
+        }
+    }
+
+    let mut matcher = Matcher::new(Arc::clone(nlp.vocab()));
+    matcher
+        .add(
+            "HOUSE_TOO",
+            vec![vec![
+                TokenPattern::new().with_lemma("talo"),
+                TokenPattern::new().with_orth("kin"),
+            ]],
+        )
+        .unwrap();
+    assert_eq!(matcher.call(&doc).unwrap().len(), 1);
+
+    let shared = Arc::new(nlp);
+    let baseline = {
+        let mut bin = DocBin::new();
+        bin.add(&shared.call(sample).unwrap()).unwrap();
+        bin.to_bytes().unwrap()
+    };
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let c = Arc::clone(&shared);
+        handles.push(thread::spawn(move || {
+            let d = c.call(sample).unwrap();
+            let mut bin = DocBin::new();
+            bin.add(&d).unwrap();
+            bin.to_bytes().unwrap()
+        }));
+    }
+    for h in handles {
+        assert_eq!(h.join().unwrap(), baseline);
+    }
+
+    // External synthetic Omorfi-format `.hfstol` file (`is_serializable() == false`):
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_fst = std::env::temp_dir().join(format!(
+        "spacy_seg_fi_fst_{}_{}.hfstol",
+        std::process::id(),
+        stamp
+    ));
+    let fst_bytes = serialize_synthetic_word_hfstol(&[(
+        "talossakin",
+        "[WORD_ID=talo][UPOS=NOUN][NUM=SG][CASE=INE][CLIT=KIN]",
+        0.5,
+    )]);
+    fs::write(&tmp_fst, fst_bytes).unwrap();
+    let fst_nlp = blank_with_options(
+        "fi",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_finnish_options(
+                FinnishOptions::new()
+                    .with_replace_dict_lines(["talo\ts\t1"])
+                    .with_external_hfstol_path(&tmp_fst)
+                    .with_fst_format(FstAnalysisFormat::OmorfiBracketed),
+            ),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp_fst);
+    assert!(!fst_nlp.tokenizer().is_serializable());
+    let fst_doc = fst_nlp.call("talossakin").unwrap();
+    assert_eq!(fst_doc.text(), "talossakin");
+    let fst_toks: Vec<&str> = fst_doc.iter().map(|t| t.text()).collect();
+    assert_eq!(fst_toks, vec!["talossa", "kin"]);
+    assert_eq!(fst_doc.get(0).unwrap().lemma_().unwrap().as_ref(), "talo");
+    let fst_m0 = get_token_morphemes(fst_doc.get(0).unwrap()).unwrap();
+    assert!(!fst_m0.is_empty());
+}
+
+#[cfg(feature = "lang-hu")]
+#[test]
+fn hungarian_pipeline_covers_assimilation_e_clitic_degrees_stopwords_like_num_and_external_hfstol()
+{
+    use spacy_segmenters::{FstAnalysisFormat, HungarianOptions, blank_with_options};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        let err = blank("hu").unwrap_err();
+        assert!(matches!(err, SpacyError::Config(_)));
+        assert!(!err.to_string().contains("DD:"));
+    }
+
+    let opts = HungarianOptions::new()
+        .with_replace_words(["alma", "kéz", "busz", "király", "tud", "lakik", "ló"])
+        .with_oblique_stem("lov", "ló")
+        .with_direct_form("tudod", "tud");
+
+    let mut nlp = blank_with_options(
+        "hun",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_hungarian_options(opts),
+    )
+    .unwrap();
+    assert_eq!(nlp.lang(), "hu");
+    assert!(nlp.tokenizer().is_serializable());
+    assert!(nlp.vocab().is_stop_word("hogy").unwrap());
+    assert!(nlp.vocab().is_stop_word("és").unwrap());
+    assert!(nlp.vocab().get_str("harmincöt").unwrap().like_num());
+    assert!(nlp.vocab().get_str("második").unwrap().like_num());
+    assert!(nlp.vocab().get_str("15.").unwrap().like_num());
+    assert!(!nlp.vocab().get_str("alma").unwrap().like_num());
+
+    nlp.add_pipe("sentencizer", AddPipeOptions::default())
+        .unwrap();
+
+    let sample = "Tudod-e az almával és kézzel?\n2026-ban 100°C-ben és 20 °C.";
+    let doc = nlp.call(sample).unwrap();
+    assert_eq!(doc.text(), sample);
+    assert_eq!(doc.sents().unwrap().len(), 2);
+    let toks: Vec<&str> = doc.iter().map(|t| t.text()).collect();
+    assert_eq!(
+        toks,
+        vec![
+            "Tudod",
+            "-e",
+            "az",
+            "almával",
+            "és",
+            "kézzel",
+            "?",
+            "\n",
+            "2026-ban",
+            "100°C-ben",
+            "és",
+            "20",
+            "°C",
+            "."
+        ]
+    );
+    assert_eq!(doc.get(0).unwrap().lemma_().unwrap().as_ref(), "tud");
+    assert_eq!(doc.get(1).unwrap().lemma_().unwrap().as_ref(), "-e");
+    assert_eq!(doc.get(3).unwrap().lemma_().unwrap().as_ref(), "alma");
+    assert_eq!(doc.get(5).unwrap().lemma_().unwrap().as_ref(), "kéz");
+
+    for tok in doc.iter() {
+        if !tok.is_space() {
+            let recs = get_token_morphemes(tok).unwrap();
+            assert!(!recs.is_empty());
+            for r in &recs {
+                assert_eq!(&doc.text()[r.byte_span.clone()], r.surface);
+            }
+        }
+    }
+
+    let mut matcher = Matcher::new(Arc::clone(nlp.vocab()));
+    matcher
+        .add(
+            "KNOW_Q",
+            vec![vec![
+                TokenPattern::new().with_lemma("tud"),
+                TokenPattern::new().with_orth("-e"),
+            ]],
+        )
+        .unwrap();
+    assert_eq!(matcher.call(&doc).unwrap().len(), 1);
+
+    let shared = Arc::new(nlp);
+    let baseline = {
+        let mut bin = DocBin::new();
+        bin.add(&shared.call(sample).unwrap()).unwrap();
+        bin.to_bytes().unwrap()
+    };
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let c = Arc::clone(&shared);
+        handles.push(thread::spawn(move || {
+            let d = c.call(sample).unwrap();
+            let mut bin = DocBin::new();
+            bin.add(&d).unwrap();
+            bin.to_bytes().unwrap()
+        }));
+    }
+    for h in handles {
+        assert_eq!(h.join().unwrap(), baseline);
+    }
+
+    // External synthetic emMorph-format `.hfstol` file (`is_serializable() == false`):
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_fst = std::env::temp_dir().join(format!(
+        "spacy_seg_hu_fst_{}_{}.hfstol",
+        std::process::id(),
+        stamp
+    ));
+    let fst_bytes = serialize_synthetic_word_hfstol(&[("almával", "alma[/N][Ins]", 0.0)]);
+    fs::write(&tmp_fst, fst_bytes).unwrap();
+    let fst_nlp = blank_with_options(
+        "hu",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_hungarian_options(
+                HungarianOptions::new()
+                    .with_replace_words(["alma"])
+                    .with_external_hfstol_path(&tmp_fst)
+                    .with_fst_format(FstAnalysisFormat::EmMorphBracketed),
+            ),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp_fst);
+    assert!(!fst_nlp.tokenizer().is_serializable());
+    let fst_doc = fst_nlp.call("almával").unwrap();
+    assert_eq!(fst_doc.text(), "almával");
+    assert_eq!(fst_doc.get(0).unwrap().lemma_().unwrap().as_ref(), "alma");
+    let fst_m0 = get_token_morphemes(fst_doc.get(0).unwrap()).unwrap();
+    assert_eq!(fst_m0.len(), 2);
+    assert_eq!(fst_m0[0].lemma.as_deref(), Some("alma"));
 }

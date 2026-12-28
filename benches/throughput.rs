@@ -13,6 +13,9 @@
 // DD:DQ-52 — Benchmark Urdu RTL boundary-restoration throughput when lang-ur and bundled-dicts are active.
 // DD:DQ-57 — Benchmark Hebrew clean-room RTL clitic segmentation throughput when lang-he and bundled-dicts are active.
 // DD:DQ-58 — Benchmark Arabic Camel Morph 3-slot matrix RTL segmentation throughput when lang-ar and bundled-dicts are active.
+// DD:DQ-63 — Benchmark Turkish Zemberek morphotactic segmentation throughput when lang-tr and bundled-dicts are active.
+// DD:DQ-64 — Benchmark Finnish clean-room Kotus morphotactic segmentation throughput when lang-fi and bundled-dicts are active.
+// DD:DQ-65 — Benchmark Hungarian clean-room Wiktionary morphotactic segmentation throughput when lang-hu and bundled-dicts are active.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -242,6 +245,39 @@ fn main() {
             "سيسافر المهندسون بالقطار السريع لمسافة 14كم إلى المحطة المركزية عام 1445 .هـ.",
         ],
     );
+
+    #[cfg(all(feature = "lang-tr", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "tr-zemberek",
+        "tr",
+        &[
+            "Öğrenciler İstanbul'dan Ankara'ya giderek üniversite kütüphanesindeki kitapları dikkatle incelediler.",
+            "1914'teki seferde A.B.D.'de ve AB ülkelerinde hava sıcaklığı -4'ten +6'ya yükseldi.",
+            "Mühendisler yeni zeytinyağları üretim sürecini ve şehrin su kaynaklarını araştırıyor.",
+        ],
+    );
+
+    #[cfg(all(feature = "lang-fi", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "fi-kotus",
+        "fi",
+        &[
+            "Suomalaiset tutkijat päättivät etteivät he lähde ennen kuin VTT:ssa suoritetut mittaukset valmistuvat.",
+            "Onko talokin jo valmis, vai käymmekö vielä kadulla olevassa pienessä kirjakaupassa?",
+            "EU:n kokouksessa käsiteltiin 1700-luvulle sijoittuvaa taide-elokuvaa n:o 14:s.",
+        ],
+    );
+
+    #[cfg(all(feature = "lang-hu", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "hu-wiktionary",
+        "hu",
+        &[
+            "Tudod-e, hogy 2026-ban a diákok reggel busszal utaztak az egyetem új könyvtárába?",
+            "A víz 100°C-ben forr, miközben a lovak a zöld bokrok mögül futottak ki a mezőre.",
+            "A munkások puszta kézzel és piros almával érkeztek a Szabolcs-Szatmár-Bereg megyei házba.",
+        ],
+    );
 }
 
 #[cfg(all(
@@ -255,7 +291,10 @@ fn main() {
         feature = "lang-fa",
         feature = "lang-ur",
         feature = "lang-he",
-        feature = "lang-ar"
+        feature = "lang-ar",
+        feature = "lang-tr",
+        feature = "lang-fi",
+        feature = "lang-hu"
     )
 ))]
 fn bench_language_pipeline(label: &str, lang: &str, samples: &[&str]) {

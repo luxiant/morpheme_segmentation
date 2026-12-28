@@ -28,10 +28,10 @@
 //! | `default` | Yes | Enables `archetype-a` and `bundled-dicts` | Core `spacy-resf-*` crates only |
 //! | `bundled-dicts` | Yes | Embeds compressed core lexicons (up to 2 MiB uncompressed per language) | None |
 //! | `archetype-a` | Yes | Enables `engines::rule_pack` compiler (`RulePackSpec`, `RulePackLanguageSpec`) | None |
-//! | `archetype-b` | No | Enables `engines::affix_fst` scanner, three-tier granularity projector, affix machine, three-slot clitic matrix engine, and RTL normalizer | None |
+//! | `archetype-b` | No | Enables `engines::affix_fst` scanner, three-tier granularity projector, affix machine, three-slot clitic matrix engine, `.hfstol` morphotactic FST engine, and RTL normalizer | None |
 //! | `archetype-c` | No | Enables `engines::trie_dag` solvers (`DagShortestPathSolver`, `DagWeightedDpSolver`, `BiMmSolver`) and flat-arena `ScrdrTree` | None |
 //! | `archetype-d` | No | Enables `engines::morph_lattice` contracts (Korean and Japanese lattice engines) | None |
-//! | `lang-<iso>` | No | Selects an individual language (`lang-en`, `lang-fr`, `lang-th`, `lang-zh`, `lang-vi`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
+//! | `lang-<iso>` | No | Selects an individual language (`lang-en`, `lang-tr`, `lang-fi`, `lang-hu`, `lang-ar`, `lang-he`, `lang-th`, `lang-zh`, `lang-vi`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
 //! | `all-languages` | No | Enables all 40 `lang-*` flags across all 39 language groups | Core `spacy-resf-*` crates only |
 //!
 //! # Quick Start
@@ -76,6 +76,27 @@
 //! }
 //!
 //! # fn main() -> Result<()> {
+//! #[cfg(all(feature = "lang-tr", feature = "bundled-dicts"))]
+//! {
+//!     let tr_nlp = spacy_segmenters::blank("tr")?;
+//!     let tr_doc = tr_nlp.call("İstanbul'dan gelen öğrenciler kitapları inceledi.")?;
+//!     assert_eq!(tr_doc.text(), "İstanbul'dan gelen öğrenciler kitapları inceledi.");
+//! }
+//!
+//! #[cfg(all(feature = "lang-fi", feature = "bundled-dicts"))]
+//! {
+//!     let fi_nlp = spacy_segmenters::blank("fi")?;
+//!     let fi_doc = fi_nlp.call("Onko talokin jo valmis?")?;
+//!     assert_eq!(fi_doc.text(), "Onko talokin jo valmis?");
+//! }
+//!
+//! #[cfg(all(feature = "lang-hu", feature = "bundled-dicts"))]
+//! {
+//!     let hu_nlp = spacy_segmenters::blank("hu")?;
+//!     let hu_doc = hu_nlp.call("Tudod-e, hogy a víz 100°C-ben forr?")?;
+//!     assert_eq!(hu_doc.text(), "Tudod-e, hogy a víz 100°C-ben forr?");
+//! }
+//!
 //! #[cfg(all(feature = "lang-id", feature = "bundled-dicts"))]
 //! {
 //!     let id_nlp = spacy_segmenters::blank("id")?;
@@ -169,26 +190,30 @@
 //!   [`LanguageRegistry`](spacy_language::LanguageRegistry) and
 //!   [`RegistryHub`](spacy_infra::registry::RegistryHub) instances, or call [`blank`] /
 //!   [`blank_with_options`] for self-contained setup.
-//! - Active language modules (35 ISO codes across 34 language groups: 25 rule-pack languages
+//! - Active language modules (38 ISO codes across 37 language groups: 25 rule-pack languages
 //!   `bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`, `fr`, `hr`, `it`, `la`, `lt`, `mk`,
-//!   `nb`, `nl`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`, and `uk`; 7 affix, clitic, and RTL
-//!   languages `ar`, `fa`, `he`, `id`, `ms`, `tl`, and `ur`; and 3 unspaced or syllable-combining
-//!   dictionary-graph languages `th`, `zh`, and `vi`) instantiate validated `spacy-resf` pipelines
-//!   directly via [`blank`], [`blank_with_options`], or [`register_segmenter_languages`] when their
-//!   corresponding `lang-<iso>` Cargo features are enabled. Embedded vocabulary files retain their
-//!   attributed upstream data licenses (`CC0-1.0` for `resources/th_words.zlib`, `MIT` for
-//!   `resources/zh_dict_small.zlib`, `resources/id_words.zlib`, and `resources/fa_words.zlib`,
-//!   `CC BY 4.0` for NYUAD Camel Morph MSA v1.0 tables in `resources/ar_words.zlib`,
-//!   `CC BY-SA 4.0` for Wiktionary headwords in `resources/vi_words.zlib`,
-//!   `resources/tl_words.zlib`, and `resources/he_words.zlib`, and composite `MIT` plus
-//!   `CC BY-SA 4.0` for `resources/ur_words.zlib`). When `bundled-dicts` is disabled,
-//!   dictionary-backed segmenters (`ar`, `fa`, `he`, `id`, `ms`, `tl`, `ur`, `th`, `zh`, and `vi`)
-//!   require an explicit custom or external lexicon through [`BlankOptions`] rather than degrading
-//!   silently to character or whitespace splitting.
-//! - Unimplemented language packs (`5` remaining cataloged ISO codes: `fi`, `hu`, `ja`, `ko`, and
-//!   `tr`) never fall back silently to whitespace splitting; requesting an unimplemented pack
-//!   returns [`SpacyError::Unimplemented`](spacy_infra::error::SpacyError::Unimplemented), while
-//!   disabled or unknown ISO codes return
+//!   `nb`, `nl`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`, and `uk`; all 10 agglutinative, affix,
+//!   clitic, RTL, and FST languages `ar`, `fa`, `fi`, `he`, `hu`, `id`, `ms`, `tl`, `tr`, and
+//!   `ur`; and 3 unspaced or syllable-combining dictionary-graph languages `th`, `zh`, and `vi`)
+//!   instantiate validated `spacy-resf` pipelines directly via [`blank`], [`blank_with_options`],
+//!   or [`register_segmenter_languages`] when their corresponding `lang-<iso>` Cargo features are
+//!   enabled. Embedded vocabulary files retain their attributed upstream data licenses
+//!   (`Apache-2.0` for Zemberek-NLP tables in `resources/tr_words.zlib`, `CC0-1.0` for
+//!   `resources/th_words.zlib`, `MIT` for `resources/zh_dict_small.zlib`,
+//!   `resources/id_words.zlib`, and `resources/fa_words.zlib`, `CC BY 4.0` for NYUAD Camel Morph
+//!   MSA v1.0 tables in `resources/ar_words.zlib` and Kotus `Nykysuomen sanalista 2024` headwords
+//!   in `resources/fi_words.zlib`, `CC BY-SA 4.0` for Wiktionary headwords in
+//!   `resources/vi_words.zlib`, `resources/tl_words.zlib`, `resources/he_words.zlib`, and
+//!   `resources/hu_words.zlib`, and composite `MIT` plus `CC BY-SA 4.0` for
+//!   `resources/ur_words.zlib`). When `bundled-dicts` is disabled, dictionary-backed segmenters
+//!   (`ar`, `fa`, `fi`, `he`, `hu`, `id`, `ms`, `tl`, `tr`, `ur`, `th`, `zh`, and `vi`) require an
+//!   explicit custom or external lexicon (or external `.hfstol` transducer for `tr`, `fi`, and
+//!   `hu`) through [`BlankOptions`] rather than degrading silently to character or whitespace
+//!   splitting.
+//! - Unimplemented language packs (`2` remaining cataloged ISO codes: `ja` and `ko`) never fall
+//!   back silently to whitespace splitting; requesting an unimplemented pack returns
+//!   [`SpacyError::Unimplemented`](spacy_infra::error::SpacyError::Unimplemented), while disabled
+//!   or unknown ISO codes return
 //!   [`SpacyError::Domain`](spacy_infra::error::SpacyError::Domain) (`E048`).
 
 #![deny(unsafe_code)]
@@ -231,10 +256,12 @@ pub use engines::affix_fst::{
     AnalyzedWord, AppliedAffixStep, CliticAnalysisCandidate, CliticCompatibilityEngine,
     CliticEngineSpec, CliticPrefixEntry, CliticStemEntry, CliticSubPiece, CliticSuffixEntry,
     DEFAULT_MAX_AFFIX_BRANCH_CANDIDATES, DEFAULT_MAX_AFFIX_STRIP_DEPTH,
-    DEFAULT_MAX_CLITIC_CANDIDATES, MonotonicEditBuilder, MorphemeRole, RtlCharNormalizer,
-    ScannedToken, ScannedTokenKind, StaticExceptionPiece, StaticWordException, WordPunctScanner,
-    WordPunctScannerConfig, decode_buckwalter_to_arabic, fold_arabic_lookup_char,
-    is_supported_digit, project_analyzed_word, project_analyzed_words,
+    DEFAULT_MAX_CLITIC_CANDIDATES, FstAnalysisFormat, MonotonicEditBuilder, MorphemeRole,
+    MorphotacticCandidate, MorphotacticFstEngine, MorphotacticRootEntry, MorphotacticSuffixRule,
+    ParsedFstAnalysis, RtlCharNormalizer, ScannedToken, ScannedTokenKind, StaticExceptionPiece,
+    StaticWordException, WordPunctScanner, WordPunctScannerConfig, decode_buckwalter_to_arabic,
+    fold_arabic_lookup_char, is_supported_digit, parse_fst_analysis, project_analyzed_word,
+    project_analyzed_words,
 };
 #[cfg(feature = "archetype-a")]
 pub use engines::rule_pack::{
@@ -262,8 +289,12 @@ pub use langs::a::la::{LatinEncliticOptions, segment_latin_enclitic_spans, split
 pub use langs::b::ar::{AR_STOP_WORDS, ArabicOptions, ArabicSegmenter, ar_like_num};
 #[cfg(feature = "lang-fa")]
 pub use langs::b::fa::{FA_STOP_WORDS, PersianHazmOptions, PersianHazmSegmenter, fa_like_num};
+#[cfg(feature = "lang-fi")]
+pub use langs::b::fi::{FI_STOP_WORDS, FinnishOptions, FinnishSegmenter, fi_like_num};
 #[cfg(feature = "lang-he")]
 pub use langs::b::he::{HE_STOP_WORDS, HebrewOptions, HebrewSegmenter, he_like_num};
+#[cfg(feature = "lang-hu")]
+pub use langs::b::hu::{HU_STOP_WORDS, HungarianOptions, HungarianSegmenter, hu_like_num};
 #[cfg(feature = "lang-id")]
 pub use langs::b::id::{
     ID_STOP_WORDS, MS_STOP_WORDS, MalayIndonesianOptions, MalayIndonesianSegmenter, id_is_currency,
@@ -271,6 +302,8 @@ pub use langs::b::id::{
 };
 #[cfg(feature = "lang-tl")]
 pub use langs::b::tl::{TL_STOP_WORDS, TagalogAffixOptions, TagalogAffixSegmenter, tl_like_num};
+#[cfg(feature = "lang-tr")]
+pub use langs::b::tr::{TR_STOP_WORDS, TurkishOptions, TurkishSegmenter, tr_like_num};
 #[cfg(feature = "lang-ur")]
 pub use langs::b::ur::{UR_STOP_WORDS, UrduOptions, UrduSegmenter, ur_like_num};
 #[cfg(feature = "lang-th")]
@@ -293,8 +326,10 @@ pub use langs::{
     lookup_catalog_entry,
 };
 pub use lexicon::{
-    BoundedResourceLoader, FstOutput, FstRuntime, FstState, FstTransition, MAX_BUNDLED_DICT_BYTES,
-    PrefixMatchIter, SafeDoubleArrayTrie, TrieMatch,
+    BoundedResourceLoader, DEFAULT_MAX_FST_VISITS, FST_EPSILON, FlagDiacriticOperation,
+    FlagOperator, FstOutput, FstRuntime, FstState, FstTransition, HFSTOL_MAGIC,
+    HFSTOL_NO_SYMBOL_NUMBER, HFSTOL_NO_TABLE_INDEX, HFSTOL_TRANSITION_TARGET_TABLE_START,
+    HFSTOL_WEIGHT_SCALE, MAX_BUNDLED_DICT_BYTES, PrefixMatchIter, SafeDoubleArrayTrie, TrieMatch,
 };
 pub use limits::SegmenterLimits;
 pub use norm::{EditSegment, NormalizedView};

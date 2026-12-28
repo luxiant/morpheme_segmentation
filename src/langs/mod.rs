@@ -23,6 +23,8 @@ use crate::engines::{EngineArchetype, RawSegmenter};
 // DD:DQ-40 — Activate Vietnamese (vi) in LANGUAGE_CATALOG so all 3 Archetype C languages are implemented and O-2 closes.
 // DD:DQ-46 — Activate Indonesian (id), Malay (ms), Tagalog (tl), Persian (fa), and Urdu (ur) under Archetype B.
 // DD:DQ-55 — Activate Hebrew (he) and Arabic (ar) under Archetype B while preserving O-3 on fi, hu, and tr.
+// DD:DQ-61 — Activate Turkish (tr), Finnish (fi), and Hungarian (hu) so all 10 Archetype B ISO codes are implemented and O-3 closes.
+// DD:DQ-66 — Route all 10 Archetype B ISO entries directly to create_archetype_b_segmenter while preserving historical deferred_id metadata.
 
 /// Static catalog descriptor for a single target ISO language code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,22 +55,21 @@ impl LanguageCatalogEntry {
     /// - Returns [`SpacyError::InvalidInput`] if called on an implemented [`EngineArchetype::ArchetypeA`]
     ///   language, which uses [`create_language_spec`] and the native `spacy-resf-language` `Tokenizer`.
     pub fn instantiate_enabled(&self) -> Result<Arc<dyn RawSegmenter>> {
-        if self.is_implemented {
-            return match self.archetype {
-                EngineArchetype::ArchetypeA => Err(SpacyError::InvalidInput(format!(
+        match self.archetype {
+            EngineArchetype::ArchetypeA if self.is_implemented => {
+                Err(SpacyError::InvalidInput(format!(
                     "language '{}' uses Archetype A native rule-pack tokenization via LanguageSpec/blank rather than RawSegmenter",
                     self.lang_code
-                ))),
-                EngineArchetype::ArchetypeB => b::create_archetype_b_segmenter(self.lang_code),
-                EngineArchetype::ArchetypeC => c::create_archetype_c_segmenter(self.lang_code),
-                EngineArchetype::ArchetypeD => Err(SpacyError::Unimplemented {
+                )))
+            }
+            EngineArchetype::ArchetypeB => b::create_archetype_b_segmenter(self.lang_code),
+            EngineArchetype::ArchetypeC => c::create_archetype_c_segmenter(self.lang_code),
+            EngineArchetype::ArchetypeA | EngineArchetype::ArchetypeD => {
+                Err(SpacyError::Unimplemented {
                     deferred_id: self.deferred_id,
-                }),
-            };
+                })
+            }
         }
-        Err(SpacyError::Unimplemented {
-            deferred_id: self.deferred_id,
-        })
     }
 
     /// Instantiates the [`LanguageSpec`] for an already feature-enabled [`EngineArchetype::ArchetypeA`] entry.
@@ -197,7 +198,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-3",
         feature_name: "lang-fi",
         is_feature_enabled: cfg!(feature = "lang-fi"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "fr",
@@ -233,7 +234,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-3",
         feature_name: "lang-hu",
         is_feature_enabled: cfg!(feature = "lang-hu"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "id",
@@ -413,7 +414,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-3",
         feature_name: "lang-tr",
         is_feature_enabled: cfg!(feature = "lang-tr"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "uk",
