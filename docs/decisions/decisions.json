@@ -633,6 +633,14 @@
       "basis": "순수 오프라인 Rust 테스트 환경에서 일본어 형태소 분절의 정확성과 한·일 아키타입 D 엔진의 극한 입력 안정성·결정론·처리량을 일괄 검증하기 위함이다.",
       "source": "4-2 (2026-12-28)",
       "status": "active"
+    },
+    {
+      "id": "DQ-80",
+      "title": "4-2 STOP-0·STOP-2 실측 기반 ja_words.zlib J1-Full 무절삭 직렬화·NFKC 공백 확장 차단·SplitMode 투영 및 TAG 바인딩 세칙",
+      "statement": "O-4, DQ-5, DQ-75, DQ-76, DQ-77, DQ-78, DQ-79의 세부 구현 경계를 다음과 같이 확정한다. 첫째, LANGUAGE_CATALOG의 ja 항목은 이력 추적 필드 deferred_id: \"O-4\"를 보존한 채 is_implemented: true로 활성화하여 전체 39개 언어군(40개 ISO 코드, 내장 사전 14종) 전수 활성화를 완결하고 프로덕션 실행 경로의 SpacyError::Unimplemented 반환 분기를 제거한다. 둘째, resources/ja_words.zlib(BSD-3-Clause + Apache-2.0 복합 귀속)는 Wikipedia.dic만 배제하고 JUMAN 7.0 코어 14개 사전·Auto.dic(6,669건)·Rendaku.dic(12,808건, 비어두 좌문맥 가드)·Rengo 연어(945정의, 956접두 그룹·975중복 제거 조합)·문법(15품사·38세분류·101팔레트)·활용(32활용형·612형태, -eえ 변이 및 カ変動詞来 16형태 포함)·6,513행 연접 조건표(415건 goi 오버라이드 포함) 및 250x213 연접행렬(53,250B, 허용 셀 (c_score as i16) * 10, c_score == 0 금지 전이 PROHIBITED_EDGE_PENALTY = 1_000_000_000 포화 i64 페널티)과 Sudachi char.def(5,483B, NOOOVBOW·NOOOVEOW·ALL 경계 지시어 포함)·unk.def(2,000B)·rewrite.def(5,426B, 보호 835자·치환 182쌍)를 SPJA0001 정렬 어간 Front-coding 바이너리로 무절삭 수록한 J1-Full 구성(고유 어간 108,215그룹, 고유 포스팅 114,647건, 비압축 1,156,514B, zlib-9 압축 408,650B)과 7종 의성어 모라 런타임 매처·단일 스칼라 NFKC 테이블(4,861항목)로 구축한다. 셋째, ja_normalize_view는 원문 공백 문자를 무변형 보존하고 비공백 문자의 NFKC 후보에 char::is_whitespace가 포함되는 공백 확장 코드포인트(50종 이상)를 차단한 뒤 5종 장음 부호 연속 축약과 한자 직후 1..=4자 가나 괄호 요미가나 마스킹을 단조 EditSegment로 수행한다. 넷째, NumericParser 자릿수 상태기계 기반 JoinNumericPass와 JoinKatakanaOovPass(최소 길이 3, 선두 NOOOVBOW 제외) 이후 JapaneseSplitMode 투영은 A(MorphemeSplit 기본값)에서 복합 활용형을 어간(기본형 lemma)과 기능어로 원자적 분할하고, B(CliticSplit)에서 명사+1자 한자 접미성 명사·명사성 접미사를 중단위로 결합하며, C(WordWithMorph)에서 연속 명사군·명사 연어를 장단위로 결합해 sub_morphemes를 보존하고 외부 사전은 StaticLatticeDictionary(MeCab·UniDic·Sudachi 18열 이상 Split_A/Split_B CSV 포함)로 지원한다. 다섯째, L5 일본어 기본값에는 writing_system(ltr, 무대소문자), 고유 불용어 154개, UTF-8 정렬 54개 UniDic JA_TAG_MAP과 TAG_ORTH_MAP(Pos::Space 유지)·18규칙 TAG_BIGRAM_MAP 보정 및 정밀 ja_like_num을 바인딩한다.",
+      "basis": "4-2 STOP-0·STOP-1·STOP-2에서 실측한 JUMAN 7.0 문법·활용·250x213 연접행렬 컴파일 수치, Sudachi 정규화·경로 재작성·CSV 규격, 유니코드 NFKC 공백 확장 차단 조건, spaCy v3.8.21 일본어 어휘 속성이 실제 내장 리소스 및 Rust 구현 코드와 1:1로 일치하도록 고정하기 위함이다.",
+      "source": "4-2 (2026-12-28)",
+      "status": "active"
     }
   ]
 }
