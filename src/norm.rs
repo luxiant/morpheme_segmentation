@@ -38,7 +38,7 @@ impl EditSegment {
 /// # Examples
 ///
 /// ```rust
-/// use spacy_segmenters::norm::{EditSegment, NormalizedView};
+/// use morpheme_segmentation::norm::{EditSegment, NormalizedView};
 ///
 /// # fn main() -> spacy_infra::error::Result<()> {
 /// let fast = NormalizedView::identity("hello");

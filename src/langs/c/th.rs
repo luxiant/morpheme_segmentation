@@ -549,7 +549,7 @@ pub fn valid_tcc_char_boundaries(chars: &[char]) -> Vec<bool> {
 /// # Examples
 ///
 /// ```rust
-/// use spacy_segmenters::langs::c::th::valid_tcc_boundaries;
+/// use morpheme_segmentation::langs::c::th::valid_tcc_boundaries;
 ///
 /// let mask = valid_tcc_boundaries("ประเทศ");
 /// assert_eq!(mask.len(), "ประเทศ".len() + 1);

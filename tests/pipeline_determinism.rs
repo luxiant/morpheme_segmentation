@@ -8,6 +8,13 @@ use std::sync::Arc;
 use std::thread;
 
 use common::DummyNormalizingSegmenter;
+use morpheme_segmentation::{
+    BlankOptions, EngineArchetype, LANGUAGE_CATALOG, MorphemeRecord, SEGMENTER_TOKENIZER_FACTORY,
+    SegmentationGranularity, SegmenterDocTokenizer, SegmenterLimits, blank, create_language_spec,
+    create_raw_segmenter, get_token_morphemes, language_with_segmenter, lookup_catalog_entry,
+    register_morpheme_extensions, register_segmenter_languages, register_segmenter_registries,
+    set_token_morphemes,
+};
 use spacy_core::tokens::DocBin;
 use spacy_core::vocab::Vocab;
 use spacy_infra::error::SpacyError;
@@ -16,13 +23,6 @@ use spacy_language::lang::LanguageRegistry;
 use spacy_language::language::AddPipeOptions;
 use spacy_language::tokenizer::DocTokenizer;
 use spacy_rules::{Matcher, TokenPattern};
-use spacy_segmenters::{
-    BlankOptions, EngineArchetype, LANGUAGE_CATALOG, MorphemeRecord, SEGMENTER_TOKENIZER_FACTORY,
-    SegmentationGranularity, SegmenterDocTokenizer, SegmenterLimits, blank, create_language_spec,
-    create_raw_segmenter, get_token_morphemes, language_with_segmenter, lookup_catalog_entry,
-    register_morpheme_extensions, register_segmenter_languages, register_segmenter_registries,
-    set_token_morphemes,
-};
 
 // DD:F-4 — Verify byte-identical multi-threaded inference and DocBin serialization across OS threads.
 // DD:DQ-13 — Verify explicit Unimplemented { deferred_id } (O-2..O-4) and E048 errors without internal marker leakage.
@@ -72,6 +72,8 @@ use spacy_segmenters::{
 // DD:DQ-77 — Validate Japanese JUMAN 7.0 + Sudachi hybrid segmentation, katuyou lemmas, Rengo idioms, and onomatopoeia templates.
 // DD:DQ-78 — Validate Japanese SplitMode::{A, B, C}, JoinNumericPass, JoinKatakanaOovPass, and external Sudachi/UniDic CSV dictionary bundles.
 // DD:DQ-79 — Validate Japanese BlankOptions, STOP_WORDS (154), TAG_MAP (54) + TAG_ORTH_MAP + TAG_BIGRAM_MAP, precision ja_like_num, Sentencizer, Matcher, and multithreaded DocBin determinism.
+// DD:DQ-81 — Verify "morpheme_segmentation.SegmenterTokenizer.v1" factory registration and config binding across pipelines.
+// DD:DQ-85 — Validate all 40 ISO catalog entries end-to-end across blank, LanguageRegistry/RegistryHub, Sentencizer, Matcher, Token._.morphemes, DocBin round-trips, multithreaded determinism, and no-dict SpacyError::Config contracts.
 
 #[test]
 fn pipeline_integrates_sentencizer_matcher_docbin_and_explain() {
@@ -650,11 +652,11 @@ fn active_archetype_a_languages_roundtrip_sentencizer_docbin_like_num_and_is_cur
 #[cfg(feature = "lang-ru")]
 #[test]
 fn russian_pipeline_projects_morph_paradigm_analyzer_candidates_deterministically() {
-    use spacy_core::Pos;
-    use spacy_segmenters::{
+    use morpheme_segmentation::{
         MorphParadigmAnalyzer, MorphParadigmCandidate, annotate_doc_with_paradigm_analyzer,
         blank_with_options,
     };
+    use spacy_core::Pos;
 
     struct DummyRuParadigm;
 
@@ -719,11 +721,11 @@ fn russian_pipeline_projects_morph_paradigm_analyzer_candidates_deterministicall
 #[cfg(feature = "lang-uk")]
 #[test]
 fn ukrainian_pipeline_projects_morph_paradigm_analyzer_candidates_deterministically() {
-    use spacy_core::Pos;
-    use spacy_segmenters::{
+    use morpheme_segmentation::{
         MorphParadigmAnalyzer, MorphParadigmCandidate, annotate_doc_with_paradigm_analyzer,
         blank_with_options,
     };
+    use spacy_core::Pos;
 
     struct DummyUkParadigm;
 
@@ -788,7 +790,7 @@ fn ukrainian_pipeline_projects_morph_paradigm_analyzer_candidates_deterministica
 #[cfg(feature = "lang-th")]
 #[test]
 fn thai_pipeline_covers_sentencizer_matcher_docbin_threads_external_dict_and_nodict_contract() {
-    use spacy_segmenters::{ThaiNewmmOptions, blank_with_options};
+    use morpheme_segmentation::{ThaiNewmmOptions, blank_with_options};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -901,7 +903,7 @@ fn thai_pipeline_covers_sentencizer_matcher_docbin_threads_external_dict_and_nod
 #[cfg(feature = "lang-zh")]
 #[test]
 fn chinese_pipeline_covers_dag_bimm_suggest_freq_hash_userdict_threads_and_nodict_contract() {
-    use spacy_segmenters::{ChineseJiebaOptions, ChineseSegmentMode, blank_with_options};
+    use morpheme_segmentation::{ChineseJiebaOptions, ChineseSegmentMode, blank_with_options};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1056,7 +1058,7 @@ fn chinese_pipeline_covers_dag_bimm_suggest_freq_hash_userdict_threads_and_nodic
 #[cfg(feature = "lang-vi")]
 #[test]
 fn vietnamese_pipeline_covers_compounds_morphemes_stopwords_like_num_rdr_and_nodict_contract() {
-    use spacy_segmenters::{VietnameseOptions, VietnameseSegmentMode, blank_with_options};
+    use morpheme_segmentation::{VietnameseOptions, VietnameseSegmentMode, blank_with_options};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1341,7 +1343,7 @@ fn all_10_archetype_b_languages_eliminate_o3_unimplemented_errors() {
 #[test]
 fn malay_indonesian_pipelines_cover_id_ms_separation_morphemes_currency_threads_and_external_dict()
 {
-    use spacy_segmenters::{MalayIndonesianOptions, blank_with_options};
+    use morpheme_segmentation::{MalayIndonesianOptions, blank_with_options};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1484,7 +1486,7 @@ fn malay_indonesian_pipelines_cover_id_ms_separation_morphemes_currency_threads_
 #[cfg(feature = "lang-tl")]
 #[test]
 fn tagalog_pipeline_covers_infixes_contractions_morphemes_stopwords_like_num_and_external_dict() {
-    use spacy_segmenters::{TagalogAffixOptions, blank_with_options};
+    use morpheme_segmentation::{TagalogAffixOptions, blank_with_options};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1585,7 +1587,7 @@ fn tagalog_pipeline_covers_infixes_contractions_morphemes_stopwords_like_num_and
 #[test]
 fn persian_pipeline_covers_rtl_writing_system_hazm_verbs_clitics_morphemes_and_external_words_dat()
 {
-    use spacy_segmenters::{PersianHazmOptions, blank_with_options};
+    use morpheme_segmentation::{PersianHazmOptions, blank_with_options};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1696,7 +1698,7 @@ fn persian_pipeline_covers_rtl_writing_system_hazm_verbs_clitics_morphemes_and_e
 #[cfg(feature = "lang-ur")]
 #[test]
 fn urdu_pipeline_covers_rtl_writing_system_words_space_non_joiners_morphemes_and_external_dict() {
-    use spacy_segmenters::{UrduOptions, blank_with_options};
+    use morpheme_segmentation::{UrduOptions, blank_with_options};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1814,7 +1816,7 @@ fn urdu_pipeline_covers_rtl_writing_system_words_space_non_joiners_morphemes_and
 #[test]
 fn hebrew_pipeline_covers_rtl_proclitics_fused_articles_gershayim_possessives_morphemes_and_external_dict()
  {
-    use spacy_segmenters::{HebrewOptions, blank_with_options};
+    use morpheme_segmentation::{HebrewOptions, blank_with_options};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -2001,7 +2003,7 @@ fn hebrew_pipeline_covers_rtl_proclitics_fused_articles_gershayim_possessives_mo
 #[test]
 fn arabic_pipeline_covers_rtl_camel_morph_clitics_lil_fusion_units_exceptions_bama_db_and_external_dict()
  {
-    use spacy_segmenters::{ArabicOptions, blank_with_options};
+    use morpheme_segmentation::{ArabicOptions, blank_with_options};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -2239,7 +2241,7 @@ fn arabic_pipeline_covers_rtl_camel_morph_clitics_lil_fusion_units_exceptions_ba
 /// state `1` without any GPL transducer binary dependencies.
 #[cfg(any(feature = "lang-tr", feature = "lang-fi", feature = "lang-hu"))]
 fn serialize_synthetic_word_hfstol(mappings: &[(&str, &str, f32)]) -> Vec<u8> {
-    use spacy_segmenters::{
+    use morpheme_segmentation::{
         HFSTOL_MAGIC, HFSTOL_NO_SYMBOL_NUMBER, HFSTOL_NO_TABLE_INDEX,
         HFSTOL_TRANSITION_TARGET_TABLE_START,
     };
@@ -2336,7 +2338,7 @@ fn serialize_synthetic_word_hfstol(mappings: &[(&str, &str, f32)]) -> Vec<u8> {
 #[test]
 fn turkish_pipeline_covers_morphophonemics_apostrophes_norms_stopwords_like_num_and_external_hfstol()
  {
-    use spacy_segmenters::{FstAnalysisFormat, TurkishOptions, blank_with_options};
+    use morpheme_segmentation::{FstAnalysisFormat, TurkishOptions, blank_with_options};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -2482,7 +2484,7 @@ fn turkish_pipeline_covers_morphophonemics_apostrophes_norms_stopwords_like_num_
 #[test]
 fn finnish_pipeline_covers_gradation_enclitics_contractions_colons_stopwords_like_num_and_external_hfstol()
  {
-    use spacy_segmenters::{FinnishOptions, FstAnalysisFormat, blank_with_options};
+    use morpheme_segmentation::{FinnishOptions, FstAnalysisFormat, blank_with_options};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -2632,7 +2634,7 @@ fn finnish_pipeline_covers_gradation_enclitics_contractions_colons_stopwords_lik
 #[test]
 fn hungarian_pipeline_covers_assimilation_e_clitic_degrees_stopwords_like_num_and_external_hfstol()
 {
-    use spacy_segmenters::{FstAnalysisFormat, HungarianOptions, blank_with_options};
+    use morpheme_segmentation::{FstAnalysisFormat, HungarianOptions, blank_with_options};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -2776,8 +2778,8 @@ fn hungarian_pipeline_covers_assimilation_e_clitic_degrees_stopwords_like_num_an
 #[test]
 fn korean_pipeline_covers_granularities_tags_morphemes_stopwords_like_num_and_external_mecab_ko_dir()
  {
+    use morpheme_segmentation::{KoreanOptions, blank_with_options};
     use spacy_core::parts_of_speech::Pos;
-    use spacy_segmenters::{KoreanOptions, blank_with_options};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -3094,10 +3096,10 @@ fn all_40_catalog_iso_codes_across_39_language_groups_eliminate_all_unimplemente
 #[cfg(feature = "lang-ja")]
 #[test]
 fn japanese_pipeline_covers_split_modes_tags_morphemes_stopwords_like_num_and_external_csv_dir() {
-    use spacy_core::parts_of_speech::Pos;
-    use spacy_segmenters::{
+    use morpheme_segmentation::{
         JapaneseOptions, JapaneseSplitMode, JapaneseUserEntry, blank_with_options,
     };
+    use spacy_core::parts_of_speech::Pos;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -3378,4 +3380,321 @@ fn japanese_pipeline_covers_split_modes_tags_morphemes_stopwords_like_num_and_ex
     assert_eq!(dc.get(0).unwrap().pos(), Pos::Propn);
     assert_eq!(dc.get(1).unwrap().pos(), Pos::Aux);
     assert_eq!(get_token_morphemes(dc.get(0).unwrap()).unwrap().len(), 4);
+}
+
+fn collect_rs_files_under(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_rs_files_under(&path, out);
+        } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn catalog_marks_all_40_iso_codes_implemented_with_zero_runtime_unimplemented_branches() {
+    assert_eq!(
+        SEGMENTER_TOKENIZER_FACTORY,
+        "morpheme_segmentation.SegmenterTokenizer.v1"
+    );
+    assert_eq!(LANGUAGE_CATALOG.len(), 40);
+    for entry in LANGUAGE_CATALOG {
+        assert!(
+            entry.is_implemented,
+            "expected catalog entry '{}' ({}) to have is_implemented == true",
+            entry.lang_code, entry.language_name
+        );
+    }
+
+    let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut rs_files = Vec::new();
+    collect_rs_files_under(&src_dir, &mut rs_files);
+    assert!(!rs_files.is_empty());
+
+    let needle = concat!("SpacyError::", "Unimplemented");
+    for file in rs_files {
+        let content = std::fs::read_to_string(&file).unwrap();
+        for (idx, line) in content.lines().enumerate() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            let code_part = trimmed.split("//").next().unwrap_or("");
+            assert!(
+                !code_part.contains(needle),
+                "unexpected runtime {} branch in {}:{}",
+                needle,
+                file.display(),
+                idx + 1
+            );
+        }
+    }
+}
+
+#[cfg(not(feature = "bundled-dicts"))]
+#[test]
+fn all_15_dictionary_backed_languages_return_config_error_when_bundled_dicts_disabled() {
+    const DICT_BACKED_ISOS: [&str; 15] = [
+        "ar", "fa", "fi", "he", "hu", "id", "ja", "ko", "ms", "th", "tl", "tr", "ur", "vi", "zh",
+    ];
+    for iso in DICT_BACKED_ISOS {
+        let entry = lookup_catalog_entry(iso).expect("registered catalog ISO");
+        let blank_err = match blank(iso) {
+            Ok(_) => panic!("expected error for '{iso}' when bundled-dicts is disabled"),
+            Err(err) => err,
+        };
+        assert!(!blank_err.to_string().contains("DD:"));
+        if entry.is_feature_enabled {
+            assert!(
+                matches!(blank_err, SpacyError::Config(_)),
+                "expected SpacyError::Config for enabled language '{iso}' without bundled-dicts, got {blank_err:?}"
+            );
+            let raw_err = match create_raw_segmenter(iso) {
+                Ok(_) => {
+                    panic!("expected raw segmenter error for '{iso}' without bundled-dicts")
+                }
+                Err(err) => err,
+            };
+            assert!(
+                matches!(raw_err, SpacyError::Config(_)),
+                "expected SpacyError::Config from create_raw_segmenter('{iso}'), got {raw_err:?}"
+            );
+        } else {
+            assert_eq!(blank_err.code(), Some("E048"));
+        }
+    }
+}
+
+#[cfg(all(feature = "all-languages", feature = "bundled-dicts"))]
+#[test]
+fn all_40_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes_docbin_and_multithread_matrix()
+ {
+    use spacy_core::tokens::{DEFAULT_DOCBIN_ATTRS, token::Token};
+    use spacy_infra::config::ConfigValue;
+    use spacy_rules::builtin_factory_registry;
+
+    const SAMPLES: [(&str, &str); 40] = [
+        ("ar", "قرأ الطالب الكتاب! ذهب المعلم إلى المدرسة."),
+        ("bg", "Това е първото изречение! Второто изречение работи."),
+        ("bn", "বাংলা ভাষা সুন্দর! আমরা বই পড়ি."),
+        ("ca", "L'avió vola alt! Avui fa bon dia."),
+        ("cs", "Tohle je první věta! Druhá věta funguje dobře."),
+        ("da", "Dette er den første sætning! Solen skinner i dag."),
+        ("de", "Das ist der erste Satz! Morgen gehen wir spazieren."),
+        ("el", "Αυτή είναι η πρώτη πρόταση! Ο ήλιος λάμπει σήμερα."),
+        ("en", "Apple builds fast tools! Rust runs safely."),
+        ("es", "¡Hola mundo! El avión sale hoy."),
+        ("fa", "کتاب‌های پدرم اینجاست! فردا به مدرسه می‌روم."),
+        ("fi", "Onko talokin jo valmis? Aurinko paistaa tänään."),
+        ("fr", "L'avion part aujourd'hui! Il fait beau."),
+        ("he", "הילדים קראו בבית את הספר! השמש זורחת היום."),
+        ("hr", "Ovo je prva rečenica! Danas je lijep dan."),
+        ("hu", "Tudod-e, hogy a víz forr? A könyv az asztalon van."),
+        ("id", "Mereka membacakannya di rumah! Hari ini cerah."),
+        ("it", "L'aereo parte oggi! Domani sarà bel tempo."),
+        (
+            "ja",
+            "東京タワーの近くに住んでいます。明日は晴れるでしょう！",
+        ),
+        (
+            "ko",
+            "서울 타워 근처에 살고 있습니다! 오늘 날씨가 좋습니다.",
+        ),
+        ("la", "Senatus populusque Romanus! Alea iacta est."),
+        ("lt", "Tai yra pirmas sakinys! Šiandien šviečia saulė."),
+        ("mk", "Ова е првата реченица! Денес е убав ден."),
+        (
+            "ms",
+            "Mereka membacakannya di sekolah! Cuaca hari ini baik.",
+        ),
+        ("nb", "Dette er den første setningen! Solen skinner i dag."),
+        ("nl", "Dit is de eerste zin! Vandaag schijnt de zon."),
+        ("pl", "To jest pierwsze zdanie! Dzisiaj świeci słońce."),
+        ("pt", "O avião parte hoje! Amanhã fará bom tempo."),
+        (
+            "ro",
+            "Acesta este primul exemplu! Soarele strălucește astăzi.",
+        ),
+        ("ru", "Это первое предложение! Сегодня светит солнце."),
+        ("sk", "Toto je prvá veta! Dnes svieti slnko."),
+        ("sl", "To je prvi stavek! Danes sije sonce."),
+        ("sv", "Detta är den första meningen! Solen skiner i dag."),
+        ("th", "ฉันรักภาษาไทย! วันนี้อากาศดีมาก."),
+        ("tl", "Maganda ang panahon ngayon! Nagbabasa sila ng libro."),
+        (
+            "tr",
+            "İstanbul'dan gelen öğrenciler kitapları inceledi! Hava çok güzel.",
+        ),
+        ("uk", "Це перше речення! Сьогодні світить сонце."),
+        ("ur", "پاکستان میں موسم اچھا ہے! طلبہ کتاب پڑھ رہے ہیں."),
+        ("vi", "Đại học Quốc gia Hà Nội rất đẹp! Hôm nay trời nắng."),
+        ("zh", "今天做B超检查100%完成！明天继续努力。"),
+    ];
+
+    assert_eq!(SAMPLES.len(), LANGUAGE_CATALOG.len());
+    for ((iso, _), entry) in SAMPLES.iter().zip(LANGUAGE_CATALOG.iter()) {
+        assert_eq!(*iso, entry.lang_code);
+        assert!(entry.is_feature_enabled);
+        assert!(entry.is_implemented);
+    }
+
+    let mut lang_reg = LanguageRegistry::new();
+    register_segmenter_languages(&mut lang_reg).unwrap();
+    let factory_reg = builtin_factory_registry().unwrap();
+    let mut hub = RegistryHub::new();
+    register_segmenter_registries(&mut hub).unwrap();
+    assert!(hub.contains("tokenizers", "morpheme_segmentation.SegmenterTokenizer.v1"));
+    assert!(!hub.contains(
+        "tokenizers",
+        &format!("{}.SegmenterTokenizer.v1", concat!("spacy_", "segmenters"))
+    ));
+
+    let mut prepared: Vec<(
+        &'static str,
+        &'static str,
+        Arc<spacy_language::Language>,
+        Vec<u8>,
+    )> = Vec::with_capacity(SAMPLES.len());
+
+    for (iso, sample) in SAMPLES {
+        let entry = lookup_catalog_entry(iso).unwrap();
+
+        // 1. Direct `blank(iso)` instantiation and lossless reconstruction:
+        let direct_nlp = blank(iso).unwrap();
+        assert_eq!(direct_nlp.lang(), iso);
+        let direct_doc = direct_nlp.call(sample).unwrap();
+        assert_eq!(
+            direct_doc.text(),
+            sample,
+            "lossless text mismatch for '{iso}'"
+        );
+        assert!(
+            direct_doc.len() >= 4,
+            "expected >= 4 tokens for '{iso}', got {}",
+            direct_doc.len()
+        );
+
+        // 2. `LanguageRegistry` + `RegistryHub` ("morpheme_segmentation.SegmenterTokenizer.v1") build:
+        let mut reg_nlp = spacy_language::blank_with_options(
+            iso,
+            spacy_language::BlankOptions {
+                lang_registry: Some(&lang_reg),
+                factory_registry: Some(&factory_reg),
+                registry_hub: Some(&hub),
+                ..spacy_language::BlankOptions::default()
+            },
+        )
+        .unwrap();
+        if entry.archetype != EngineArchetype::ArchetypeA {
+            assert_eq!(
+                reg_nlp
+                    .config()
+                    .get_value("nlp.tokenizer.@tokenizers")
+                    .unwrap(),
+                &ConfigValue::String(String::from("morpheme_segmentation.SegmenterTokenizer.v1")),
+                "unexpected @tokenizers config for '{iso}'"
+            );
+        }
+
+        // 3. `Token._.morphemes`, `Sentencizer`, `Matcher`, and `DocBin` round-trip:
+        register_morpheme_extensions(reg_nlp.vocab(), false).unwrap();
+        assert!(Token::has_extension(reg_nlp.vocab(), "morphemes").unwrap());
+        reg_nlp
+            .add_pipe("sentencizer", AddPipeOptions::default())
+            .unwrap();
+
+        let doc = reg_nlp.call(sample).unwrap();
+        assert_eq!(doc.text(), sample);
+        assert_eq!(doc.len(), direct_doc.len());
+        for idx in 0..doc.len() {
+            let a = direct_doc.get(idx).unwrap();
+            let b = doc.get(idx).unwrap();
+            assert_eq!(a.text(), b.text());
+            assert_eq!(a.whitespace_(), b.whitespace_());
+            assert_eq!(a.pos(), b.pos());
+            assert_eq!(a.tag_().unwrap(), b.tag_().unwrap());
+            assert_eq!(a.lemma_().unwrap(), b.lemma_().unwrap());
+            assert_eq!(a.norm_().unwrap(), b.norm_().unwrap());
+        }
+
+        let sents = doc.sents().unwrap();
+        assert!(
+            sents.len() >= 2,
+            "expected Sentencizer to split '{iso}' into >= 2 sentences, got {}",
+            sents.len()
+        );
+
+        let target_tok = doc
+            .iter()
+            .find(|t| !t.is_space() && !t.is_punct())
+            .expect("expected non-space non-punct token");
+        let mut matcher = Matcher::new(Arc::clone(reg_nlp.vocab()));
+        matcher
+            .add(
+                "FIRST_CONTENT_TOKEN",
+                vec![vec![TokenPattern::new().with_orth(target_tok.text())]],
+            )
+            .unwrap();
+        let hits = matcher.call(&doc).unwrap();
+        assert!(
+            !hits.is_empty(),
+            "expected Matcher hit for '{iso}' token {:?}",
+            target_tok.text()
+        );
+
+        let morphs = get_token_morphemes(target_tok).unwrap();
+        if entry.archetype != EngineArchetype::ArchetypeA {
+            assert!(
+                !morphs.is_empty(),
+                "expected populated Token._.morphemes on '{iso}' ({:?})",
+                entry.archetype
+            );
+            for rec in &morphs {
+                assert_eq!(&doc.text()[rec.byte_span.clone()], rec.surface);
+            }
+        }
+
+        let mut bin = DocBin::with_options(&DEFAULT_DOCBIN_ATTRS, true).unwrap();
+        bin.add(&doc).unwrap();
+        let bytes = bin.to_bytes().unwrap();
+        let restored = DocBin::from_bytes(&bytes)
+            .unwrap()
+            .get_docs(Arc::clone(reg_nlp.vocab()))
+            .unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].text(), sample);
+        assert_eq!(restored[0].len(), doc.len());
+        assert_eq!(restored[0].sents().unwrap().len(), sents.len());
+
+        prepared.push((iso, sample, Arc::new(reg_nlp), bytes));
+    }
+
+    // 4. Multi-OS-thread byte-level determinism across all 40 ISO pipelines concurrently:
+    let shared_matrix = Arc::new(prepared);
+    let mut handles = Vec::with_capacity(4);
+    for _ in 0..4 {
+        let matrix = Arc::clone(&shared_matrix);
+        handles.push(thread::spawn(move || {
+            for (iso, sample, nlp, baseline_bytes) in matrix.iter() {
+                let doc = nlp.call(sample).unwrap();
+                assert_eq!(doc.text(), *sample);
+                let mut bin = DocBin::with_options(&DEFAULT_DOCBIN_ATTRS, true).unwrap();
+                bin.add(&doc).unwrap();
+                let worker_bytes = bin.to_bytes().unwrap();
+                assert_eq!(
+                    &worker_bytes, baseline_bytes,
+                    "multithreaded DocBin byte drift detected for '{iso}'"
+                );
+            }
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
 }

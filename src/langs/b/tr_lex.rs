@@ -618,9 +618,11 @@ const TR_ORDINAL_WORDS: &[&str] = &[
 
 const TR_ORDINAL_ENDINGS: &[&str] = &["inci", "ıncı", "nci", "ncı", "uncu", "üncü"];
 
+// DD:DQ-83 — Keep Turkish locale case-folding and circumflex helpers crate-private inside tr_lex.
+
 /// Lowercases a single Unicode scalar under Turkish locale rules (`'İ' -> 'i'`, `'I' -> 'ı'`).
 #[must_use]
-pub fn tr_char_to_lowercase(ch: char) -> char {
+pub(crate) fn tr_char_to_lowercase(ch: char) -> char {
     match ch {
         'İ' => 'i',
         'I' => 'ı',
@@ -639,7 +641,7 @@ pub fn tr_char_to_lowercase(ch: char) -> char {
 
 /// Uppercases a single Unicode scalar under Turkish locale rules (`'i' -> 'İ'`, `'ı' -> 'I'`).
 #[must_use]
-pub fn tr_char_to_uppercase(ch: char) -> char {
+pub(crate) fn tr_char_to_uppercase(ch: char) -> char {
     match ch {
         'i' => 'İ',
         'ı' => 'I',
@@ -658,13 +660,13 @@ pub fn tr_char_to_uppercase(ch: char) -> char {
 
 /// Lowercases `text` preserving 1-to-1 character count under Turkish locale rules.
 #[must_use]
-pub fn tr_to_lowercase(text: &str) -> String {
+pub(crate) fn tr_to_lowercase(text: &str) -> String {
     text.chars().map(tr_char_to_lowercase).collect()
 }
 
 /// Folds Turkish circumflex vowels (`â -> a`, `î -> i`, `û -> u`) 1-to-1.
 #[must_use]
-pub const fn tr_fold_circumflex(ch: char) -> char {
+pub(crate) const fn tr_fold_circumflex(ch: char) -> char {
     match ch {
         'â' => 'a',
         'î' => 'i',

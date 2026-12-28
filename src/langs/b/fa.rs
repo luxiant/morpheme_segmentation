@@ -476,7 +476,7 @@ impl PersianHazmSegmenter {
             }
         }
 
-        const NON_CLITIC_SUFFIXES: &[(&str, &'static str)] = &[
+        const NON_CLITIC_SUFFIXES: &[(&str, &str)] = &[
             ("\u{200C}هایی", "FA_SUF_HAYI"),
             ("\u{200C}های", "FA_SUF_HAY"),
             ("\u{200C}ها", "FA_SUF_HA"),
@@ -521,7 +521,7 @@ impl PersianHazmSegmenter {
         &self,
         word: &str,
     ) -> Option<(usize, String, &'static str, &'static str)> {
-        const ENCLITICS: &[(&str, &'static str, &'static str)] = &[
+        const ENCLITICS: &[(&str, &str, &str)] = &[
             ("\u{200C}مان", "مان", "FA_ENC_MAN"),
             ("\u{200C}تان", "تان", "FA_ENC_TAN"),
             ("\u{200C}شان", "شان", "FA_ENC_SHAN"),
@@ -889,9 +889,7 @@ fn find_boundary_zwnj_deletes(text: &str) -> Vec<usize> {
     let mut prev_ws = true;
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     for (i, &(byte_idx, ch)) in chars.iter().enumerate() {
-        let next_ws = chars
-            .get(i + 1)
-            .map_or(true, |&(_, nch)| nch.is_whitespace());
+        let next_ws = chars.get(i + 1).is_none_or(|&(_, nch)| nch.is_whitespace());
         if ch == '\u{200C}' && (prev_ws || next_ws) {
             deletes.push(byte_idx);
         }
@@ -1411,10 +1409,10 @@ fn build_hazm_verb_map(sorted_verbs: &[String]) -> BTreeMap<Box<str>, Box<str>> 
     map
 }
 
-fn insert_verb_form(map: &mut BTreeMap<Box<str>, Box<str>>, form: String, lemma: &Box<str>) {
+fn insert_verb_form(map: &mut BTreeMap<Box<str>, Box<str>>, form: String, lemma: &str) {
     if !form.is_empty() {
         map.entry(form.into_boxed_str())
-            .or_insert_with(|| lemma.clone());
+            .or_insert_with(|| Box::from(lemma));
     }
 }
 

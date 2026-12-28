@@ -1,16 +1,16 @@
-# spacy-resf-segmenters 아키텍처 정본
+# morpheme_segmentation 아키텍처 정본
 
-> **Scope:** `spacy-resf-segmenters` 워크스페이스의 설계 불변식, 내부 6계층(`L0`~`L5`) 모듈 경계, 5단계 비파괴 분절 파이프라인, 외부 의존성 격리 규칙 및 이연 범위를 기록합니다.
+> **Scope:** `morpheme_segmentation` 워크스페이스의 설계 불변식, 내부 6계층(`L0`~`L5`) 모듈 경계, 5단계 비파괴 분절 파이프라인, 외부 의존성 격리 규칙 및 이연 범위를 기록합니다.
 > **Audience:** 메인테이너 및 설계·실행 에이전트 (`Internal (Korean)`)
 
 ## 1. System Scope and Design Invariants
 
-`spacy-resf-segmenters`(라이브러리 식별자 `spacy_segmenters`)는 `spacy-resf` v1.x 파이프라인 생태계를 위해 39개 언어군(40개 ISO 언어 코드)의 비신경망 규칙·사전·격자 기반 단어 및 형태소 분절기를 제공하는 독립 새틀라이트 크레이트입니다. 본 크레이트는 다음 네 가지 전역 설계 불변식을 모든 모듈과 빌드 타깃에 강제합니다.
+`morpheme_segmentation`(패키지명 및 라이브러리 식별자 `morpheme_segmentation`, 버전 `1.0.0`)은 39개 언어군(40개 ISO 언어 코드)의 비신경망 규칙·사전·격자 기반 단어 및 형태소 분절기를 제공하는 독립 순수 안전 Rust 크레이트이며, 외부 분절기를 교체 장착할 수 있는 `spacy-resf` v1.x 파이프라인에 플러그형 `L5` 브리지 어댑터(`"morpheme_segmentation.SegmenterTokenizer.v1"`)로 결합됩니다 (`DQ-81`). 본 크레이트는 다음 네 가지 전역 설계 불변식을 모든 모듈과 빌드 타깃에 강제합니다.
 
 1. **소스 코드 Apache-2.0 경계, 내장 사전 분리 귀속 및 GPL·비상업 자산 격리 (`F-1`, `DQ-1`, `DQ-4`, `DQ-5`, `DQ-37`, `DQ-48`, `DQ-58`, `DQ-63`~`DQ-65`, `DQ-70`~`DQ-72`, `DQ-76`~`DQ-78`)**: 모든 Rust 소스 코드는 `Apache-2.0` 라이선스를 따르며, 순수 `MIT` 라이선스인 `spacy-resf` 코어 크레이트를 단방향으로만 참조합니다. 기본 내장 사전(`bundled-dicts`)에는 언어당 비압축 크기 `2 MiB` 이하이면서 출처가 투명한 `Apache-2.0`, `MIT`, `BSD`, `CC0-1.0`, `CC BY 4.0`, `CC BY-SA 4.0` 독립 어휘 데이터만 허용하며, 이에 맞추어 패키지 SPDX 라이선스 식을 `Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0`으로 표기하고 `LICENSE`·`NOTICE`·`README.md`에 코드와 사전 데이터의 라이선스를 분리 고지합니다. `AGPL-3.0`, `GPL-3.0`, `LGPL` 계열 코드나 사전(`HebMorph`, `hspell`, `PyArabic`, `AraMorph`, `calima-msa-r13`, `emMorph`, `Omorfi`, `VnCoreNLP`), `2 MiB` 상한을 초과하는 위키백과 표제어·전개 사전(`Open Korean Text` `wikipedia_title_nouns.txt`, `JUMAN 7.0` `wikipediadic/Wikipedia.dic`, `mecab-ipadic`, `mecab-jumandic`, `SudachiDict`), 그리고 `CC BY-NC-SA` 또는 `VLSP 2013` 파생 자산처럼 비상업·독점 제약이 걸린 데이터는 절대로 내장하지 않고 순수 Rust 클린룸 알고리즘과 런타임 외부 리소스 로더(`BoundedResourceLoader`)로 격리합니다.
 2. **비-ML 규칙 기반 실행 및 결정론적 정수 점수 산출 (`F-2`, `DQ-6`, `DQ-7`, `DQ-34`, `DQ-36`, `DQ-51`, `DQ-52`, `DQ-56`, `DQ-62`, `DQ-63`, `DQ-69`, `DQ-70`, `DQ-76`~`DQ-78`)**: 신경망 가중치 추론(`UrduHack` `SentencePiece` `wtk.py` 포함), 통계 형태소 모호성 해소 모델(`Zemberek` `model_15k_v25.bin` 포함), 런타임 학습기(`MeCab` `lbfgs.cpp`·`learner*.cpp` 등), 통계 은닉 마르코프 모델(`finalseg` HMM 및 `Hazm` 통계 태거), 확률 샘플링을 영구히 배제합니다. 모든 분절 경로 평가는 정적 규칙, 사전 조회, 유계 깊이·분기·호환성 행렬·형태통사 접미 슬롯 탐색, `.hfstol` `f32` 가중치의 적재 시점 고정소수점 `i64` 양자화(`HFSTOL_WEIGHT_SCALE = 1_000_000`), 이진 비트 정규화와 순수 정수 홀수차 급수로 계산한 `Q40`(`1_i64 << 40`) 고정소수점 자연로그 점수, 배율 `10,000` 고정소수점 `i64` 프로파일 DP(`HeuristicProfileScorer`), 금지 전이 센티널 페널티(`PROHIBITED_EDGE_PENALTY = 1_000_000_000`) 및 `(w_conn, w_morph)` 가중치를 통합한 단일 비터비 점화식(`StaticMatrixScorer`), 그리고 부동소수점 없는 자릿수 이동 상태기계(`NumericParser`) 등 순수 정수 연산만을 사용하여 운영체제와 스레드 수에 무관하게 동일한 입력에 대해 바이트 단위로 동일한 출력을 보장합니다.
 3. **비파괴 원문 오프셋 보존 (`F-3`, `DQ-10`, `DQ-33`, `DQ-47`, `DQ-57`, `DQ-58`, `DQ-63`~`DQ-65`, `DQ-69`, `DQ-70`, `DQ-77`, `DQ-78`)**: 발음부호(`Niqqud`, `Tashkeel`)·일반 `Tatweel` 제거, 히브리어·아랍·페르시아·우르두 표현형 이체자 단조 치환, 터키어 로케일 대소문자 접기(`İ <-> i`, `I <-> ı`), 융합 정관사(`בבית`, `للكتاب`), 핀란드어 부정 축약(`ettemme`), 헝가리어 이중자음 동화(`kézzel`, `busszal`), 한국어 구어체 종성 융합·반복자·종성 `ㄴ` 서술격 조사 복원(`입니닼ㅋㅋㅋㅋ`, `오노딘가`), 일본어 `Sudachi` 3단 단조 정규화(원문 공백 보존 및 NFKC 공백 확장 코드포인트 차단 가드, 연속 장음 축약, 한자 직후 1~4자 괄호 요미가나 마스킹), `ZWNJ`(`\u{200C}`) 치환, 전각·반각 치환이나 개행 청킹 및 3단 분절 입도(`WordWithMorph`, `CliticSplit`, `MorphemeSplit` 및 `JapaneseSplitMode::A/B/C`) 투영이 개입하더라도 Stage 1 공백 삽입을 금지하고 원자적 UTF-8 코드포인트 역투영(`project_pieces_atomically`)으로 연속·비공백 슬라이스만 방출하여 모든 토큰이 원문 문자 경계로 역투영되며, 빈 토큰 에러(`E031`) 없이 `Doc::text() == input` 불변식을 항상 충족합니다.
-4. **순수 안전 Rust, 무잠금 동시성 및 경계 입출력 (`F-4`, `DQ-11`, `DQ-34`, `DQ-47`, `DQ-62`, `DQ-69`, `DQ-72`, `DQ-76`, `DQ-78`)**: 모든 크레이트에 `#![deny(unsafe_code)]`와 `edition = "2024"`(`rust-version = "1.95"`) 안정 도구 체인을 강제합니다. 공유 사전과 규칙·FST·연접 행렬 테이블은 `OnceLock` 및 불변 `Arc` 슬라이스(호출 로컬 Flag Diacritic 레지스터 슬라이스 포함)로 적재하여 무잠금 `Send + Sync` 동시 추론을 보장하고, 해시 순회 비결정성을 막기 위해 `BTreeMap`·`BTreeSet`을 사용하며, 모든 입력과 외부 리소스·MeCab/`mecab-ko`/UniDic/Sudachi CSV 정적 사전 번들·`.hfstol` 바이너리·압축 해제 경로에 `SegmenterLimits` 상한을 적용합니다.
+4. **순수 안전 Rust, 공개 API 표면 동결, 무잠금 동시성 및 경계 입출력 (`F-4`, `DQ-11`, `DQ-34`, `DQ-47`, `DQ-62`, `DQ-69`, `DQ-72`, `DQ-76`, `DQ-78`, `DQ-83`)**: 모든 크레이트에 `#![deny(unsafe_code)]`, `missing_docs = "deny"`, `broken_intra_doc_links = "deny"`와 `edition = "2024"`(`rust-version = "1.95"`) 안정 도구 체인을 강제하며, `src/langs/*/*_lex.rs` 내부 사전·보조 테이블과 헬퍼를 `pub(crate)` 이하 가시성으로 격리하여 SemVer `1.x` 공개 API 표면을 동결합니다. 공유 사전과 규칙·FST·연접 행렬 테이블은 `OnceLock` 및 불변 `Arc` 슬라이스(호출 로컬 Flag Diacritic 레지스터 슬라이스 포함)로 적재하여 무잠금 `Send + Sync` 동시 추론을 보장하고, 해시 순회 비결정성을 막기 위해 `BTreeMap`·`BTreeSet`을 사용하며, 모든 입력과 외부 리소스·MeCab/`mecab-ko`/UniDic/Sudachi CSV 정적 사전 번들·`.hfstol` 바이너리·압축 해제 경로에 `SegmenterLimits` 상한을 적용합니다.
 
 ### 명시적 영구 제외 대상 (`rejected`)
 
@@ -21,19 +21,19 @@
 
 ## 2. Workspace and Layer Hierarchy
 
-저장소 루트는 배포 대상 라이브러리 크레이트(`spacy-resf-segmenters`, 내장 압축 사전 `resources/*.zlib` 14종 포함)와 비배포 자동화 크레이트(`crates/xtask`)를 함께 포함하는 Cargo 워크스페이스(`resolver = "3"`)로 구성됩니다 (`DQ-2`, `DQ-16`).
+저장소 루트는 배포 대상 라이브러리 크레이트(`morpheme_segmentation` `v1.0.0`, 내장 압축 사전 `resources/*.zlib` 14종 및 자립 실행 예제 `examples/*.rs` 3종 포함)와 비배포 자동화 크레이트(`crates/xtask`)를 함께 포함하는 Cargo 워크스페이스(`resolver = "3"`)로 구성됩니다 (`DQ-2`, `DQ-16`, `DQ-81`, `DQ-84`, `DQ-85`).
 
 ```text
 Workspace Root (Cargo.toml, resolver = "3")
-├── spacy-resf-segmenters (src/lib.rs, resources/{th_words,zh_dict_small,vi_words,id_words,tl_words,fa_words,ur_words,he_words,ar_words,tr_words,fi_words,hu_words,ko_words,ja_words}.zlib)
-│     └── L5: bridge (doc_builder, tokenizer, extensions, registry)
-│           └── L4: langs (40 ISO catalog, all 39 language groups / 40 ISO codes active: 25 Archetype A + 10 Archetype B + 3 Archetype C + 2 Archetype D [ko, ja])
+├── morpheme_segmentation (src/lib.rs, examples/{basic_segmentation,morpheme_granularity,pipeline_integration}.rs, resources/{th_words,zh_dict_small,vi_words,id_words,tl_words,fa_words,ur_words,he_words,ar_words,tr_words,fi_words,hu_words,ko_words,ja_words}.zlib)
+│     └── L5: bridge (doc_builder, tokenizer, extensions, registry ["morpheme_segmentation.SegmenterTokenizer.v1"])
+│           └── L4: langs (40 ISO catalog, all 39 language groups / 40 ISO codes active: 25 Archetype A + 10 Archetype B + 3 Archetype C + 2 Archetype D [ko, ja]; *_lex.rs crate-private)
 │                 └── L3: engines (RawSegmenter::chunk_ranges, rule_pack, affix_fst, trie_dag, morph_lattice)
 │                       └── L2: lexicon (SafeDoubleArrayTrie, PrefixMatchIter, FstRuntime [.hfstol + 6 FlagDiacritics], BoundedResourceLoader)
 │                             └── L1: span, norm, chunk (RawSubMorpheme, RawMorphemeSpan [with tag], NormalizedView, line_chunk_ranges, ScriptChunker)
 │                                   └── L0: limits, diag (SegmenterLimits, ExplainStep)
 └── crates/xtask (crates/xtask/src/main.rs, publish = false)
-      └── Pure-Rust RFC 8259 ledger validator (check-ledger) & 6-stage CI runner (ci)
+      └── Pure-Rust RFC 8259 ledger validator (check-ledger), 6-stage CI runner (ci) & 5-stage release gate (release-check)
 ```
 
 내부 `src/` 모듈은 하위 계층에서 상위 계층으로의 역참조가 없는 6계층(`L0`~`L5`) 단방향 비순환 구조를 따르며, `L0`부터 `L3`까지의 코어 알고리즘 계층은 `spacy_language::Language` 오케스트레이터에 의존하지 않도록 격리됩니다 (`DQ-9`).
@@ -44,8 +44,8 @@ Workspace Root (Cargo.toml, resolver = "3")
 | `L1` | `src/span.rs`, `src/norm.rs`, `src/chunk.rs` | 원문 바이트 스팬(`RawMorphemeSpan`, 세분 품사 `tag` 슬롯 포함) 및 하위 형태소(`RawSubMorpheme`) 단조성 검증, 구간별 단조 정규화 뷰(`NormalizedView`) 역투영, 공용 개행 경계 청킹(`line_chunk_ranges`, `NonEmptyLines`) 및 선형 시간 스크립트 청킹(`ScriptChunker`) | `L0`, `spacy_infra`, `spacy_core::Pos` |
 | `L2` | `src/lexicon/{mod,trie,fst,loader}.rs` | 불변 `Arc` 기반 `SafeDoubleArrayTrie`와 무할당 전방 접두사 반복자(`PrefixMatchIter`), 순수 Rust `.hfstol` 바이너리(`HFST_OL`/`HFST_OLW`) 파서·`FlagDiacriticOperation` 6종(`P, N, R, D, C, U`)·`i64` 가중치 양자화를 갖춘 `FstRuntime`, 스트리밍 상한 강제 `BoundedResourceLoader` | `L0`~`L1`, `spacy_infra` |
 | `L3` | `src/engines/{mod,rule_pack,affix_fst,trie_dag,morph_lattice}.rs` | `RawSegmenter`(`chunk_ranges` 상위 청킹 훅 포함), `SegmentationGranularity`, Stage 0~3 드라이버, `RulePackSpec`·`MorphParadigmAnalyzer`, 아키타입 B 공통 `WordPunctScanner`·`AnalyzedWord` 3단 투영기·서브엔진 B1 `AffixRuleMachine`·서브엔진 B2 `CliticCompatibilityEngine`(외부 BAMA 6종 및 ALMORGEANA `.db` 로더 포함)·서브엔진 B3 `MorphotacticFstEngine`(4종 `FstAnalysisFormat` 어댑터 포함)·단조 `RtlCharNormalizer`, `TrieDagEngine` 3종 솔버·`ScrdrTree`, 아키타입 D 유계 `MorphLattice`·금지 전이 센티널(`PROHIBITED_EDGE_PENALTY`)을 포함한 듀얼 `i64` 스코어러(`HeuristicProfileScorer`, `StaticMatrixScorer`)·Sudachi 경계 지시어 호환 `CharCategoryOovProvider`·경로 재작성 패스(`NumericParser`, `JoinNumericPass`, `JoinKatakanaOovPass`)·`JapaneseSplitMode`(`A`/`B`/`C`)·외부 MeCab/`mecab-ko`/UniDic/Sudachi CSV 정적 사전 로더(`StaticLatticeDictionary`)·원자적 역투영(`project_pieces_atomically`) | `L0`~`L2`, `spacy_infra`, `spacy_core`, `spacy_language::{defaults, tokenizer::SpecialCaseToken}` (`Language` 의존 금지) |
-| `L4` | `src/langs/mod.rs`, `src/langs/a/*.rs`, `src/langs/b/{mod,ar,ar_lex,fa,fa_lex,fi,fi_lex,he,he_lex,hu,hu_lex,id,id_lex,tl,tl_lex,tr,tr_lex,ur,ur_lex}.rs`, `src/langs/c/{mod,th,th_lex,zh,zh_lex,vi,vi_lex}.rs`, `src/langs/d/{mod,ko,ko_lex,ja,ja_lex}.rs` | 39개 언어군(40개 ISO 코드) 정적 카탈로그(`LANGUAGE_CATALOG`), 전체 39개 언어군 / 40개 ISO 코드 전수 활성화(아키타입 A 25개 + 아키타입 B 10개 + 아키타입 C 3개 + 아키타입 D 2개 `ko`, `ja`; 미구현 언어 0건), `LANG_ALIASES` 해석, 무사전(`Config`) 및 비활성(`E048`) 에러 라우팅 | `L0`~`L3`, `spacy_infra`, `spacy_core::{attrs, lex_attrs}`, `spacy_language::defaults`, `spacy_rules::{builtin_language_spec, resolve_lang_alias}` |
-| `L5` | `src/bridge/{mod,doc_builder,tokenizer,extensions,registry}.rs`, `src/lib.rs` | Stage 4 `build_lossless_doc`(`TokenMut::set_tag_str` 세분 품사 투영 포함), `SegmenterDocTokenizer`(`DocTokenizer`), `Token._.morphemes` 확장 투영, `SegmenterLanguageSpec` 어휘 속성·`WritingSystem` 바인딩, `BlankOptions`(`japanese_options`, `korean_options`, `turkish_options`, `finnish_options`, `hungarian_options`, `hebrew_options`, `arabic_options`, `malay_indonesian_options`, `tagalog_options`, `persian_options`, `urdu_options`, `thai_options`, `chinese_options`, `vietnamese_options` 직접 장착 포함) 및 `blank` 파사드 | `L0`~`L4`, `spacy_infra`, `spacy_core`, `spacy_language`, `spacy_rules` |
+| `L4` | `src/langs/mod.rs`, `src/langs/a/*.rs`, `src/langs/b/{mod,ar,ar_lex,fa,fa_lex,fi,fi_lex,he,he_lex,hu,hu_lex,id,id_lex,tl,tl_lex,tr,tr_lex,ur,ur_lex}.rs`, `src/langs/c/{mod,th,th_lex,zh,zh_lex,vi,vi_lex}.rs`, `src/langs/d/{mod,ko,ko_lex,ja,ja_lex}.rs` | 39개 언어군(40개 ISO 코드) 정적 카탈로그(`LANGUAGE_CATALOG`), 전체 39개 언어군 / 40개 ISO 코드 전수 활성화(아키타입 A 25개 + 아키타입 B 10개 + 아키타입 C 3개 + 아키타입 D 2개 `ko`, `ja`; 미구현 언어 0건), 14개 `*_lex.rs` 내부 사전·보조 심볼 `pub(crate)` 비공개 격리(`DQ-83`), `LANG_ALIASES` 해석, 무사전(`Config`) 및 비활성(`E048`) 에러 라우팅 | `L0`~`L3`, `spacy_infra`, `spacy_core::{attrs, lex_attrs}`, `spacy_language::defaults`, `spacy_rules::{builtin_language_spec, resolve_lang_alias}` |
+| `L5` | `src/bridge/{mod,doc_builder,tokenizer,extensions,registry}.rs`, `src/lib.rs` | Stage 4 `build_lossless_doc`(`TokenMut::set_tag_str` 세분 품사 투영 포함), 플러그형 `SegmenterDocTokenizer`(`DocTokenizer`), `@tokenizers` 팩토리 `"morpheme_segmentation.SegmenterTokenizer.v1"`(`SEGMENTER_TOKENIZER_FACTORY`), `Token._.morphemes` 확장 투영, `SegmenterLanguageSpec` 어휘 속성·`WritingSystem` 바인딩, `BlankOptions`(`japanese_options`~`vietnamese_options` 14개 언어군 직접 장착 포함) 및 `blank`·`blank_with_options` 파사드 | `L0`~`L4`, `spacy_infra`, `spacy_core`, `spacy_language`, `spacy_rules` |
 
 ## 3. Core Data Model, Pipeline Flow, and Error Model
 
@@ -132,9 +132,9 @@ Input (&str)
 | `spacy-resf-language` (`spacy_language`) | `MIT` | `DocTokenizer`, `DocTokenizerFactory`, `LanguageDefaults`, `LanguageSpec`, `SpecialCaseToken`, `LanguageRegistry`, `Language` | `L3`·`L4`는 `defaults` 및 `SpecialCaseToken`만 소비하며, `Language` 오케스트레이터는 `L5` (`src/bridge/*`) 전용으로 격리 |
 | `spacy-resf-rules` (`spacy_rules`) | `MIT` | `LANG_ALIASES` 별칭 해석(`resolve_lang_alias`), 영어 기준선 스펙(`builtin_language_spec("en")`) 및 내장 규칙 파이프 팩토리(`builtin_factory_registry`) | `L4` (`src/langs/mod.rs` 별칭 해석, `src/langs/a/en.rs` 영어 위임) 및 `L5` (`src/bridge/registry.rs` 파이프라인 조립) |
 
-### 4.2 3단 Cargo Feature Flag 매트릭스 및 내장 압축 사전 14종 (`DQ-5`, `DQ-12`, `DQ-37`, `DQ-48`~`DQ-65`, `DQ-70`, `DQ-76`)
+### 4.2 3단 Cargo Feature Flag 매트릭스, 기본 피처(`all-languages`) 및 내장 압축 사전 14종 (`DQ-5`, `DQ-12`, `DQ-37`, `DQ-48`~`DQ-65`, `DQ-70`, `DQ-76`, `DQ-82`, `DQ-85`)
 
-1. **사전 번들링 게이트 (`bundled-dicts`, 기본 활성화)**: 허용 라이선스(`Apache-2.0`, `MIT`, `BSD`, `CC0-1.0`, `CC BY 4.0`, `CC BY-SA 4.0`)를 충족하면서 언어당 비압축 크기 `2 MiB`(`MAX_BUNDLED_DICT_BYTES = 2,097,152` 바이트) 이하인 핵심 어휘 사전만 `zlib` 압축 바이너리로 내장합니다. 현재 수록된 14종의 실측 사양은 아래 표와 같습니다.
+1. **사전 번들링 게이트 (`bundled-dicts`, `default` -> `all-languages`를 통해 기본 활성화)**: 허용 라이선스(`Apache-2.0`, `MIT`, `BSD`, `CC0-1.0`, `CC BY 4.0`, `CC BY-SA 4.0`)를 충족하면서 언어당 비압축 크기 `2 MiB`(`MAX_BUNDLED_DICT_BYTES = 2,097,152` 바이트) 이하인 핵심 어휘 사전만 `zlib` 압축 바이너리로 내장합니다. `default-features = false`에서 `bundled-dicts`를 제외하면 순수 `Apache-2.0` Rust 코드만 링크됩니다. 현재 수록된 14종의 실측 사양은 아래 표와 같습니다.
 
 | 리소스 파일 | 대상 언어 | 원천 및 데이터 라이선스 | 수록 항목 수 | 비압축 크기 (B) | 압축 크기 (B) |
 | --- | --- | --- | --- | --- | --- |
@@ -153,8 +153,8 @@ Input (&str)
 | `resources/ko_words.zlib` | `ko` | `Open Korean Text` 코어 33개 평문 사전 전량(`wikipedia_title_nouns.txt` 제외) + `entity-freq.txt.gz` 전량 (`Apache-2.0`) | 총 `118,344`항목 (코어 33종 `56,701`행 + `entity-freq` 고유 `61,643`개) | `1,408,527` | `510,602` |
 | `resources/ja_words.zlib` | `ja` | `JUMAN 7.0` 코어 14종·`Auto.dic`·`Rendaku.dic`·`Rengo` (`BSD-3-Clause`, `Wikipedia.dic` 제외) + `Sudachi` `char.def`·`unk.def`·`rewrite.def` (`Apache-2.0`) | 고유 어간 `108,215`그룹(`114,647`포스팅) + 연어 `975`조합 + `250×213` 연접행렬 | `1,156,514` | `408,650` |
 
-2. **아키타입 엔진 게이트**: `archetype-a`(기본 활성화), `archetype-b`, `archetype-c`, `archetype-d`는 `src/engines/` 하위 각 아키타입 전용 모듈을 조건부 컴파일합니다.
-3. **언어별 및 통합 게이트**: 40개 `lang-<iso>` 피처는 각각 대응하는 `archetype-*` 피처를 활성화하며, 말레이어 피처 `lang-ms`는 엔진·어근 사전 공유를 위해 `["archetype-b", "lang-id"]`를 함께 활성화합니다. `all-languages`는 40개 언어 피처 전량을 활성화하며 `[package.metadata.docs.rs]`의 기본 문서화 피처로 지정되어 있습니다.
+2. **아키타입 엔진 게이트**: `archetype-a`~`archetype-d`(`default` -> `all-languages`를 통해 기본 활성화)는 `src/engines/` 하위 각 아키타입 전용 모듈을 조건부 컴파일합니다.
+3. **언어별 및 통합 게이트·패키징 경계**: 40개 `lang-<iso>` 피처는 각각 대응하는 `archetype-*` 피처를 활성화하며, 말레이어 피처 `lang-ms`는 엔진·어근 사전 공유를 위해 `["archetype-b", "lang-id"]`를 함께 활성화합니다. `all-languages`는 `"bundled-dicts"`와 40개 언어 피처 전량을 활성화하여 `default = ["all-languages"]` 및 `[package.metadata.docs.rs]`의 기본 피처로 지정되어 있으며, 경량 빌드가 필요한 호출자는 `default-features = false`와 개별 `lang-*` 피처를 조합합니다 (`DQ-82`). 루트 `Cargo.toml`의 `include` 화이트리스트(`["/src/**", "/resources/**", "/examples/**", "/Cargo.toml", "/LICENSE", "/NOTICE", "/README.md", "/CHANGELOG.md"]`)와 `cargo xtask release-check` 5단계 배포 게이트가 패키징 허용 경로, 공개 문서 위생, 드라이런 컴파일 및 `.crate` 아카이브 `10 MiB` 미만 용량을 자동 검증합니다 (`DQ-82`, `DQ-85`).
 
 ## 5. Known Limitations and Deferred Scope
 

@@ -5,7 +5,7 @@ publish = false
 edition = "2024"
 rust-version = "1.95"
 license = "Apache-2.0"
-description = "Internal workspace ledger validator and six-stage CI runner for spacy-resf-segmenters."
+description = "Internal workspace ledger validator, six-stage CI runner, and release-check gate for morpheme_segmentation."
 
 [lints.rust]
 unsafe_code = "deny"

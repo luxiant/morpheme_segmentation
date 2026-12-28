@@ -6170,8 +6170,10 @@ mod tests {
         assert_eq!(decode_buckwalter_to_arabic("makotabap"), "مَكْتَبَة");
 
         // 1. Synthetic BAMA 6-file directory in Buckwalter ASCII transliteration.
-        let tmp_dir =
-            std::env::temp_dir().join(format!("spacy_segmenters_bama_test_{}", std::process::id()));
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "morpheme_segmentation_bama_test_{}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&tmp_dir).unwrap();
 
         let dict_prefixes = "; BAMA synthetic prefixes\n\

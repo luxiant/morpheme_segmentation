@@ -905,10 +905,10 @@ impl MalayIndonesianSegmenter {
             right_cursor = s_start;
         }
 
+        type InfixSplitSpan = (Range<usize>, Range<usize>, Range<usize>, &'static str);
         let mut morphs: Vec<AnalyzedMorpheme> =
             Vec::with_capacity(sg.prefixes.len() + 1 + right_morphs_rev.len());
-        let mut infix_split: Option<(Range<usize>, Range<usize>, Range<usize>, &'static str)> =
-            None;
+        let mut infix_split: Option<InfixSplitSpan> = None;
         let mut has_synthetic_head = false;
 
         for (p_idx, pre) in sg.prefixes.iter().enumerate() {

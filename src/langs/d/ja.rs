@@ -21,16 +21,17 @@ use crate::engines::morph_lattice::{
 };
 use crate::engines::{RawSegmenter, SegmentationGranularity};
 use crate::langs::d::ja_lex::{
-    nfkc_single_char_guarded, resolve_japanese_upos_sequence, simple_lowercase_char,
+    JapaneseLexicon, JapaneseRewriteTable, nfkc_single_char_guarded,
+    resolve_japanese_upos_sequence, simple_lowercase_char,
 };
 use crate::lexicon::BoundedResourceLoader;
 use crate::limits::SegmenterLimits;
 use crate::norm::{EditSegment, NormalizedView};
 use crate::span::RawMorphemeSpan;
 
+// DD:DQ-83 — Keep JapaneseLexicon and JapaneseRewriteTable crate-private while exporting public Japanese segmenter symbols.
 pub use crate::langs::d::ja_lex::{
-    JA_STOP_WORDS, JA_TAG_MAP, JapaneseLexicon, JapaneseRewriteTable, JapaneseUserEntry,
-    ja_like_num, ja_tag_to_pos, resolve_japanese_pos,
+    JA_STOP_WORDS, JA_TAG_MAP, JapaneseUserEntry, ja_like_num, ja_tag_to_pos, resolve_japanese_pos,
 };
 
 // DD:F-2 — Guarantee lock-free Send + Sync concurrency across shared Japanese tries and connection matrices.
@@ -927,7 +928,13 @@ mod tests {
         let seg = JapaneseSegmenter::new().unwrap();
         let limits = SegmenterLimits::default();
 
-        let cases: &[(&str, &[&str], &[&str], &[Pos])] = &[
+        type JaParityCase = (
+            &'static str,
+            &'static [&'static str],
+            &'static [&'static str],
+            &'static [Pos],
+        );
+        let cases: &[JaParityCase] = &[
             (
                 "日本語だよ",
                 &["日本", "語", "だ", "よ"],

@@ -9,8 +9,9 @@ spacy-resf-language = { version = "1", default-features = false }
 spacy-resf-rules = { version = "1", default-features = false }
 
 [package]
-name = "spacy-resf-segmenters"
-version = "0.1.0"
+# DD:DQ-81 — Rename publishable package and library identifier to morpheme_segmentation v1.0.0.
+name = "morpheme_segmentation"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.95"
 # DD:DQ-1 — Declare composite SPDX license covering Apache-2.0 Rust code and bundled lexicon resources.
@@ -19,14 +20,20 @@ rust-version = "1.95"
 # DD:DQ-58 — Expand package SPDX expression with CC-BY-4.0 for bundled Camel Morph Arabic lexicon data.
 license = "Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0"
 repository = "https://github.com/luxiant/morpheme_segmenter"
-description = "Pure safe Rust rule-based word and morpheme segmenters across 39 languages for spacy-resf."
-include = ["/src/**", "/resources/**", "/Cargo.toml", "/LICENSE", "/NOTICE", "/README.md"]
+homepage = "https://github.com/luxiant/morpheme_segmenter"
+# DD:DQ-82 — Provide complete crates.io metadata and explicit package file whitelist.
+readme = "README.md"
+documentation = "https://docs.rs/morpheme_segmentation"
+description = "Deterministic pure-Rust word and morpheme segmentation across 39 language families, with pluggable spacy-resf pipeline adapters."
+keywords = ["nlp", "tokenization", "morphology", "segmentation", "multilingual"]
+categories = ["text-processing", "internationalization", "science"]
+include = ["/src/**", "/resources/**", "/examples/**", "/Cargo.toml", "/LICENSE", "/NOTICE", "/README.md", "/CHANGELOG.md"]
 
 [package.metadata.docs.rs]
 features = ["all-languages"]
 
 [lib]
-name = "spacy_segmenters"
+name = "morpheme_segmentation"
 path = "src/lib.rs"
 
 [[bench]]
@@ -34,7 +41,8 @@ name = "throughput"
 harness = false
 
 [features]
-default = ["archetype-a", "bundled-dicts"]
+# DD:DQ-82 — Enable all 39 language families and 14 bundled dictionaries by default in v1.0.0.
+default = ["all-languages"]
 bundled-dicts = []
 archetype-a = []
 archetype-b = []
@@ -90,6 +98,7 @@ lang-ko = ["archetype-d"]
 lang-ja = ["archetype-d"]
 
 all-languages = [
+    "bundled-dicts",
     "lang-en",
     "lang-ca",
     "lang-da",
@@ -140,7 +149,8 @@ spacy-resf-rules = { workspace = true }
 
 [lints.rust]
 unsafe_code = "deny"
-missing_docs = "warn"
+# DD:DQ-83 — Promote missing_docs to deny across all feature combinations for SemVer 1.0 API freeze.
+missing_docs = "deny"
 
 [lints.rustdoc]
 broken_intra_doc_links = "deny"

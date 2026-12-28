@@ -475,6 +475,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "morpheme_segmentation"
+version = "1.0.0"
+dependencies = [
+ "spacy-resf-core",
+ "spacy-resf-infra",
+ "spacy-resf-language",
+ "spacy-resf-rules",
+]
+
+[[package]]
 name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -877,16 +887,6 @@ dependencies = [
  "spacy-resf-language",
  "spacy-resf-tensor",
  "tracing",
-]
-
-[[package]]
-name = "spacy-resf-segmenters"
-version = "0.1.0"
-dependencies = [
- "spacy-resf-core",
- "spacy-resf-infra",
- "spacy-resf-language",
- "spacy-resf-rules",
 ]
 
 [[package]]

@@ -23,14 +23,14 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use morpheme_segmentation::{
+    EditSegment, NormalizedView, RawMorphemeSpan, RawSegmenter, SegmentationGranularity,
+    SegmenterDocTokenizer, SegmenterLimits,
+};
 use spacy_core::parts_of_speech::Pos;
 use spacy_core::vocab::Vocab;
 use spacy_infra::error::Result;
 use spacy_language::tokenizer::DocTokenizer;
-use spacy_segmenters::{
-    EditSegment, NormalizedView, RawMorphemeSpan, RawSegmenter, SegmentationGranularity,
-    SegmenterDocTokenizer, SegmenterLimits,
-};
 
 struct BenchNormalizingSegmenter;
 
@@ -146,7 +146,7 @@ fn main() {
     let wps = (total_words as f64) / secs;
 
     println!(
-        "spacy-resf-segmenters throughput [core-dummy]: docs={total_docs}, tokens={total_words}, elapsed_ms={:.2}, DPS={dps:.1}, WPS={wps:.1}",
+        "morpheme_segmentation throughput [core-dummy]: docs={total_docs}, tokens={total_words}, elapsed_ms={:.2}, DPS={dps:.1}, WPS={wps:.1}",
         secs * 1000.0
     );
 
@@ -325,7 +325,7 @@ fn main() {
     )
 ))]
 fn bench_language_pipeline(label: &str, lang: &str, samples: &[&str]) {
-    let nlp = match spacy_segmenters::blank(lang) {
+    let nlp = match morpheme_segmentation::blank(lang) {
         Ok(pipeline) => pipeline,
         Err(err) => {
             eprintln!("benchmark setup failed for '{lang}': {err}");
@@ -364,7 +364,7 @@ fn bench_language_pipeline(label: &str, lang: &str, samples: &[&str]) {
     let dps = (total_docs as f64) / secs;
     let wps = (total_tokens as f64) / secs;
     println!(
-        "spacy-resf-segmenters throughput [{label}]: docs={total_docs}, tokens={total_tokens}, elapsed_ms={:.2}, DPS={dps:.1}, WPS={wps:.1}",
+        "morpheme_segmentation throughput [{label}]: docs={total_docs}, tokens={total_tokens}, elapsed_ms={:.2}, DPS={dps:.1}, WPS={wps:.1}",
         secs * 1000.0
     );
 }

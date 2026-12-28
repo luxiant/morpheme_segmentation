@@ -1,12 +1,14 @@
-//! Pure-Rust rule-based and dictionary-graph word and morpheme segmentation across 39 language
-//! groups for [`spacy-resf`](https://docs.rs/spacy-resf).
+//! Deterministic pure-Rust word and morpheme segmentation across 39 language families (40 ISO
+//! codes), with pluggable [`spacy-resf`](https://docs.rs/spacy-resf) pipeline adapters.
 //!
-//! `spacy-resf-segmenters` (`spacy_segmenters`) isolates non-neural multilingual tokenization
-//! and morphological analysis in a standalone satellite crate (`Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0`:
-//! `Apache-2.0` for all Rust source code, with embedded `bundled-dicts` vocabulary files
-//! retaining their upstream data licenses) with unidirectional dependencies on the MIT
-//! `spacy-resf` core crates (`spacy-resf-infra`, `spacy-resf-core`, `spacy-resf-language`, and
-//! `spacy-resf-rules`).
+//! `morpheme_segmentation` provides standalone non-neural multilingual tokenization and
+//! morphological analysis whose core segmentation layers (`L0`–`L3`) execute independently of any
+//! pipeline runtime, while Layer 5 (`bridge`) mounts into `spacy-resf` via [`SegmenterDocTokenizer`],
+//! [`LanguageRegistry`](spacy_language::LanguageRegistry), and
+//! [`RegistryHub`](spacy_infra::registry::RegistryHub)
+//! (`"morpheme_segmentation.SegmenterTokenizer.v1"`). All Rust source code is licensed under
+//! `Apache-2.0`, and the 14 optional compressed core lexicons (`bundled-dicts`) retain their
+//! attributed upstream data licenses (`Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0`).
 //!
 //! # Design Guarantees
 //!
@@ -25,23 +27,23 @@
 //!
 //! | Feature | Default | Effect | Dependency Impact |
 //! | --- | --- | --- | --- |
-//! | `default` | Yes | Enables `archetype-a` and `bundled-dicts` | Core `spacy-resf-*` crates only |
-//! | `bundled-dicts` | Yes | Embeds compressed core lexicons (up to 2 MiB uncompressed per language) | None |
-//! | `archetype-a` | Yes | Enables `engines::rule_pack` compiler (`RulePackSpec`, `RulePackLanguageSpec`) | None |
-//! | `archetype-b` | No | Enables `engines::affix_fst` scanner, three-tier granularity projector, affix machine, three-slot clitic matrix engine, `.hfstol` morphotactic FST engine, and RTL normalizer | None |
-//! | `archetype-c` | No | Enables `engines::trie_dag` solvers (`DagShortestPathSolver`, `DagWeightedDpSolver`, `BiMmSolver`) and flat-arena `ScrdrTree` | None |
-//! | `archetype-d` | No | Enables `engines::morph_lattice` dual `i64` scorers (`HeuristicProfileScorer`, `StaticMatrixScorer`), `CharCategoryOovProvider`, `JoinNumericPass`, `JoinKatakanaOovPass`, `JapaneseSplitMode`, and external MeCab/`mecab-ko`/UniDic/Sudachi static dictionary loader | None |
-//! | `lang-<iso>` | No | Selects an individual language (`lang-en`, `lang-ja`, `lang-ko`, `lang-tr`, `lang-fi`, `lang-hu`, `lang-ar`, `lang-he`, `lang-th`, `lang-zh`, `lang-vi`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
-//! | `all-languages` | No | Enables all 40 `lang-*` flags across all 39 language groups | Core `spacy-resf-*` crates only |
+//! | `default` | Yes | Enables `all-languages` (all 40 `lang-*` flags, all four engine archetypes, and `bundled-dicts`) | Core `spacy-resf-*` crates only |
+//! | `all-languages` | Yes (via `default`) | Enables `bundled-dicts` and all 40 `lang-*` flags across all 39 language families | Core `spacy-resf-*` crates only |
+//! | `bundled-dicts` | Yes (via `all-languages`) | Embeds 14 compressed core lexicons (up to 2 MiB uncompressed per language) | None |
+//! | `archetype-a` | Yes (via `all-languages`) | Enables `engines::rule_pack` compiler (`RulePackSpec`, `RulePackLanguageSpec`) | None |
+//! | `archetype-b` | Yes (via `all-languages`) | Enables `engines::affix_fst` scanner, three-tier granularity projector, affix machine, three-slot clitic matrix engine, `.hfstol` morphotactic FST engine, and RTL normalizer | None |
+//! | `archetype-c` | Yes (via `all-languages`) | Enables `engines::trie_dag` solvers (`DagShortestPathSolver`, `DagWeightedDpSolver`, `BiMmSolver`) and flat-arena `ScrdrTree` | None |
+//! | `archetype-d` | Yes (via `all-languages`) | Enables `engines::morph_lattice` dual `i64` scorers (`HeuristicProfileScorer`, `StaticMatrixScorer`), `CharCategoryOovProvider`, `JoinNumericPass`, `JoinKatakanaOovPass`, `JapaneseSplitMode`, and external MeCab/`mecab-ko`/UniDic/Sudachi static dictionary loader | None |
+//! | `lang-<iso>` | Yes (via `all-languages`) | Selects an individual language with `default-features = false` (`lang-en`, `lang-ja`, `lang-ko`, `lang-tr`, `lang-fi`, `lang-hu`, `lang-ar`, `lang-he`, `lang-th`, `lang-zh`, `lang-vi`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
 //!
 //! # Quick Start
 //!
 //! ```rust
-//! use spacy_infra::error::Result;
-//! use spacy_segmenters::{
+//! use morpheme_segmentation::{
 //!     BlankOptions, NormalizedView, RawMorphemeSpan, RawSegmenter, SegmentationGranularity,
 //!     SegmenterLimits, language_with_segmenter,
 //! };
+//! use spacy_infra::error::Result;
 //!
 //! struct WhitespaceDemoSegmenter;
 //!
@@ -78,84 +80,84 @@
 //! # fn main() -> Result<()> {
 //! #[cfg(all(feature = "lang-ja", feature = "bundled-dicts"))]
 //! {
-//!     let ja_nlp = spacy_segmenters::blank("ja")?;
+//!     let ja_nlp = morpheme_segmentation::blank("ja")?;
 //!     let ja_doc = ja_nlp.call("東京タワーの近くに住んでいます。")?;
 //!     assert_eq!(ja_doc.text(), "東京タワーの近くに住んでいます。");
 //! }
 //!
 //! #[cfg(all(feature = "lang-ko", feature = "bundled-dicts"))]
 //! {
-//!     let ko_nlp = spacy_segmenters::blank("ko")?;
+//!     let ko_nlp = morpheme_segmentation::blank("ko")?;
 //!     let ko_doc = ko_nlp.call("서울 타워 근처에 살고 있습니다.")?;
 //!     assert_eq!(ko_doc.text(), "서울 타워 근처에 살고 있습니다.");
 //! }
 //!
 //! #[cfg(all(feature = "lang-tr", feature = "bundled-dicts"))]
 //! {
-//!     let tr_nlp = spacy_segmenters::blank("tr")?;
+//!     let tr_nlp = morpheme_segmentation::blank("tr")?;
 //!     let tr_doc = tr_nlp.call("İstanbul'dan gelen öğrenciler kitapları inceledi.")?;
 //!     assert_eq!(tr_doc.text(), "İstanbul'dan gelen öğrenciler kitapları inceledi.");
 //! }
 //!
 //! #[cfg(all(feature = "lang-fi", feature = "bundled-dicts"))]
 //! {
-//!     let fi_nlp = spacy_segmenters::blank("fi")?;
+//!     let fi_nlp = morpheme_segmentation::blank("fi")?;
 //!     let fi_doc = fi_nlp.call("Onko talokin jo valmis?")?;
 //!     assert_eq!(fi_doc.text(), "Onko talokin jo valmis?");
 //! }
 //!
 //! #[cfg(all(feature = "lang-hu", feature = "bundled-dicts"))]
 //! {
-//!     let hu_nlp = spacy_segmenters::blank("hu")?;
+//!     let hu_nlp = morpheme_segmentation::blank("hu")?;
 //!     let hu_doc = hu_nlp.call("Tudod-e, hogy a víz 100°C-ben forr?")?;
 //!     assert_eq!(hu_doc.text(), "Tudod-e, hogy a víz 100°C-ben forr?");
 //! }
 //!
 //! #[cfg(all(feature = "lang-id", feature = "bundled-dicts"))]
 //! {
-//!     let id_nlp = spacy_segmenters::blank("id")?;
+//!     let id_nlp = morpheme_segmentation::blank("id")?;
 //!     let id_doc = id_nlp.call("Mereka membacakannya di rumah.")?;
 //!     assert_eq!(id_doc.text(), "Mereka membacakannya di rumah.");
 //! }
 //!
 //! #[cfg(all(feature = "lang-ar", feature = "bundled-dicts"))]
 //! {
-//!     let ar_nlp = spacy_segmenters::blank("ar")?;
+//!     let ar_nlp = morpheme_segmentation::blank("ar")?;
 //!     let ar_doc = ar_nlp.call("قرأ الطالب الكتاب في المدرسة.")?;
 //!     assert_eq!(ar_doc.text(), "قرأ الطالب الكتاب في المدرسة.");
 //! }
 //!
 //! #[cfg(all(feature = "lang-he", feature = "bundled-dicts"))]
 //! {
-//!     let he_nlp = spacy_segmenters::blank("he")?;
+//!     let he_nlp = morpheme_segmentation::blank("he")?;
 //!     let he_doc = he_nlp.call("הילדים קראו בבית את הספר.")?;
 //!     assert_eq!(he_doc.text(), "הילדים קראו בבית את הספר.");
 //! }
 //!
 //! #[cfg(all(feature = "lang-fa", feature = "bundled-dicts"))]
 //! {
-//!     let fa_nlp = spacy_segmenters::blank("fa")?;
+//!     let fa_nlp = morpheme_segmentation::blank("fa")?;
 //!     let fa_doc = fa_nlp.call("کتاب‌های پدرم اینجاست.")?;
 //!     assert_eq!(fa_doc.text(), "کتاب‌های پدرم اینجاست.");
 //! }
 //!
 //! #[cfg(all(feature = "lang-th", feature = "bundled-dicts"))]
 //! {
-//!     let th = spacy_segmenters::blank("th")?;
+//!     let th = morpheme_segmentation::blank("th")?;
 //!     let th_doc = th.call("ฉันรักภาษาไทย")?;
 //!     assert_eq!(th_doc.text(), "ฉันรักภาษาไทย");
 //! }
 //!
 //! #[cfg(all(feature = "lang-zh", feature = "bundled-dicts"))]
 //! {
-//!     let zh = spacy_segmenters::blank("zh")?;
+//!     let zh = morpheme_segmentation::blank("zh")?;
 //!     let zh_doc = zh.call("B超检查100%完成")?;
 //!     assert_eq!(zh_doc.text(), "B超检查100%完成");
 //! }
 //!
 //! #[cfg(all(feature = "lang-vi", feature = "bundled-dicts"))]
 //! {
-//!     use spacy_segmenters::{VietnameseOptions, VietnameseSegmentMode, blank_with_options};
+//!     use morpheme_segmentation::{VietnameseOptions, VietnameseSegmentMode, blank_with_options};
 //!
 //!     let vi = blank_with_options(
 //!         "vi",
@@ -200,10 +202,12 @@
 //!
 //! # Compatibility and Integration Notes
 //!
-//! - Avoids global mutable singletons: register languages and factories into caller-owned
+//! - **Pluggable `spacy-resf` integration without global state:** Register languages and the
+//!   `"morpheme_segmentation.SegmenterTokenizer.v1"` `@tokenizers` factory into caller-owned
 //!   [`LanguageRegistry`](spacy_language::LanguageRegistry) and
-//!   [`RegistryHub`](spacy_infra::registry::RegistryHub) instances, or call [`blank`] /
-//!   [`blank_with_options`] for self-contained setup.
+//!   [`RegistryHub`](spacy_infra::registry::RegistryHub) instances via
+//!   [`register_segmenter_languages`] and [`register_segmenter_registries`], or call [`blank`] /
+//!   [`blank_with_options`] for self-contained pipeline construction.
 //! - Active language modules (all 40 ISO codes across all 39 language groups: 25 rule-pack
 //!   languages `bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`, `fr`, `hr`, `it`, `la`, `lt`,
 //!   `mk`, `nb`, `nl`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`, and `uk`; all 10 agglutinative,
@@ -239,11 +243,14 @@
 // DD:F-1 — Keep Rust source under Apache-2.0 and permit <= 2 MiB attributed lexicons while isolating GPL/non-commercial assets.
 // DD:F-4 — Enforce #![deny(unsafe_code)] and edition 2024 stable Rust across all crate targets.
 // DD:DQ-1 — Declare Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0 package license with unidirectional dependency on MIT spacy-resf core crates.
-// DD:DQ-2 — Expose spacy_segmenters library crate from workspace root alongside crates/xtask.
+// DD:DQ-2 — Expose morpheme_segmentation v1.0.0 library crate from workspace root alongside crates/xtask.
 // DD:DQ-3 — Consume spacy-resf-infra, spacy-resf-core, spacy-resf-language, and spacy-resf-rules via SemVer 1.x workspace dependencies.
 // DD:DQ-9 — Organize crate into six unidirectional acyclic layers (L0 limits/diag through L5 bridge).
-// DD:DQ-12 — Gate engines, bundled dictionaries, and 39 language families behind three-tier Cargo feature flags.
+// DD:DQ-12 — Gate engines, bundled dictionaries, and 39 language families behind three-tier Cargo feature flags with all-languages default.
 // DD:DQ-37 — Separate Apache-2.0 Rust code attribution from individual bundled-dicts vocabulary data licenses.
+// DD:DQ-81 — Unify package and library identifier as morpheme_segmentation v1.0.0.
+// DD:DQ-82 — Enable all-languages (including bundled-dicts) by default while supporting opt-out minimal builds.
+// DD:DQ-83 — Freeze SemVer 1.0 public API surface, isolate internal lexicon helpers, and enforce missing_docs = "deny".
 // DD:rej:copyleft-crate-license — Reject GPL/LGPL crate licensing.
 
 pub mod bridge;
@@ -361,9 +368,9 @@ pub use langs::d::ja::{
 };
 #[cfg(feature = "lang-ko")]
 pub use langs::d::ko::{
-    ConjugatedPredicateInfo, DOUBLE_CODAS, HANGUL_CODAS, HANGUL_ONSETS, HANGUL_VOWELS, HangulChar,
-    KO_STOP_WORDS, KO_TAG_MAP, KoreanOptions, KoreanSegmenter, has_coda as ko_has_coda,
-    ko_like_num, ko_normalize_view, ko_tag_to_pos, split_double_coda as ko_split_double_coda,
+    DOUBLE_CODAS, HANGUL_CODAS, HANGUL_ONSETS, HANGUL_VOWELS, HangulChar, KO_STOP_WORDS,
+    KO_TAG_MAP, KoreanOptions, KoreanSegmenter, has_coda as ko_has_coda, ko_like_num,
+    ko_normalize_view, ko_tag_to_pos, split_double_coda as ko_split_double_coda,
 };
 pub use langs::{
     LANGUAGE_CATALOG, LanguageCatalogEntry, create_language_spec, create_raw_segmenter,

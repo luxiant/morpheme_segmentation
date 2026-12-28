@@ -12,9 +12,9 @@
     },
     {
       "id": "DQ-2",
-      "title": "루트 라이브러리 크레이트 겸 워크스페이스 구조 및 패키지 식별자",
-      "statement": "리포지토리 루트 Cargo.toml이 배포 대상 라이브러리 크레이트(src/lib.rs, 초기 스켈레톤 src/main.rs 제거)이면서 동시에 검증 크레이트를 포함하는 Cargo 워크스페이스 루트(members = [\".\", \"crates/xtask\"])를 겸하도록 구성한다. 배포 패키지명은 spacy-resf-segmenters로, Rust 라이브러리 식별자는 spacy_segmenters로 확정한다.",
-      "basis": "spacy-resf 본체 워크스페이스의 검증된 저장소 레이아웃과 로드맵 정본 식별자를 그대로 승계하여 일관된 빌드·검증 환경을 갖추기 위함이다.",
+      "title": "루트 워크스페이스 겸 배포 라이브러리 구조 및 배포 식별자(morpheme_segmentation v1.0.0)",
+      "statement": "리포지토리 루트 Cargo.toml이 배포 대상 라이브러리 크레이트(src/lib.rs, 초기 src/main.rs 제거)이면서 동시에 검증 도구를 담는 워크스페이스 루트(members = [\".\", \"crates/xtask\"])를 겸하도록 구성하며, 배포 패키지명([package] name)과 라이브러리 식별자([lib] name)는 모두 morpheme_segmentation(버전 1.0.0)으로 확정한다.",
+      "basis": "spacy-resf 본체 워크스페이스의 검증된 저장소 레이아웃과 로드맵 정본 식별자를 그대로 승계하여 일관된 빌드·검증 환경을 갖추기 위함이다. (5-1에서 DQ-81에 따라 특정 런타임 종속 인상을 배제하고 범용 형태소·단어 분절 크레이트 정체성을 확립하기 위해 패키지명과 라이브러리 식별자를 morpheme_segmentation v1.0.0으로 개명한다.)",
       "source": "0-1 (2026-12-27)",
       "status": "active"
     },
@@ -92,9 +92,9 @@
     },
     {
       "id": "DQ-12",
-      "title": "3단 Cargo Feature Flag 매트릭스 및 docs.rs 빌드 피처 지정",
-      "statement": "Cargo.toml 피처 플래그를 내장 사전 게이트(bundled-dicts), 4대 엔진 아키타입 게이트(archetype-a~d), 39개 언어군별 피처(lang-<iso>, 말레이·인도네시아어는 lang-id와 lang-ms를 함께 제공하여 내부 엔진 공유), 전체 통합 피처(all-languages)의 3단 구조로 정의한다. 기본 피처는 default = [\"archetype-a\", \"bundled-dicts\"]로 설정하고, [package.metadata.docs.rs]에는 features = [\"all-languages\"]를 지정한다.",
-      "basis": "호출자가 필요한 언어와 사전만 선택 컴파일하여 바이너리 크기를 최소화하면서도 docs.rs에서 전체 공개 API 문서가 누락 없이 빌드되게 하기 위함이다.",
+      "title": "Cargo 3단 피처 매트릭스, v1.0.0 기본 피처(all-languages) 및 패키징 화이트리스트",
+      "statement": "Cargo 피처 플래그는 bundled-dicts(내장 사전 게이트), archetype-a~archetype-d(4대 엔진 게이트), 39개 언어군별 lang-<iso>(말레이·인도네시아어는 lang-id와 lang-ms를 함께 제공하여 내부 엔진 공유), 전체 통합 피처 all-languages(bundled-dicts 및 전 언어 포함)의 3단 매트릭스로 확정한다. v1.0.0 정식 배포의 기본 피처는 default = [\"all-languages\"], [package.metadata.docs.rs]는 features = [\"all-languages\"]로 지정하며, 경량 빌드가 필요한 호출자는 default-features = false와 개별 lang-* 피처를 선택한다. Cargo.toml의 include는 [\"/src/**\", \"/resources/**\", \"/examples/**\", \"/Cargo.toml\", \"/LICENSE\", \"/NOTICE\", \"/README.md\", \"/CHANGELOG.md\"] 화이트리스트로 고정한다.",
+      "basis": "호출자가 필요한 언어와 사전만 선택 컴파일하여 바이너리 크기를 최소화하면서도 docs.rs에서 전체 공개 API 문서가 누락 없이 빌드되게 하기 위함이다. (5-1에서 DQ-82에 따라 기본 설치만으로 39개 언어군과 내장 사전이 즉시 동작하도록 기본 피처를 all-languages로 전환하고 crates.io 패키징 화이트리스트를 확정한다.)",
       "source": "0-1 (2026-12-27)",
       "status": "active"
     },
@@ -108,9 +108,9 @@
     },
     {
       "id": "DQ-14",
-      "title": "L5 브리지 이중 레지스트리 편입, 확장 등록 및 직렬화 분기 계약",
-      "statement": "L5 브리지는 register_segmenter_languages(&mut LanguageRegistry), register_segmenter_registries(&mut RegistryHub)(\"tokenizers\" 네임스페이스 아래 \"spacy_segmenters.SegmenterTokenizer.v1\" 팩토리 등록), register_morpheme_extensions(&Vocab, force)(Token._.morphemes 등록 및 force == false 충돌 시 E090 반환), 그리고 통합 파사드 blank 및 blank_with_options를 제공한다. SegmenterDocTokenizer::is_serializable()은 인메모리·내장 설정 모드에서 true를, 외부 대용량 파일 참조 모드에서 false를 반환한다.",
-      "basis": "전역 가변 상태 없이 spacy-resf의 명시적 레지스트리 주입 모델과 .cfg 파이프라인 직렬화 경계에 완전히 호환되도록 편입하기 위함이다.",
+      "title": "L5 spacy-resf 플러그형 브리지, morpheme_segmentation 팩토리 등록 및 확장 계약",
+      "statement": "L5 브리지는 register_segmenter_languages(&mut LanguageRegistry), register_segmenter_registries(&mut RegistryHub)(\"tokenizers\" 네임스페이스 아래 \"morpheme_segmentation.SegmenterTokenizer.v1\" 팩토리 등록), register_morpheme_extensions(&Vocab, force)(Token._.morphemes 확장 등록 및 충돌 시 E090 반환), 그리고 통합 파사드 blank·blank_with_options를 제공한다. DocTokenizer::is_serializable()은 인메모리·내장 설정 분절기에서 true를, 외부 대용량 파일 참조 모드에서는 false를 반환한다.",
+      "basis": "전역 가변 상태 없이 spacy-resf의 명시적 레지스트리 주입 모델과 .cfg 파이프라인 직렬화 경계에 완전히 호환되도록 편입하기 위함이다. (5-1에서 DQ-81에 따라 v1.0.0 첫 공개 배포에 맞추어 @tokenizers 팩토리 등록명을 morpheme_segmentation.SegmenterTokenizer.v1로 정칙화한다.)",
       "source": "0-1 (2026-12-27)",
       "status": "active"
     },
@@ -124,9 +124,9 @@
     },
     {
       "id": "DQ-16",
-      "title": "순수 Rust crates/xtask 원장 검증기 및 6단계 CI 통합 진입점",
-      "statement": "외부 스크립트 런타임 없이 워크스페이스 내부의 순수 Rust crates/xtask 크레이트와 .cargo/config.toml 별칭으로 cargo xtask check-ledger 및 cargo xtask ci를 제공한다. check-ledger는 원장 5종 JSON 스키마·ID 유일성·DD: 표지 무결성을 검증하며, ci는 1) cargo fmt --all -- --check, 2) cargo clippy --workspace --all-targets -- -D warnings, 3) cargo test --workspace, 4) RUSTDOCFLAGS=\"-D warnings\" cargo doc --workspace --no-deps, 5) check-ledger, 6) --no-default-features 및 --all-features 피처 매트릭스 검사의 6단계를 실행한다.",
-      "basis": "단일 정규 로컬 검증 명령으로 코드 서식, 린트, 테스트, 문서, 원장, 피처 조합 정합성을 일괄 보증하기 위함이다.",
+      "title": "순수 Rust crates/xtask 기반 원장 검증·6단계 CI 및 release-check 배포 게이트",
+      "statement": "원장 무결성 검증과 품질·배포 게이트 자동화는 외부 스크립트 런타임 없이 워크스페이스 내부의 순수 Rust crates/xtask 크레이트(.cargo/config.toml 별칭 포함)로 구현한다. cargo xtask check-ledger는 원장 5종 JSON 스키마·ID 유일성·DD: 표지 무결성을 검증하고, cargo xtask ci는 1. cargo fmt --all -- --check, 2. cargo clippy --workspace --all-targets -- -D warnings, 3. cargo test --workspace, 4. RUSTDOCFLAGS=\"-D warnings\" cargo doc --workspace --no-deps, 5. check-ledger, 6. --no-default-features 및 --all-features 피처 매트릭스 검사의 6단계를 순차 실행하며, cargo xtask release-check는 단독/무사전 피처 격리 스윕, --examples·--benches 타깃 검증, 공개 문서·Rustdoc 내 내부 표지 및 구 식별자 유출 0건 감사, cargo package --list 허용 경로 감사, cargo publish --dry-run 및 .crate 10 MiB 미만 용량 검증을 수행한다.",
+      "basis": "단일 정규 로컬 검증 명령으로 코드 서식, 린트, 테스트, 문서, 원장, 피처 조합 정합성을 일괄 보증하기 위함이다. (5-1에서 DQ-85에 따라 crates.io v1.0.0 정식 출고 전 패키징·피처 격리·공개 문서 위생을 자동 검증하는 release-check 게이트를 추가한다.)",
       "source": "0-1 (2026-12-27)",
       "status": "active"
     },
@@ -173,8 +173,8 @@
     {
       "id": "DQ-22",
       "title": "기준선 영어(en)의 spacy-resf-rules 직접 위임 및 중복 금지 계약",
-      "statement": "영어(en)는 spacy-resf-rules 크레이트에 이미 검증된 LanguageSpec 구현이 존재하므로 규칙 테이블을 spacy-resf-segmenters에 중복 복사하지 않는다. lang-en 피처가 활성화되면 spacy_segmenters의 영어 진입점과 register_segmenter_languages가 spacy_rules::lang의 기존 en 스펙에 직접 위임하며, 본체와 동일한 토큰화 결과를 회귀 테스트로 보증한다.",
-      "basis": "영어 규칙의 단일 정본(SSOT)을 spacy-resf-rules로 유지하여 본체와 새틀라이트 간 영어 분절 동작이 어긋나는 문제를 방지하기 위함이다.",
+      "statement": "영어(en)는 spacy-resf-rules 크레이트에 이미 검증된 LanguageSpec 구현이 존재하므로 규칙 테이블을 morpheme_segmentation에 중복 복사하지 않는다. lang-en 피처가 활성화되면 morpheme_segmentation의 영어 진입점과 register_segmenter_languages가 spacy_rules::lang의 기존 en 스펙에 직접 위임하며, 본체와 동일한 토큰화 결과를 회귀 테스트로 보증한다.",
+      "basis": "영어 규칙의 단일 정본(SSOT)을 spacy-resf-rules로 유지하여 본체와 새틀라이트 간 영어 분절 동작이 어긋나는 문제를 방지하기 위함이다. (5-1에서 DQ-81에 따라 크레이트 및 라이브러리 식별자를 morpheme_segmentation으로 갱신한다.)",
       "source": "1-1 (2026-12-27)",
       "status": "active"
     },
@@ -640,6 +640,46 @@
       "statement": "O-4, DQ-5, DQ-75, DQ-76, DQ-77, DQ-78, DQ-79의 세부 구현 경계를 다음과 같이 확정한다. 첫째, LANGUAGE_CATALOG의 ja 항목은 이력 추적 필드 deferred_id: \"O-4\"를 보존한 채 is_implemented: true로 활성화하여 전체 39개 언어군(40개 ISO 코드, 내장 사전 14종) 전수 활성화를 완결하고 프로덕션 실행 경로의 SpacyError::Unimplemented 반환 분기를 제거한다. 둘째, resources/ja_words.zlib(BSD-3-Clause + Apache-2.0 복합 귀속)는 Wikipedia.dic만 배제하고 JUMAN 7.0 코어 14개 사전·Auto.dic(6,669건)·Rendaku.dic(12,808건, 비어두 좌문맥 가드)·Rengo 연어(945정의, 956접두 그룹·975중복 제거 조합)·문법(15품사·38세분류·101팔레트)·활용(32활용형·612형태, -eえ 변이 및 カ変動詞来 16형태 포함)·6,513행 연접 조건표(415건 goi 오버라이드 포함) 및 250x213 연접행렬(53,250B, 허용 셀 (c_score as i16) * 10, c_score == 0 금지 전이 PROHIBITED_EDGE_PENALTY = 1_000_000_000 포화 i64 페널티)과 Sudachi char.def(5,483B, NOOOVBOW·NOOOVEOW·ALL 경계 지시어 포함)·unk.def(2,000B)·rewrite.def(5,426B, 보호 835자·치환 182쌍)를 SPJA0001 정렬 어간 Front-coding 바이너리로 무절삭 수록한 J1-Full 구성(고유 어간 108,215그룹, 고유 포스팅 114,647건, 비압축 1,156,514B, zlib-9 압축 408,650B)과 7종 의성어 모라 런타임 매처·단일 스칼라 NFKC 테이블(4,861항목)로 구축한다. 셋째, ja_normalize_view는 원문 공백 문자를 무변형 보존하고 비공백 문자의 NFKC 후보에 char::is_whitespace가 포함되는 공백 확장 코드포인트(50종 이상)를 차단한 뒤 5종 장음 부호 연속 축약과 한자 직후 1..=4자 가나 괄호 요미가나 마스킹을 단조 EditSegment로 수행한다. 넷째, NumericParser 자릿수 상태기계 기반 JoinNumericPass와 JoinKatakanaOovPass(최소 길이 3, 선두 NOOOVBOW 제외) 이후 JapaneseSplitMode 투영은 A(MorphemeSplit 기본값)에서 복합 활용형을 어간(기본형 lemma)과 기능어로 원자적 분할하고, B(CliticSplit)에서 명사+1자 한자 접미성 명사·명사성 접미사를 중단위로 결합하며, C(WordWithMorph)에서 연속 명사군·명사 연어를 장단위로 결합해 sub_morphemes를 보존하고 외부 사전은 StaticLatticeDictionary(MeCab·UniDic·Sudachi 18열 이상 Split_A/Split_B CSV 포함)로 지원한다. 다섯째, L5 일본어 기본값에는 writing_system(ltr, 무대소문자), 고유 불용어 154개, UTF-8 정렬 54개 UniDic JA_TAG_MAP과 TAG_ORTH_MAP(Pos::Space 유지)·18규칙 TAG_BIGRAM_MAP 보정 및 정밀 ja_like_num을 바인딩한다.",
       "basis": "4-2 STOP-0·STOP-1·STOP-2에서 실측한 JUMAN 7.0 문법·활용·250x213 연접행렬 컴파일 수치, Sudachi 정규화·경로 재작성·CSV 규격, 유니코드 NFKC 공백 확장 차단 조건, spaCy v3.8.21 일본어 어휘 속성이 실제 내장 리소스 및 Rust 구현 코드와 1:1로 일치하도록 고정하기 위함이다.",
       "source": "4-2 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-81",
+      "title": "독립 크레이트 정체성 확립을 위한 morpheme_segmentation v1.0.0 개명 및 레지스트리 팩토리 정칙화",
+      "statement": "spacy-resf가 외부 형태소 분석기를 별도 크레이트로 가져와 파이프라인에 장착할 수 있는 플러그형 구조임을 명확히 하고 본체 종속 모듈이라는 오해를 방지하기 위해, 배포 패키지명([package] name)과 라이브러리 식별자([lib] name)를 모두 morpheme_segmentation으로 통일하고 패키지 버전을 1.0.0으로 승격한다. 첫 crates.io 공개 배포(1.0.0)에 맞추어 L5 @tokenizers 팩토리 등록명을 \"morpheme_segmentation.SegmenterTokenizer.v1\"로 정칙화하며, 기존 원장의 DQ-2, DQ-14, DQ-22에 남아 있던 구 명칭(spacy-resf-segmenters, spacy_segmenters)을 일괄 개정한다.",
+      "basis": "spacy 접두어를 제거하여 범용 순수 Rust 단어·형태소 분절 라이브러리로서의 독립 정체성을 분명히 하고, 패키지명과 Rust 코드 식별자 사이의 하이픈·밑줄 혼선을 제거하기 위함이다.",
+      "source": "5-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-82",
+      "title": "v1.0.0 기본 피처(default = [\"all-languages\"]) 전환 및 crates.io 패키징 화이트리스트 확정",
+      "statement": "v1.0.0 정식 릴리스에서는 기본 설치(cargo add morpheme_segmentation)만으로 39개 언어군(40개 ISO 코드)과 14종 내장 압축 사전이 즉시 동작하도록 루트 Cargo.toml의 기본 피처를 default = [\"all-languages\"](all-languages가 bundled-dicts, archetype-a~archetype-d, 39개 언어군 피처를 모두 포함)로 전환하고, 최소 바이너리 크기가 필요한 사용자는 default-features = false와 개별 lang-* 피처를 선택하도록 DQ-12를 개정한다. 아울러 Cargo.toml에 readme, documentation, keywords, categories 메타데이터를 완비하고 include를 [\"/src/**\", \"/resources/**\", \"/examples/**\", \"/Cargo.toml\", \"/LICENSE\", \"/NOTICE\", \"/README.md\", \"/CHANGELOG.md\"] 화이트리스트로 고정한다.",
+      "basis": "첫 사용자의 기본 다국어 분절 경험을 단순화하면서도 선택적 경량 컴파일 경로를 그대로 보존하고, 테스트 픽스처나 내부 거버넌스 파일이 배포 아카이브에 혼입되는 사고를 차단하기 위함이다.",
+      "source": "5-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-83",
+      "title": "SemVer 1.0 공개 API 표면 동결, 내부 데이터 모듈 비공개 격리 및 missing_docs = \"deny\" 강제",
+      "statement": "SemVer 1.x 하위 호환성 보장 범위를 의도된 공개 파사드·엔진·언어 옵션 타입으로 엄격히 한정하기 위해 src/langs/*/*_lex.rs를 비롯한 내부 어휘·규칙 테이블과 보조 헬퍼를 pub(crate) 이하 가시성으로 격리한다. 동시에 루트 Cargo.toml의 [lints.rust] missing_docs를 \"warn\"에서 \"deny\"로 격상하여 모든 피처 조합 아래 공개 심볼의 문서 누락과 인트라독 링크 깨짐(broken_intra_doc_links = \"deny\")을 컴파일 오류로 차단한다.",
+      "basis": "1.0.0 배포 이후 내부 사전 포맷이나 보조 테이블 구조 개선이 SemVer 파괴적 변경으로 묶이는 위험을 예방하고 docs.rs 공개 문서의 완결성을 강제하기 위함이다.",
+      "source": "5-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-84",
+      "title": "참조 spacy 리포지토리 양식 기반 공개 영문 문서·예제 3종 마감 및 내부 아키텍처 문서 계층 유지",
+      "statement": "참조 spacy 리포지토리의 문서·예제 양식을 준용하여 루트 CHANGELOG.md(v1.0.0 초판, Keep a Changelog 및 SemVer 형식), 루트 README.md(독립 분절 크레이트 정체성 및 플러그형 spacy-resf 어댑터 포지셔닝, 39개 언어군·14종 내장 사전 매트릭스, 소스 코드 Apache-2.0 대 내장 사전 복합 라이선스 분리 고지), src/lib.rs 루트 Rustdoc, NOTICE 귀속 고지, 그리고 자립 실행 예제 3종(examples/basic_segmentation.rs, examples/morpheme_granularity.rs, examples/pipeline_integration.rs)을 영문으로 구축한다. 공개 문서와 Rustdoc에는 내부 원장·워크플로 표지(DD:, DQ-, O-, 아크·페이즈명) 및 구 크레이트 식별자의 노출을 전면 금지하며, 내부 상주 정본인 docs/architecture.md는 기존 Internal (Korean) 표준 5절 구조를 유지한 채 morpheme_segmentation v1.0.0 실물로 동기화한다.",
+      "basis": "일관된 오픈소스 패키지 문서 양식과 실행 가능한 예제를 제공하면서도 공개 영문 문서와 내부 한국어 거버넌스 정본 사이의 경계를 명확히 유지하기 위함이다.",
+      "source": "5-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-85",
+      "title": "40개 ISO 코드 전수 통합·결정론 매트릭스 검증 및 cargo xtask release-check 배포 게이트 구축",
+      "statement": "LANGUAGE_CATALOG의 39개 언어군(40개 ISO 코드) 전수가 is_implemented == true이고 런타임 SpacyError::Unimplemented 분기가 0건임을 통합 테스트로 검증하며, 40개 ISO 코드 전수에 대해 blank, LanguageRegistry, RegistryHub(\"morpheme_segmentation.SegmenterTokenizer.v1\"), Sentencizer·Matcher·Token._.morphemes·DocBin 라운드트립(restored.text() == input) 및 다중 OS 스레드 바이트 결정론을 단언한다. 아울러 crates/xtask에 외부 의존성 없는 cargo xtask release-check 서브커맨드를 추가하여 무사전 및 대표 단독 lang-* 피처 격리 스윕, --examples·--benches 타깃 검증, 공개 문서·Rustdoc 내 내부 표지 및 구 식별자 유출 0건 감사, cargo package --list 허용 경로 감사, cargo publish --dry-run 및 .crate 아카이브 10 MiB 미만 용량 검증을 자동화하도록 DQ-16을 개정한다.",
+      "basis": "39개 언어군 전수의 런타임 파이프라인 호환성과 스레드 안전성을 보장하고 crates.io 출고 직전 패키징·문서·용량 결함을 단일 명령으로 사전 차단하기 위함이다.",
+      "source": "5-1 (2026-12-28)",
       "status": "active"
     }
   ]

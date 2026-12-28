@@ -5,14 +5,14 @@ mod common;
 use std::sync::Arc;
 
 use common::DummyNormalizingSegmenter;
+use morpheme_segmentation::{
+    EngineArchetype, LANGUAGE_CATALOG, RawSegmenter, SegmentationGranularity,
+    SegmenterDocTokenizer, SegmenterLimits, blank,
+};
 use spacy_core::parts_of_speech::Pos;
 use spacy_core::vocab::Vocab;
 use spacy_infra::error::SpacyError;
 use spacy_language::tokenizer::DocTokenizer;
-use spacy_segmenters::{
-    EngineArchetype, LANGUAGE_CATALOG, RawSegmenter, SegmentationGranularity,
-    SegmenterDocTokenizer, SegmenterLimits, blank,
-};
 
 // DD:F-3 — Verify Doc::text() == input across empty, whitespace, diacritic, ZWNJ, Jamo, fullwidth, and emoji inputs.
 // DD:DQ-10 — Exercise Stage 0-4 pipeline including Cow::Borrowed fast path and Pos::Space emission.
@@ -179,7 +179,7 @@ fn enabled_archetype_a_languages_preserve_lossless_unicode_text_and_non_empty_to
 #[cfg(feature = "lang-la")]
 #[test]
 fn latin_optional_enclitic_segmentation_preserves_lossless_doc_and_protects_exceptions() {
-    use spacy_segmenters::{
+    use morpheme_segmentation::{
         LatinEncliticOptions, NormalizedView, build_lossless_doc, segment_latin_enclitic_spans,
         split_latin_enclitic,
     };
@@ -238,7 +238,7 @@ fn latin_optional_enclitic_segmentation_preserves_lossless_doc_and_protects_exce
 #[cfg(feature = "lang-bn")]
 #[test]
 fn bengali_normalize_view_projects_abugida_edits_to_lossless_doc_without_moses_expansion() {
-    use spacy_segmenters::{
+    use morpheme_segmentation::{
         BengaliNormalizeOptions, RawMorphemeSpan, bn_normalize_view,
         bn_normalize_view_with_options, build_lossless_doc,
     };
@@ -306,7 +306,7 @@ fn bengali_normalize_view_projects_abugida_edits_to_lossless_doc_without_moses_e
 #[cfg(feature = "lang-th")]
 #[test]
 fn thai_combining_marks_and_safe_mode_long_repetitions_preserve_lossless_text() {
-    use spacy_segmenters::{BlankOptions, ThaiNewmmOptions, blank_with_options};
+    use morpheme_segmentation::{BlankOptions, ThaiNewmmOptions, blank_with_options};
 
     let custom_words = [
         "ด้าน",
@@ -374,7 +374,7 @@ fn thai_combining_marks_and_safe_mode_long_repetitions_preserve_lossless_text() 
 #[cfg(feature = "lang-zh")]
 #[test]
 fn chinese_mixed_han_ascii_emoji_and_ideographic_spaces_preserve_lossless_text() {
-    use spacy_segmenters::{
+    use morpheme_segmentation::{
         BlankOptions, ChineseJiebaOptions, ChineseSegmentMode, blank_with_options,
     };
 
@@ -418,7 +418,7 @@ fn chinese_mixed_han_ascii_emoji_and_ideographic_spaces_preserve_lossless_text()
 #[cfg(feature = "lang-vi")]
 #[test]
 fn vietnamese_stacked_diacritics_compounds_and_whitespace_preserve_lossless_text() {
-    use spacy_segmenters::{
+    use morpheme_segmentation::{
         BlankOptions, VietnameseOptions, VietnameseSegmentMode, blank_with_options,
     };
 
@@ -493,7 +493,7 @@ fn vietnamese_stacked_diacritics_compounds_and_whitespace_preserve_lossless_text
 #[cfg(feature = "lang-id")]
 #[test]
 fn malay_indonesian_three_granularities_preserve_lossless_text_without_empty_tokens() {
-    use spacy_segmenters::{BlankOptions, MalayIndonesianOptions, blank_with_options};
+    use morpheme_segmentation::{BlankOptions, MalayIndonesianOptions, blank_with_options};
 
     let custom_roots = [
         "baca", "buku", "pukul", "ambil", "laku", "langgan", "kerja", "rata", "malaikat", "nikmat",
@@ -558,7 +558,7 @@ fn malay_indonesian_three_granularities_preserve_lossless_text_without_empty_tok
 #[test]
 fn tagalog_discontinuous_infixes_and_contractions_preserve_lossless_text_across_all_granularities()
 {
-    use spacy_segmenters::{BlankOptions, TagalogAffixOptions, blank_with_options};
+    use morpheme_segmentation::{BlankOptions, TagalogAffixOptions, blank_with_options};
 
     let custom_roots = [
         "bili", "sulat", "basa", "kain", "aral", "linis", "tanong", "bayad", "tulong", "kahoy",
@@ -607,7 +607,7 @@ fn tagalog_discontinuous_infixes_and_contractions_preserve_lossless_text_across_
 #[cfg(feature = "lang-fa")]
 #[test]
 fn persian_rtl_monotonic_edits_zwnj_and_clitics_preserve_lossless_text_across_all_granularities() {
-    use spacy_segmenters::{
+    use morpheme_segmentation::{
         BlankOptions, PersianHazmOptions, PersianHazmSegmenter, blank_with_options,
     };
 
@@ -670,7 +670,7 @@ fn persian_rtl_monotonic_edits_zwnj_and_clitics_preserve_lossless_text_across_al
 #[cfg(feature = "lang-ur")]
 #[test]
 fn urdu_rtl_monotonic_edits_and_unspaced_joins_preserve_lossless_text_across_all_granularities() {
-    use spacy_segmenters::{BlankOptions, UrduOptions, UrduSegmenter, blank_with_options};
+    use morpheme_segmentation::{BlankOptions, UrduOptions, UrduSegmenter, blank_with_options};
 
     let opts = UrduOptions::new()
         .with_replace_words([
@@ -729,7 +729,7 @@ fn urdu_rtl_monotonic_edits_and_unspaced_joins_preserve_lossless_text_across_all
 #[test]
 fn hebrew_rtl_niqqud_fused_articles_and_gershayim_preserve_lossless_text_across_all_granularities()
 {
-    use spacy_segmenters::{BlankOptions, HebrewOptions, HebrewSegmenter, blank_with_options};
+    use morpheme_segmentation::{BlankOptions, HebrewOptions, HebrewSegmenter, blank_with_options};
 
     let base_opts = HebrewOptions::new()
         .with_replace_words([
@@ -793,7 +793,7 @@ fn hebrew_rtl_niqqud_fused_articles_and_gershayim_preserve_lossless_text_across_
 #[test]
 fn arabic_rtl_tashkeel_tatweel_lil_fusion_and_units_preserve_lossless_text_across_all_granularities()
  {
-    use spacy_segmenters::{ArabicOptions, ArabicSegmenter, BlankOptions, blank_with_options};
+    use morpheme_segmentation::{ArabicOptions, ArabicSegmenter, BlankOptions, blank_with_options};
 
     let base_opts = ArabicOptions::new().with_replace_stems([
         ("كتاب", "كتاب"),
@@ -847,7 +847,7 @@ fn arabic_rtl_tashkeel_tatweel_lil_fusion_and_units_preserve_lossless_text_acros
 #[test]
 fn turkish_dotted_i_apostrophes_and_morphophonemics_preserve_lossless_text_across_all_granularities()
  {
-    use spacy_segmenters::{BlankOptions, TurkishOptions, blank_with_options};
+    use morpheme_segmentation::{BlankOptions, TurkishOptions, blank_with_options};
 
     let base_opts = TurkishOptions::new().with_replace_dict_lines([
         "İstanbul [P:Noun,Prop]",
@@ -900,7 +900,7 @@ fn turkish_dotted_i_apostrophes_and_morphophonemics_preserve_lossless_text_acros
 #[test]
 fn finnish_gradation_enclitics_contractions_and_colons_preserve_lossless_text_across_all_granularities()
  {
-    use spacy_segmenters::{BlankOptions, FinnishOptions, blank_with_options};
+    use morpheme_segmentation::{BlankOptions, FinnishOptions, blank_with_options};
 
     let base_opts = FinnishOptions::new().with_replace_dict_lines([
         "talo\ts\t1",
@@ -952,7 +952,7 @@ fn finnish_gradation_enclitics_contractions_and_colons_preserve_lossless_text_ac
 #[test]
 fn hungarian_lengthening_assimilation_e_clitic_and_degrees_preserve_lossless_text_across_all_granularities()
  {
-    use spacy_segmenters::{BlankOptions, HungarianOptions, blank_with_options};
+    use morpheme_segmentation::{BlankOptions, HungarianOptions, blank_with_options};
 
     let base_opts = HungarianOptions::new()
         .with_replace_words([
@@ -1002,7 +1002,7 @@ fn hungarian_lengthening_assimilation_e_clitic_and_degrees_preserve_lossless_tex
 #[cfg(feature = "lang-ko")]
 #[test]
 fn korean_colloquial_fusions_and_mixed_scripts_preserve_lossless_text_across_all_granularities() {
-    use spacy_segmenters::{BlankOptions, KoreanOptions, blank_with_options};
+    use morpheme_segmentation::{BlankOptions, KoreanOptions, blank_with_options};
 
     let custom_opts = KoreanOptions::new().with_extra_nouns(["뇬뇨", "츄쵸", "서울", "타워"]);
     let cases = [
@@ -1060,7 +1060,9 @@ fn korean_colloquial_fusions_and_mixed_scripts_preserve_lossless_text_across_all
 #[cfg(feature = "lang-ja")]
 #[test]
 fn japanese_nfkc_whitespace_guards_yomigana_and_split_modes_preserve_lossless_text() {
-    use spacy_segmenters::{BlankOptions, JapaneseOptions, JapaneseUserEntry, blank_with_options};
+    use morpheme_segmentation::{
+        BlankOptions, JapaneseOptions, JapaneseUserEntry, blank_with_options,
+    };
 
     // Every single Unicode scalar whose compatibility decomposition starts with or introduces
     // whitespace (`U+00A8 ¨`, `U+00AF ¯`, `U+00B4 ´`, `U+00B8 ¸`, `U+02D8`..`U+02DD`,
@@ -1155,7 +1157,7 @@ fn japanese_nfkc_whitespace_guards_yomigana_and_split_modes_preserve_lossless_te
 #[test]
 fn korean_and_japanese_oversized_single_line_stress_splits_deterministically_within_lattice_edge_bounds()
  {
-    use spacy_segmenters::{BlankOptions, SegmenterLimits, blank_with_options};
+    use morpheme_segmentation::{BlankOptions, SegmenterLimits, blank_with_options};
 
     // Tight lattice edge ceiling (`1024`) forces `split_oversized_line_ranges` to subdivide
     // multi-kilobyte single-line inputs at deterministic sentence/clause boundaries without

@@ -6625,7 +6625,7 @@ left-space-penalty-factor = 120,6000,121,6000
 
         // Verify disk-backed StaticLatticeDictionary::from_dir with binary matrix.bin + user CSV file.
         let tmp_dir = std::env::temp_dir().join(format!(
-            "spacy_segmenters_mecab_ko_test_{}",
+            "morpheme_segmentation_mecab_ko_test_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&tmp_dir);

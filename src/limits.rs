@@ -25,7 +25,7 @@ pub const DEFAULT_MAX_LATTICE_EDGES_PER_CHUNK: usize = 65_536;
 /// # Examples
 ///
 /// ```rust
-/// use spacy_segmenters::limits::SegmenterLimits;
+/// use morpheme_segmentation::limits::SegmenterLimits;
 ///
 /// let limits = SegmenterLimits::new().with_max_input_bytes(8);
 /// assert!(limits.validate_input_len("hello").is_ok());

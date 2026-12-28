@@ -21,7 +21,7 @@ use crate::engines::morph_lattice::{
 };
 use crate::engines::{RawSegmenter, SegmentationGranularity};
 use crate::langs::d::ko_lex::{
-    compose_hangul, decompose_hangul, is_extended_korean, is_hangul_compat_jamo,
+    KoreanLexicon, compose_hangul, decompose_hangul, is_extended_korean, is_hangul_compat_jamo,
     is_hangul_syllable, is_valid_coda_entry, okt_pos_tag_str,
 };
 use crate::lexicon::BoundedResourceLoader;
@@ -29,10 +29,10 @@ use crate::limits::SegmenterLimits;
 use crate::norm::{EditSegment, NormalizedView};
 use crate::span::{RawMorphemeSpan, RawSubMorpheme};
 
+// DD:DQ-83 — Keep KoreanLexicon, KoreanTypoMap, and predicate conjugation expansion internal while exporting Hangul Jamo and Korean segmenter symbols.
 pub use crate::langs::d::ko_lex::{
-    ConjugatedPredicateInfo, DOUBLE_CODAS, HANGUL_CODAS, HANGUL_ONSETS, HANGUL_VOWELS, HangulChar,
-    KO_STOP_WORDS, KO_TAG_MAP, KoreanLexicon, KoreanTypoMap, expand_predicate_stem, has_coda,
-    ko_like_num, ko_tag_to_pos, split_double_coda,
+    DOUBLE_CODAS, HANGUL_CODAS, HANGUL_ONSETS, HANGUL_VOWELS, HangulChar, KO_STOP_WORDS,
+    KO_TAG_MAP, has_coda, ko_like_num, ko_tag_to_pos, split_double_coda,
 };
 
 // DD:F-2 — Guarantee lock-free Send + Sync concurrency across shared Korean lexicons and automata.

@@ -48,7 +48,7 @@ const LN2_Q56: u128 = atanh_series_two_q56(1, 3);
 /// # Examples
 ///
 /// ```rust
-/// use spacy_segmenters::engines::trie_dag::{FIXED_LN_ONE, fixed_ln_diff};
+/// use morpheme_segmentation::engines::trie_dag::{FIXED_LN_ONE, fixed_ln_diff};
 ///
 /// assert_eq!(fixed_ln_diff(100, 100), 0);
 /// assert_eq!(fixed_ln_diff(0, 1), 0);
@@ -2280,7 +2280,7 @@ mod tests {
         ));
 
         let tmp_path = std::env::temp_dir().join(format!(
-            "spacy_segmenters_scrdr_test_{}.RDR",
+            "morpheme_segmentation_scrdr_test_{}.RDR",
             std::process::id()
         ));
         std::fs::write(&tmp_path, &rdr_64).unwrap();

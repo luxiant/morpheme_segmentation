@@ -662,7 +662,7 @@ const fn is_tl_consonant(b: u8) -> bool {
     b.is_ascii_lowercase() && !is_tl_vowel(b)
 }
 
-const TL_PLAIN_PREFIXES: &[(&str, &'static str)] = &[
+const TL_PLAIN_PREFIXES: &[(&str, &str)] = &[
     ("pinag-", "TL_PRE_PINAG"),
     ("pinaka", "TL_PRE_PINAKA"),
     ("pinag", "TL_PRE_PINAG"),
@@ -702,7 +702,7 @@ const TL_PLAIN_PREFIXES: &[(&str, &'static str)] = &[
     ("in", "TL_PRE_IN"),
 ];
 
-const TL_NASAL_PREFIXES: &[(&str, &[char], &'static str)] = &[
+const TL_NASAL_PREFIXES: &[(&str, &[char], &str)] = &[
     ("mang-", &[], "TL_NASAL_MANG"),
     ("nang-", &[], "TL_NASAL_NANG"),
     ("pang-", &[], "TL_NASAL_PANG"),

@@ -30,8 +30,8 @@ pub const MAX_BUNDLED_DICT_BYTES: usize = 2 * 1024 * 1024;
 /// # Examples
 ///
 /// ```rust
-/// use spacy_segmenters::lexicon::BoundedResourceLoader;
-/// use spacy_segmenters::limits::SegmenterLimits;
+/// use morpheme_segmentation::lexicon::BoundedResourceLoader;
+/// use morpheme_segmentation::limits::SegmenterLimits;
 ///
 /// # fn main() -> spacy_infra::error::Result<()> {
 /// let loader = BoundedResourceLoader::new(SegmenterLimits::new().with_max_lexicon_entries(3));

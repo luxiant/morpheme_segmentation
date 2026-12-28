@@ -1,10 +1,11 @@
-//! Pure-Rust workspace automation tool providing `check-ledger` and `ci` subcommands.
+//! Pure-Rust workspace automation tool providing `check-ledger`, `ci`, and `release-check` subcommands.
 
 #![deny(unsafe_code)]
 
 // DD:DQ-15 — Validate five decision-ledger JSON registers against the canonical SPEC.md schema.
-// DD:DQ-16 — Provide dependency-free pure-Rust check-ledger and six-stage CI runner via cargo xtask.
+// DD:DQ-16 — Provide dependency-free pure-Rust check-ledger, six-stage CI runner, and release-check gate via cargo xtask.
 // DD:DQ-18 — Read tracked docs/decisions/ registers so CI ledger checks reproduce identically in every clone.
+// DD:DQ-85 — Automate isolated feature sweeps, example/bench builds, doc hygiene, package whitelist, and <10 MiB dry-run release gate.
 // DD:F-4 — Enforce #![deny(unsafe_code)], edition 2024, and deterministic BTreeMap/BTreeSet collections.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,15 +63,16 @@ fn try_main() -> Result<()> {
             Ok(())
         }
         Some("ci") if args.len() == 1 => run_ci(&workspace_root),
+        Some("release-check") if args.len() == 1 => run_release_check(&workspace_root),
         Some("--help" | "-h" | "help") => {
             print_usage();
             Ok(())
         }
         Some(other) => Err(err(format!(
-            "unrecognized arguments '{other}' (expected 'check-ledger' or 'ci')"
+            "unrecognized arguments '{other}' (expected 'check-ledger', 'ci', or 'release-check')"
         ))),
         None => Err(err(
-            "missing subcommand (expected 'cargo xtask check-ledger' or 'cargo xtask ci')",
+            "missing subcommand (expected 'cargo xtask check-ledger', 'cargo xtask ci', or 'cargo xtask release-check')",
         )),
     }
 }
@@ -79,8 +81,13 @@ fn print_usage() {
     println!("Usage: cargo xtask <SUBCOMMAND>");
     println!();
     println!("Subcommands:");
-    println!("  check-ledger  Validate docs/decisions/*.json registers and // DD:<ID> source tags");
-    println!("  ci            Execute the full six-stage workspace verification pipeline");
+    println!(
+        "  check-ledger   Validate docs/decisions/*.json registers and // DD:<ID> source tags"
+    );
+    println!("  ci             Execute the full six-stage workspace verification pipeline");
+    println!(
+        "  release-check  Execute the five-stage crates.io packaging, hygiene, and dry-run gate"
+    );
 }
 
 fn locate_workspace_root() -> Result<PathBuf> {
@@ -299,6 +306,461 @@ fn run_ci(workspace_root: &Path) -> Result<()> {
     )?;
 
     println!("xtask ci: all 6 stages passed.");
+    Ok(())
+}
+
+const MAX_CRATE_ARCHIVE_BYTES: u64 = 10_485_760; // 10 MiB
+
+const EXPECTED_BUNDLED_ZLIB_RESOURCES: [&str; 14] = [
+    "resources/ar_words.zlib",
+    "resources/fa_words.zlib",
+    "resources/fi_words.zlib",
+    "resources/he_words.zlib",
+    "resources/hu_words.zlib",
+    "resources/id_words.zlib",
+    "resources/ja_words.zlib",
+    "resources/ko_words.zlib",
+    "resources/th_words.zlib",
+    "resources/tl_words.zlib",
+    "resources/tr_words.zlib",
+    "resources/ur_words.zlib",
+    "resources/vi_words.zlib",
+    "resources/zh_dict_small.zlib",
+];
+
+const ISOLATED_LANG_PROFILES: [&str; 8] = [
+    "lang-en",
+    "lang-ms,bundled-dicts",
+    "lang-ar,bundled-dicts",
+    "lang-tr,bundled-dicts",
+    "lang-zh,bundled-dicts",
+    "lang-vi,bundled-dicts",
+    "lang-ko,bundled-dicts",
+    "lang-ja,bundled-dicts",
+];
+
+fn run_release_check(workspace_root: &Path) -> Result<()> {
+    let cargo_bin = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
+
+    println!("=== [1/5] feature isolation sweep ===");
+    println!("--- [1a/5] cargo check --no-default-features ---");
+    run_cargo_cmd(
+        &cargo_bin,
+        workspace_root,
+        &["check", "--no-default-features"],
+        &[],
+    )?;
+
+    println!(
+        "--- [1b/5] cargo test --no-default-features --features archetype-a,archetype-b,archetype-c,archetype-d ---"
+    );
+    run_cargo_cmd(
+        &cargo_bin,
+        workspace_root,
+        &[
+            "test",
+            "--no-default-features",
+            "--features",
+            "archetype-a,archetype-b,archetype-c,archetype-d",
+        ],
+        &[],
+    )?;
+
+    println!(
+        "--- [1c/5] cargo test --no-default-features (15 dictionary-backed languages without bundled-dicts) ---"
+    );
+    run_cargo_cmd(
+        &cargo_bin,
+        workspace_root,
+        &[
+            "test",
+            "--no-default-features",
+            "--features",
+            "lang-ar,lang-fa,lang-fi,lang-he,lang-hu,lang-id,lang-ms,lang-tl,lang-tr,lang-ur,lang-th,lang-zh,lang-vi,lang-ko,lang-ja",
+            "--test",
+            "pipeline_determinism",
+            "all_15_dictionary_backed_languages_return_config_error_when_bundled_dicts_disabled",
+        ],
+        &[],
+    )?;
+
+    for profile in ISOLATED_LANG_PROFILES {
+        println!("--- [1d/5] cargo test --no-default-features --features {profile} ---");
+        run_cargo_cmd(
+            &cargo_bin,
+            workspace_root,
+            &["test", "--no-default-features", "--features", profile],
+            &[],
+        )?;
+    }
+
+    println!("=== [2/5] examples and benchmarks target verification ===");
+    println!("--- [2a/5] cargo check --examples --benches --all-features ---");
+    run_cargo_cmd(
+        &cargo_bin,
+        workspace_root,
+        &["check", "--examples", "--benches", "--all-features"],
+        &[],
+    )?;
+
+    println!("--- [2b/5] cargo test --examples --all-features ---");
+    run_cargo_cmd(
+        &cargo_bin,
+        workspace_root,
+        &["test", "--examples", "--all-features"],
+        &[],
+    )?;
+
+    println!("--- [2c/5] cargo bench --no-run ---");
+    run_cargo_cmd(&cargo_bin, workspace_root, &["bench", "--no-run"], &[])?;
+
+    println!("=== [3/5] public documentation and Rustdoc hygiene audit ===");
+    audit_public_docs_and_rustdoc(workspace_root)?;
+
+    println!("=== [4/5] cargo package --list whitelist and required files audit ===");
+    audit_package_file_list(&cargo_bin, workspace_root)?;
+
+    println!("=== [5/5] cargo publish --dry-run and .crate archive size verification ===");
+    verify_publish_dry_run_and_archive_size(&cargo_bin, workspace_root)?;
+
+    println!("xtask release-check: all 5 stages passed.");
+    Ok(())
+}
+
+fn run_cargo_cmd_capture_stdout(
+    cargo_bin: &OsString,
+    workspace_root: &Path,
+    args: &[&str],
+) -> Result<String> {
+    let output = Command::new(cargo_bin)
+        .current_dir(workspace_root)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| err(format!("failed to spawn cargo {:?}: {e}", args)))?;
+    if !output.status.success() {
+        return Err(err(format!(
+            "command `cargo {}` failed with status {}",
+            args.join(" "),
+            output.status
+        )));
+    }
+    String::from_utf8(output.stdout).map_err(|e| {
+        err(format!(
+            "non-UTF-8 stdout from `cargo {}`: {e}",
+            args.join(" ")
+        ))
+    })
+}
+
+fn audit_public_docs_and_rustdoc(workspace_root: &Path) -> Result<()> {
+    let mut violations: Vec<String> = Vec::new();
+
+    for rel in ["README.md", "CHANGELOG.md", "NOTICE"] {
+        let path = workspace_root.join(rel);
+        if !path.is_file() {
+            return Err(err(format!(
+                "missing required public release document '{}'",
+                rel
+            )));
+        }
+        let content =
+            fs::read_to_string(&path).map_err(|e| err(format!("failed to read '{}': {e}", rel)))?;
+        for (idx, line) in content.lines().enumerate() {
+            if let Some(tok) = find_forbidden_public_token(line) {
+                violations.push(format!("{rel}:{}: forbidden token '{tok}'", idx + 1));
+            }
+        }
+    }
+
+    let examples_dir = workspace_root.join("examples");
+    let mut example_files = Vec::new();
+    if examples_dir.is_dir() {
+        collect_rs_files(&examples_dir, &mut example_files)?;
+    }
+    if example_files.len() < 3 {
+        return Err(err(format!(
+            "expected at least 3 runnable example files under examples/, found {}",
+            example_files.len()
+        )));
+    }
+    for path in &example_files {
+        let rel = path
+            .strip_prefix(workspace_root)
+            .unwrap_or(path.as_path())
+            .display()
+            .to_string();
+        let content =
+            fs::read_to_string(path).map_err(|e| err(format!("failed to read '{}': {e}", rel)))?;
+        for (idx, line) in content.lines().enumerate() {
+            if let Some(tok) = find_forbidden_public_token(line) {
+                violations.push(format!("{rel}:{}: forbidden token '{tok}'", idx + 1));
+            }
+        }
+    }
+
+    let src_dir = workspace_root.join("src");
+    let mut src_files = Vec::new();
+    collect_rs_files(&src_dir, &mut src_files)?;
+    for path in &src_files {
+        let rel = path
+            .strip_prefix(workspace_root)
+            .unwrap_or(path.as_path())
+            .display()
+            .to_string();
+        let content =
+            fs::read_to_string(path).map_err(|e| err(format!("failed to read '{}': {e}", rel)))?;
+        scan_rustdoc_for_forbidden_tokens(&content, &rel, &mut violations);
+    }
+
+    if !violations.is_empty() {
+        return Err(err(format!(
+            "public documentation/Rustdoc hygiene audit found {} violation(s):\n  {}",
+            violations.len(),
+            violations.join("\n  ")
+        )));
+    }
+
+    println!(
+        "public doc hygiene: OK (checked README.md, CHANGELOG.md, NOTICE, {} examples, and {} src/*.rs files; 0 internal markers or legacy identifiers)",
+        example_files.len(),
+        src_files.len()
+    );
+    Ok(())
+}
+
+fn scan_rustdoc_for_forbidden_tokens(source: &str, file_label: &str, violations: &mut Vec<String>) {
+    for (idx, line) in source.lines().enumerate() {
+        let trimmed = line.trim_start();
+        let is_outer_doc = trimmed.starts_with("///") && !trimmed.starts_with("////");
+        let is_inner_doc = trimmed.starts_with("//!");
+        if (is_outer_doc || is_inner_doc)
+            && let Some(tok) = find_forbidden_public_token(trimmed)
+        {
+            violations.push(format!("{file_label}:{}: forbidden token '{tok}'", idx + 1));
+        }
+    }
+}
+
+fn find_forbidden_public_token(text: &str) -> Option<&'static str> {
+    let legacy_underscore = concat!("spacy_", "segmenters");
+    if text.contains(legacy_underscore) {
+        return Some(legacy_underscore);
+    }
+    let legacy_hyphen = concat!("spacy-resf-", "segmenters");
+    if text.contains(legacy_hyphen) {
+        return Some(legacy_hyphen);
+    }
+    if text.contains("../for_reference") {
+        return Some("../for_reference");
+    }
+    if contains_dd_tag_token(text) {
+        return Some("DD:");
+    }
+    if contains_bounded_prefix_digits(text, b"DQ-") {
+        return Some("DQ-");
+    }
+    ["O-1", "O-2", "O-3", "O-4", "F-1", "F-2", "F-3", "F-4"]
+        .into_iter()
+        .find(|&tok| contains_bounded_exact_id(text, tok))
+}
+
+fn contains_bounded_prefix_digits(text: &str, prefix: &[u8]) -> bool {
+    let bytes = text.as_bytes();
+    let plen = prefix.len();
+    let mut idx = 0usize;
+    while idx + plen < bytes.len() {
+        if &bytes[idx..idx + plen] == prefix {
+            let left_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+            let right_ok = bytes[idx + plen].is_ascii_digit();
+            if left_ok && right_ok {
+                return true;
+            }
+        }
+        idx += 1;
+    }
+    false
+}
+
+fn contains_bounded_exact_id(text: &str, token: &str) -> bool {
+    let bytes = text.as_bytes();
+    let tbytes = token.as_bytes();
+    let tlen = tbytes.len();
+    let mut idx = 0usize;
+    while idx + tlen <= bytes.len() {
+        if &bytes[idx..idx + tlen] == tbytes {
+            let left_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+            let right_ok = idx + tlen == bytes.len() || !bytes[idx + tlen].is_ascii_digit();
+            if left_ok && right_ok {
+                return true;
+            }
+        }
+        idx += 1;
+    }
+    false
+}
+
+fn audit_package_file_list(cargo_bin: &OsString, workspace_root: &Path) -> Result<()> {
+    let raw_list = run_cargo_cmd_capture_stdout(
+        cargo_bin,
+        workspace_root,
+        &[
+            "package",
+            "--list",
+            "--allow-dirty",
+            "-p",
+            "morpheme_segmentation",
+        ],
+    )?;
+
+    let entries: BTreeSet<String> = raw_list
+        .lines()
+        .map(|l| l.trim().replace('\\', "/"))
+        .filter(|l| !l.is_empty())
+        .collect();
+    validate_packaged_paths(&entries)?;
+
+    println!(
+        "package whitelist: OK ({} packaged files verified; 14 resources/*.zlib, >=3 examples/*.rs, and 0 internal/test files)",
+        entries.len()
+    );
+    Ok(())
+}
+
+fn validate_packaged_paths(entries: &BTreeSet<String>) -> Result<()> {
+    const FORBIDDEN_PREFIXES: [&str; 5] = ["tests/", "benches/", "docs/", "crates/", ".agents/"];
+    const ALLOWED_ROOT_FILES: [&str; 8] = [
+        "Cargo.toml",
+        "Cargo.toml.orig",
+        "Cargo.lock",
+        ".cargo_vcs_info.json",
+        "LICENSE",
+        "NOTICE",
+        "README.md",
+        "CHANGELOG.md",
+    ];
+
+    for item in entries {
+        if item == "GEMINI.md" || FORBIDDEN_PREFIXES.iter().any(|p| item.starts_with(p)) {
+            return Err(err(format!(
+                "forbidden internal or test file included in crate archive: '{item}'"
+            )));
+        }
+        let is_allowed = ALLOWED_ROOT_FILES.contains(&item.as_str())
+            || item.starts_with("src/")
+            || item.starts_with("resources/")
+            || item.starts_with("examples/");
+        if !is_allowed {
+            return Err(err(format!(
+                "unwhitelisted path included in crate archive: '{item}'"
+            )));
+        }
+    }
+
+    for required in [
+        "Cargo.toml",
+        "LICENSE",
+        "NOTICE",
+        "README.md",
+        "CHANGELOG.md",
+    ] {
+        if !entries.contains(required) {
+            return Err(err(format!(
+                "required release file '{required}' is missing from `cargo package --list`"
+            )));
+        }
+    }
+
+    for res in EXPECTED_BUNDLED_ZLIB_RESOURCES {
+        if !entries.contains(res) {
+            return Err(err(format!(
+                "required bundled lexicon '{res}' is missing from `cargo package --list`"
+            )));
+        }
+    }
+    let zlib_count = entries
+        .iter()
+        .filter(|p| p.starts_with("resources/"))
+        .count();
+    if zlib_count != EXPECTED_BUNDLED_ZLIB_RESOURCES.len() {
+        return Err(err(format!(
+            "expected exactly {} files under resources/, found {zlib_count}",
+            EXPECTED_BUNDLED_ZLIB_RESOURCES.len()
+        )));
+    }
+
+    let example_rs_count = entries
+        .iter()
+        .filter(|p| {
+            p.starts_with("examples/")
+                && Path::new(p.as_str()).extension().and_then(|e| e.to_str()) == Some("rs")
+        })
+        .count();
+    if example_rs_count < 3 {
+        return Err(err(format!(
+            "expected at least 3 examples/*.rs files in `cargo package --list`, found {example_rs_count}"
+        )));
+    }
+
+    Ok(())
+}
+
+fn verify_publish_dry_run_and_archive_size(
+    cargo_bin: &OsString,
+    workspace_root: &Path,
+) -> Result<()> {
+    run_cargo_cmd(
+        cargo_bin,
+        workspace_root,
+        &[
+            "package",
+            "--allow-dirty",
+            "--no-verify",
+            "-p",
+            "morpheme_segmentation",
+        ],
+        &[],
+    )?;
+
+    run_cargo_cmd(
+        cargo_bin,
+        workspace_root,
+        &[
+            "publish",
+            "--dry-run",
+            "--allow-dirty",
+            "-p",
+            "morpheme_segmentation",
+        ],
+        &[],
+    )?;
+
+    let crate_archive = workspace_root.join("target/package/morpheme_segmentation-1.0.0.crate");
+    let meta = fs::metadata(&crate_archive).map_err(|e| {
+        err(format!(
+            "expected packaged archive '{}' after dry-run: {e}",
+            crate_archive.display()
+        ))
+    })?;
+    let archive_bytes = meta.len();
+    if archive_bytes >= MAX_CRATE_ARCHIVE_BYTES {
+        return Err(err(format!(
+            "crate archive '{}' is {} bytes, exceeding the 10 MiB ({MAX_CRATE_ARCHIVE_BYTES} B) crates.io limit",
+            crate_archive.display(),
+            archive_bytes
+        )));
+    }
+
+    println!(
+        "publish dry-run: OK (archive='{}', size={} bytes < {} bytes [10 MiB])",
+        crate_archive
+            .strip_prefix(workspace_root)
+            .unwrap_or(crate_archive.as_path())
+            .display(),
+        archive_bytes,
+        MAX_CRATE_ARCHIVE_BYTES
+    );
     Ok(())
 }
 
@@ -1213,5 +1675,68 @@ mod tests {
         let root = locate_workspace_root().unwrap();
         let summary = run_check_ledger(&root).unwrap();
         assert!(summary.total_entries >= 30);
+    }
+
+    #[test]
+    fn public_hygiene_scanner_catches_internal_markers_without_false_positives() {
+        assert_eq!(
+            find_forbidden_public_token("Valid UTF-16 and ISO-15924 public prose."),
+            None
+        );
+        assert_eq!(
+            find_forbidden_public_token(&format!("// {}DQ-81", "DD:")),
+            Some("DD:")
+        );
+        assert_eq!(
+            find_forbidden_public_token(&format!("See {}-81 details.", "DQ")),
+            Some("DQ-")
+        );
+        assert_eq!(
+            find_forbidden_public_token(&format!("Deferred under {}-4.", "O")),
+            Some("O-4")
+        );
+        assert_eq!(
+            find_forbidden_public_token(&format!("Invariant {}-3 holds.", "F")),
+            Some("F-3")
+        );
+        assert_eq!(
+            find_forbidden_public_token("Path ../for_reference/Sudachi"),
+            Some("../for_reference")
+        );
+        let old_u = concat!("spacy_", "segmenters");
+        let old_h = concat!("spacy-resf-", "segmenters");
+        assert_eq!(find_forbidden_public_token(old_u), Some(old_u));
+        assert_eq!(find_forbidden_public_token(old_h), Some(old_h));
+    }
+
+    #[test]
+    fn package_whitelist_validator_enforces_allowed_and_required_files() {
+        let mut valid: BTreeSet<String> = [
+            "Cargo.toml",
+            "Cargo.toml.orig",
+            "LICENSE",
+            "NOTICE",
+            "README.md",
+            "CHANGELOG.md",
+            "src/lib.rs",
+            "examples/basic_segmentation.rs",
+            "examples/morpheme_granularity.rs",
+            "examples/pipeline_integration.rs",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        for res in EXPECTED_BUNDLED_ZLIB_RESOURCES {
+            valid.insert(String::from(res));
+        }
+        assert!(validate_packaged_paths(&valid).is_ok());
+
+        let mut with_test = valid.clone();
+        with_test.insert(String::from("tests/parity_harness.rs"));
+        assert!(validate_packaged_paths(&with_test).is_err());
+
+        let mut missing_changelog = valid;
+        missing_changelog.remove("CHANGELOG.md");
+        assert!(validate_packaged_paths(&missing_changelog).is_err());
     }
 }

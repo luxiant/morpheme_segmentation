@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use common::DummyNormalizingSegmenter;
+use morpheme_segmentation::SegmenterDocTokenizer;
 use spacy_core::tokens::DocBin;
 use spacy_core::tokens::doc::Doc;
 use spacy_core::tokens::underscore::ExtValue;
@@ -15,7 +16,6 @@ use spacy_infra::error::{Result, SpacyError};
 use spacy_infra::serde::read_jsonl;
 use spacy_language::language::AddPipeOptions;
 use spacy_language::tokenizer::DocTokenizer;
-use spacy_segmenters::SegmenterDocTokenizer;
 
 // DD:DQ-17 — Load offline JSONL parity fixtures and report exact byte-offset diffs on mismatch.
 // DD:DQ-22 — Verify delegated English blank pipeline matches upstream spacy-resf-rules tokenization.
@@ -280,7 +280,7 @@ fn run_language_parity_suite_with_upstream(
         fixtures.len()
     );
 
-    let mut nlp = spacy_segmenters::blank(lang_code).unwrap();
+    let mut nlp = morpheme_segmentation::blank(lang_code).unwrap();
     nlp.add_pipe("sentencizer", AddPipeOptions::default())
         .unwrap();
 
@@ -327,7 +327,7 @@ fn parity_en_matches_upstream_spacy_fixtures() {
 
     let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parity/en.jsonl");
     let fixtures = load_parity_fixtures(&fixture_path).unwrap();
-    let sat_nlp = spacy_segmenters::blank("en").unwrap();
+    let sat_nlp = morpheme_segmentation::blank("en").unwrap();
     let rules_nlp = spacy_rules::blank("en").unwrap();
     for case in &fixtures {
         let sat_doc = sat_nlp.call(&case.input).unwrap();

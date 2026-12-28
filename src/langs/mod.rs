@@ -28,6 +28,7 @@ use crate::engines::{EngineArchetype, RawSegmenter};
 // DD:DQ-66 — Route all 10 Archetype B ISO entries directly to create_archetype_b_segmenter while preserving historical deferred_id metadata.
 // DD:DQ-68 — Activate Korean (ko) under Archetype D.
 // DD:DQ-75 — Activate Japanese (ja) so all 40 ISO codes across 39 language groups are implemented and O-4 closes.
+// DD:DQ-81 — Report morpheme_segmentation in unregistered language E048 domain diagnostics.
 // DD:O-4 — Preserve historical deferred_id metadata on Korean (ko) and Japanese (ja) catalog entries after O-4 closure.
 
 /// Static catalog descriptor for a single target ISO language code.
@@ -470,7 +471,7 @@ fn require_enabled_entry(lang: &str) -> Result<&'static LanguageCatalogEntry> {
         return Err(SpacyError::domain(
             "E048",
             format!(
-                "Can't import language {lang} or any matching language from spacy_segmenters: language '{lang}' is not registered."
+                "Can't import language {lang} or any matching language from morpheme_segmentation: language '{lang}' is not registered."
             ),
         ));
     };

@@ -36,6 +36,7 @@ static DEFAULT_JA_LEXICON: OnceLock<Arc<JapaneseLexicon>> = OnceLock::new();
 
 static DEFAULT_REWRITE_TABLE: OnceLock<Arc<JapaneseRewriteTable>> = OnceLock::new();
 
+#[cfg(feature = "bundled-dicts")]
 const SPJA_MAGIC: &[u8; 8] = b"SPJA0001";
 
 const FLAG_RENDAKU: u8 = 0x01;
@@ -62,6 +63,7 @@ const HINSI_KANDOUSHI: u8 = 12;
 const HINSI_SETTOUJI: u8 = 13;
 const HINSI_SETSUBIJI: u8 = 14;
 const HINSI_MITEIGIGO: u8 = 15;
+#[cfg(feature = "bundled-dicts")]
 const HINSI_RENGO_ID: u8 = 127;
 
 const DEFAULT_JUMAN_CONN_COST_10X: i64 = 100;
@@ -138,7 +140,7 @@ KATAKANA,0,0,10000,名詞,普通名詞,一般,*,*,*
 KANJINUMERIC,0,0,400,名詞,数詞,*,*,*,*
 ";
 
-/// Custom user lexicon entry merged into [`JapaneseLexicon`] via [`JapaneseOptions`](crate::langs::d::ja::JapaneseOptions).
+/// Custom user lexicon entry supplied to [`JapaneseSegmenter`](crate::langs::d::ja::JapaneseSegmenter) via [`JapaneseOptions`](crate::langs::d::ja::JapaneseOptions).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JapaneseUserEntry {
     /// Verbatim surface string to match.
@@ -209,9 +211,11 @@ impl From<String> for JapaneseUserEntry {
     }
 }
 
+// DD:DQ-83 — Isolate internal SPJA0001 JapaneseLexicon, JapaneseRewriteTable, and UPOS sequence helpers as pub(crate).
+
 /// Compiled `Sudachi` `rewrite.def` character protection set and 2-column longest-match rewrite map.
 #[derive(Debug, Clone)]
-pub struct JapaneseRewriteTable {
+pub(crate) struct JapaneseRewriteTable {
     ignore_normalize: BTreeSet<char>,
     replacements: BTreeMap<Box<str>, Box<str>>,
     max_key_chars_by_first: BTreeMap<char, usize>,
@@ -224,7 +228,7 @@ impl JapaneseRewriteTable {
     ///
     /// Returns [`SpacyError::InvalidInput`] if a 1-column protection entry is not a single scalar
     /// value, a 2-column key is duplicated, or any line has more than 2 whitespace-separated columns.
-    pub fn from_rewrite_def_str(text: &str) -> Result<Self> {
+    pub(crate) fn from_rewrite_def_str(text: &str) -> Result<Self> {
         let mut ignore_normalize = BTreeSet::new();
         let mut replacements: BTreeMap<Box<str>, Box<str>> = BTreeMap::new();
         let mut max_key_chars_by_first: BTreeMap<char, usize> = BTreeMap::new();
@@ -279,7 +283,7 @@ impl JapaneseRewriteTable {
 
     /// Returns the lazily initialized default `Sudachi` `rewrite.def` table.
     #[must_use]
-    pub fn default_sudachi() -> Arc<Self> {
+    pub(crate) fn default_sudachi() -> Arc<Self> {
         if let Some(cached) = DEFAULT_REWRITE_TABLE.get() {
             return Arc::clone(cached);
         }
@@ -289,22 +293,24 @@ impl JapaneseRewriteTable {
         let built = Arc::new(parsed);
         match DEFAULT_REWRITE_TABLE.set(Arc::clone(&built)) {
             Ok(()) => built,
-            Err(_) => DEFAULT_REWRITE_TABLE
-                .get()
-                .map_or(built, |winner| Arc::clone(winner)),
+            Err(_) => DEFAULT_REWRITE_TABLE.get().map_or(built, Arc::clone),
         }
     }
 
     /// Returns `true` if `ch` is protected from NFKC normalization (`ignoreNormalizeSet`).
     #[must_use]
-    pub fn is_ignored_normalize(&self, ch: char) -> bool {
+    pub(crate) fn is_ignored_normalize(&self, ch: char) -> bool {
         self.ignore_normalize.contains(&ch)
     }
 
     /// Finds the longest 2-column rewrite rule starting at `byte_offset` in `text` that neither
     /// consumes original whitespace nor introduces whitespace into its replacement.
     #[must_use]
-    pub fn longest_replace_at(&self, text: &str, byte_offset: usize) -> Option<(usize, &str)> {
+    pub(crate) fn longest_replace_at(
+        &self,
+        text: &str,
+        byte_offset: usize,
+    ) -> Option<(usize, &str)> {
         let tail = text.get(byte_offset..)?;
         let first_ch = tail.chars().next()?;
         let &max_chars = self.max_key_chars_by_first.get(&first_ch)?;
@@ -431,6 +437,7 @@ struct PaletteRow {
     hinsi: u8,
     bunrui: u8,
     ktype: u8,
+    #[cfg(feature = "bundled-dicts")]
     generic_base_con_tbl: u16,
 }
 
@@ -469,12 +476,14 @@ struct RengoCombo {
     parts: Arc<[RengoPart]>,
 }
 
+#[cfg(feature = "bundled-dicts")]
 #[derive(Debug, Clone)]
 struct SpjaCursor<'a> {
     buf: &'a [u8],
     pos: usize,
 }
 
+#[cfg(feature = "bundled-dicts")]
 impl<'a> SpjaCursor<'a> {
     const fn new(buf: &'a [u8], pos: usize) -> Self {
         Self { buf, pos }
@@ -532,7 +541,7 @@ impl<'a> SpjaCursor<'a> {
 /// Thread-safe hybrid `JUMAN 7.0` + `Sudachi` Japanese lexicon, inflection table, OOV provider,
 /// and `(4, 1)`-weighted `250 × 213` [`StaticMatrixScorer`].
 #[derive(Debug, Clone)]
-pub struct JapaneseLexicon {
+pub(crate) struct JapaneseLexicon {
     rewrite_table: Arc<JapaneseRewriteTable>,
     oov_provider: CharCategoryOovProvider,
     matrix: DenseConnectionMatrix,
@@ -560,7 +569,7 @@ impl JapaneseLexicon {
     ///
     /// Returns [`SpacyError::Config`] when `bundled-dicts` is disabled, or [`SpacyError`] if
     /// bounded decompression or validation fails under `limits`.
-    pub fn bundled(limits: &SegmenterLimits) -> Result<Arc<Self>> {
+    pub(crate) fn bundled(limits: &SegmenterLimits) -> Result<Arc<Self>> {
         #[cfg(feature = "bundled-dicts")]
         {
             if *limits == SegmenterLimits::default() {
@@ -570,9 +579,7 @@ impl JapaneseLexicon {
                 let built = Arc::new(Self::load_bundled_raw(limits)?);
                 return match DEFAULT_JA_LEXICON.set(Arc::clone(&built)) {
                     Ok(()) => Ok(built),
-                    Err(_) => Ok(DEFAULT_JA_LEXICON
-                        .get()
-                        .map_or(built, |winner| Arc::clone(winner))),
+                    Err(_) => Ok(DEFAULT_JA_LEXICON.get().map_or(built, Arc::clone)),
                 };
             }
             Ok(Arc::new(Self::load_bundled_raw(limits)?))
@@ -599,7 +606,8 @@ impl JapaneseLexicon {
     ///
     /// Returns [`SpacyError::InvalidInput`] on magic mismatch, truncated sections, invalid UTF-8,
     /// out-of-bounds table indices, or exceeded `limits`.
-    pub fn from_spja_bytes(raw: &[u8], limits: &SegmenterLimits) -> Result<Self> {
+    #[cfg(feature = "bundled-dicts")]
+    pub(crate) fn from_spja_bytes(raw: &[u8], limits: &SegmenterLimits) -> Result<Self> {
         limits.validate_resource_len(raw.len())?;
         if raw.len() < SPJA_MAGIC.len() || &raw[..SPJA_MAGIC.len()] != SPJA_MAGIC {
             return Err(SpacyError::InvalidInput(String::from(
@@ -992,7 +1000,7 @@ impl JapaneseLexicon {
     /// # Errors
     ///
     /// Returns [`SpacyError::InvalidInput`] if embedded minimal category definitions fail to compile.
-    pub fn empty_with_sudachi_defaults(limits: &SegmenterLimits) -> Result<Self> {
+    pub(crate) fn empty_with_sudachi_defaults(limits: &SegmenterLimits) -> Result<Self> {
         let _ = limits;
         let rewrite_table = JapaneseRewriteTable::default_sudachi();
         let char_table = CharCategoryTable::from_char_def_str(DEFAULT_MINIMAL_CHAR_DEF)?;
@@ -1006,12 +1014,14 @@ impl JapaneseLexicon {
                 hinsi: HINSI_MEISHI,
                 bunrui: 1,
                 ktype: 0,
+                #[cfg(feature = "bundled-dicts")]
                 generic_base_con_tbl: 0,
             },
             PaletteRow {
                 hinsi: HINSI_MEISHI,
                 bunrui: 3,
                 ktype: 0,
+                #[cfg(feature = "bundled-dicts")]
                 generic_base_con_tbl: 0,
             },
         ];
@@ -1047,7 +1057,7 @@ impl JapaneseLexicon {
     ///
     /// Returns [`SpacyError::InvalidInput`] if any entry surface is empty or total entries exceed
     /// `limits.max_lexicon_entries`.
-    pub fn with_user_entries(
+    pub(crate) fn with_user_entries(
         &self,
         extra: &[JapaneseUserEntry],
         limits: &SegmenterLimits,
@@ -1128,26 +1138,14 @@ impl JapaneseLexicon {
 
     /// Borrows the compiled [`JapaneseRewriteTable`].
     #[must_use]
-    pub const fn rewrite_table(&self) -> &Arc<JapaneseRewriteTable> {
+    pub(crate) const fn rewrite_table(&self) -> &Arc<JapaneseRewriteTable> {
         &self.rewrite_table
     }
 
     /// Borrows the [`CharCategoryTable`].
     #[must_use]
-    pub const fn char_table(&self) -> &CharCategoryTable {
+    pub(crate) const fn char_table(&self) -> &CharCategoryTable {
         self.oov_provider.char_table()
-    }
-
-    /// Borrows the [`CharCategoryOovProvider`].
-    #[must_use]
-    pub const fn oov_provider(&self) -> &CharCategoryOovProvider {
-        &self.oov_provider
-    }
-
-    /// Borrows the `(4, 1)`-weighted [`StaticMatrixScorer`].
-    #[must_use]
-    pub const fn scorer(&self) -> &StaticMatrixScorer {
-        &self.scorer
     }
 
     fn class_cost(&self, hinsi: u8, bunrui: u8) -> i64 {
@@ -1189,7 +1187,7 @@ impl JapaneseLexicon {
     ///
     /// Returns [`SpacyError::InvalidInput`] if candidate edges exceed
     /// `limits.max_lattice_edges_per_chunk` or the lattice is disconnected.
-    pub fn build_and_solve_chunk(
+    pub(crate) fn build_and_solve_chunk(
         &self,
         text: &str,
         limits: &SegmenterLimits,
@@ -1807,6 +1805,7 @@ fn alloc_cid(counter: &mut u32) -> u32 {
     cur
 }
 
+#[cfg(feature = "bundled-dicts")]
 fn push_unique_stem_posting(vec: &mut Vec<StemPosting>, cand: StemPosting) {
     let exists = vec.iter().any(|p| {
         p.palette_id == cand.palette_id
@@ -1843,6 +1842,7 @@ fn compile_posting_trie(
     Ok((trie, Arc::from(groups)))
 }
 
+#[cfg(feature = "bundled-dicts")]
 fn compile_rengo_trie(
     rengo_map: BTreeMap<String, Vec<RengoCombo>>,
 ) -> Result<(SafeDoubleArrayTrie, Arc<[Vec<RengoCombo>]>)> {
@@ -1865,6 +1865,7 @@ fn compile_rengo_trie(
     Ok((trie, Arc::from(groups)))
 }
 
+#[cfg(feature = "bundled-dicts")]
 fn build_remapped_sudachi_oov_provider(
     char_table: CharCategoryTable,
     unk_def_str: &str,
@@ -2342,13 +2343,7 @@ fn resolve_juman_unidic_tag(
             }
             _ => "接尾辞-名詞的-一般",
         },
-        HINSI_MITEIGIGO => {
-            if bunrui == 4 {
-                "補助記号-一般"
-            } else {
-                "名詞-普通名詞-一般"
-            }
-        }
+        HINSI_MITEIGIGO if bunrui == 4 => "補助記号-一般",
         _ => "名詞-普通名詞-一般",
     }
 }
@@ -2552,11 +2547,9 @@ fn build_compound_inflection_split_a(
             append_copula_gobi_parts(gobi, &mut pieces);
         }
         // `タル形容詞` (`24`)
-        24 => {
-            if !stem.is_empty() && !gobi.is_empty() {
-                push_part(&mut pieces, stem, "形状詞-タリ", stem);
-                push_part(&mut pieces, gobi, "助動詞", "たり");
-            }
+        24 if !stem.is_empty() && !gobi.is_empty() => {
+            push_part(&mut pieces, stem, "形状詞-タリ", stem);
+            push_part(&mut pieces, gobi, "助動詞", "たり");
         }
         // `助動詞ぬ型` (`27`)
         27 => match gobi {
@@ -2626,14 +2619,12 @@ fn build_compound_inflection_split_a(
             }
         }
         // `動詞性接尾辞うる型` (`32`: `うる`, `うれば`)
-        32 => {
-            if gobi == "うれば" {
-                if !stem.is_empty() {
-                    push_part(&mut pieces, stem, primary_tag, base_lemma);
-                }
-                push_part(&mut pieces, "うれ", "動詞-非自立可能", "うる");
-                push_part(&mut pieces, "ば", "助詞-接続助詞", "ば");
+        32 if gobi == "うれば" => {
+            if !stem.is_empty() {
+                push_part(&mut pieces, stem, primary_tag, base_lemma);
             }
+            push_part(&mut pieces, "うれ", "動詞-非自立可能", "うる");
+            push_part(&mut pieces, "ば", "助詞-接続助詞", "ば");
         }
         _ => {}
     }
@@ -3111,7 +3102,7 @@ pub fn resolve_japanese_pos(orth: &str, tag: &str, next_tag: Option<&str>) -> (P
 
 /// Applies context-sensitive Japanese Universal Dependencies [`Pos`] resolution across a sequence
 /// of emitted [`RawMorphemeSpan`] items over `original_text`.
-pub fn resolve_japanese_upos_sequence(original_text: &str, spans: &mut [RawMorphemeSpan]) {
+pub(crate) fn resolve_japanese_upos_sequence(original_text: &str, spans: &mut [RawMorphemeSpan]) {
     let mut pending_next: Option<Pos> = None;
     for idx in 0..spans.len() {
         if spans[idx].orig_span.end < spans.get(idx + 1).map_or(0, |s| s.orig_span.start) {
@@ -3129,7 +3120,7 @@ pub fn resolve_japanese_upos_sequence(original_text: &str, spans: &mut [RawMorph
         };
         let next_adjacent_tag = spans.get(idx + 1).and_then(|next| {
             (spans[idx].orig_span.end == next.orig_span.start)
-                .then(|| next.tag.as_deref())
+                .then_some(next.tag.as_deref())
                 .flatten()
         });
         let (resolved, carry) = resolve_japanese_pos(orth, cur_tag, next_adjacent_tag);
@@ -3213,7 +3204,7 @@ const fn is_extended_japanese_kanji_numeral(ch: char) -> bool {
     )
 }
 
-const NFKC_KEYS: [u32; 4861] = [
+static NFKC_KEYS: [u32; 4861] = [
     0x00AA, 0x00B2, 0x00B3, 0x00B5, 0x00B9, 0x00BA, 0x00BC, 0x00BD, 0x00BE, 0x0132, 0x0133, 0x013F,
     0x0140, 0x0149, 0x017F, 0x01C4, 0x01C5, 0x01C6, 0x01C7, 0x01C8, 0x01C9, 0x01CA, 0x01CB, 0x01CC,
     0x01F1, 0x01F2, 0x01F3, 0x02B0, 0x02B1, 0x02B2, 0x02B3, 0x02B4, 0x02B5, 0x02B6, 0x02B7, 0x02B8,
@@ -3654,7 +3645,7 @@ const NFKC_KEYS: [u32; 4861] = [
     0x2FA17, 0x2FA18, 0x2FA19, 0x2FA1A, 0x2FA1B, 0x2FA1C, 0x2FA1D,
 ];
 
-const NFKC_OFFSETS: [u16; 4862] = [
+static NFKC_OFFSETS: [u16; 4862] = [
     0, 1, 2, 3, 5, 6, 7, 12, 17, 22, 24, 26, 29, 32, 35, 36, 39, 42, 45, 47, 49, 51, 53, 55, 57,
     59, 61, 63, 64, 66, 67, 68, 70, 72, 74, 75, 76, 78, 79, 80, 81, 83, 85, 87, 89, 93, 95, 96, 98,
     100, 102, 104, 106, 108, 110, 112, 114, 116, 118, 120, 122, 124, 128, 132, 136, 140, 144, 150,

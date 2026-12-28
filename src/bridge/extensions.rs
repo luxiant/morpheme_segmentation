@@ -223,7 +223,7 @@ pub fn morphemes_from_ext_value(value: &ExtValue) -> Result<Vec<MorphemeRecord>>
 ///
 /// ```rust
 /// use spacy_core::Vocab;
-/// use spacy_segmenters::bridge::register_morpheme_extensions;
+/// use morpheme_segmentation::bridge::register_morpheme_extensions;
 ///
 /// # fn main() -> spacy_infra::error::Result<()> {
 /// let vocab = Vocab::new();

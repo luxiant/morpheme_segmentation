@@ -83,7 +83,7 @@ impl std::iter::FusedIterator for PrefixMatchIter<'_> {}
 /// # Examples
 ///
 /// ```rust
-/// use spacy_segmenters::lexicon::SafeDoubleArrayTrie;
+/// use morpheme_segmentation::lexicon::SafeDoubleArrayTrie;
 ///
 /// # fn main() -> spacy_infra::error::Result<()> {
 /// let trie = SafeDoubleArrayTrie::build(&[("태국", 10), ("태국어", 20), ("형태소", 30)])?;
@@ -230,7 +230,7 @@ impl SafeDoubleArrayTrie {
     /// # Examples
     ///
     /// ```rust
-    /// use spacy_segmenters::lexicon::{SafeDoubleArrayTrie, TrieMatch};
+    /// use morpheme_segmentation::lexicon::{SafeDoubleArrayTrie, TrieMatch};
     ///
     /// # fn main() -> spacy_infra::error::Result<()> {
     /// let trie = SafeDoubleArrayTrie::build(&[("ประเทศ", 1), ("ประเทศไทย", 2)])?;

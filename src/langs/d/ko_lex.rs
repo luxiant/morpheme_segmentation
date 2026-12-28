@@ -75,23 +75,25 @@ pub struct HangulChar {
     pub coda: char,
 }
 
+// DD:DQ-83 — Keep internal Hangul classification, conjugation expansion, typo maps, and KoreanLexicon crate-private.
+
 /// Returns `true` if `ch` is a precomposed Hangul syllable (`U+AC00..=U+D7A3`).
 #[must_use]
-pub const fn is_hangul_syllable(ch: char) -> bool {
+pub(crate) const fn is_hangul_syllable(ch: char) -> bool {
     let cp = ch as u32;
     cp >= HANGUL_BASE && cp <= HANGUL_LAST
 }
 
 /// Returns `true` if `ch` is a Hangul Compatibility Jamo (`U+3131..=U+3163`, `'ㄱ'..='ㅣ'`).
 #[must_use]
-pub const fn is_hangul_compat_jamo(ch: char) -> bool {
+pub(crate) const fn is_hangul_compat_jamo(ch: char) -> bool {
     let cp = ch as u32;
     cp >= ('ㄱ' as u32) && cp <= ('ㅣ' as u32)
 }
 
 /// Returns `true` if `ch` belongs to Open Korean Text's `EXTENTED_KOREAN_REGEX` (`[ㄱ-ㅣ가-힣]`).
 #[must_use]
-pub const fn is_extended_korean(ch: char) -> bool {
+pub(crate) const fn is_extended_korean(ch: char) -> bool {
     is_hangul_syllable(ch) || is_hangul_compat_jamo(ch)
 }
 
@@ -106,7 +108,7 @@ pub const fn has_coda(ch: char) -> bool {
 
 /// Decomposes a precomposed Hangul syllable `ch` (`'가'..='힣'`) into `(onset, vowel, coda)`.
 #[must_use]
-pub const fn decompose_hangul(ch: char) -> Option<HangulChar> {
+pub(crate) const fn decompose_hangul(ch: char) -> Option<HangulChar> {
     if !is_hangul_syllable(ch) {
         return None;
     }
@@ -144,7 +146,7 @@ pub(crate) fn coda_index(ch: char) -> Option<u32> {
 
 /// Returns `true` if `ch` exists in [`HANGUL_CODAS`] (including `' '` or any valid consonant coda).
 #[must_use]
-pub fn is_valid_coda_entry(ch: char) -> bool {
+pub(crate) fn is_valid_coda_entry(ch: char) -> bool {
     coda_index(ch).is_some()
 }
 
@@ -158,7 +160,7 @@ pub fn split_double_coda(coda: char) -> Option<(char, char)> {
 
 /// Composes a precomposed Hangul syllable from `(onset, vowel, coda)` (`coda == ' '` for open syllable).
 #[must_use]
-pub fn compose_hangul(onset: char, vowel: char, coda: char) -> Option<char> {
+pub(crate) fn compose_hangul(onset: char, vowel: char, coda: char) -> Option<char> {
     if onset == ' ' || vowel == ' ' {
         return None;
     }
@@ -221,20 +223,20 @@ const PRE_EOMI_RESPECT: &str = "세시실신셔습셨십";
 /// optional clean syllable split offset (`split_char_idx`) for `MorphemeSplit` (Option 3-A),
 /// and optional underlying fused ending label for single-syllable or `-르` irregular contractions.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConjugatedPredicateInfo {
+pub(crate) struct ConjugatedPredicateInfo {
     /// Canonical dictionary citation form ending in `"다"` (e.g., `"하다"`, `"먹다"`, `"아름답다"`).
-    pub lemma: Box<str>,
+    pub(crate) lemma: Box<str>,
     /// Character offset (`1..surface_char_len`) separating the stem (or fused stem syllable)
     /// from an appended syllable-aligned ending (e.g., `"먹었"` -> `Some(1)`, `"아름다운"` -> `Some(3)`,
     /// `"입니"` -> `Some(1)`, `"해서"` -> `Some(1)`). `None` for bare stems and intra-syllable fusions.
-    pub split_char_idx: Option<u16>,
+    pub(crate) split_char_idx: Option<u16>,
     /// Underlying stem form prior to dictionary `"다"` suffixation (e.g., `"하"`, `"부르"`, `"만들"`).
-    pub stem: Box<str>,
+    pub(crate) stem: Box<str>,
     /// Optional fused underlying ending label when a suffix fused into the stem syllable(s)
     /// without a separable trailing syllable boundary (e.g., `Some("였")` for `"했"`, `Some("어")` for `"불러"`).
-    pub fused_ending: Option<&'static str>,
+    pub(crate) fused_ending: Option<&'static str>,
     /// Whether this surface form equals the uninflected dictionary stem (`surface == stem`).
-    pub is_exact_stem: bool,
+    pub(crate) is_exact_stem: bool,
 }
 
 struct ExpandedTail {
@@ -311,7 +313,7 @@ fn push_single_fused(out: &mut Vec<ExpandedTail>, ch: char, fused_ending: Option
 
 /// Expands a single verb or adjective stem (`word`, without trailing `"다"`) across all 21
 /// `KoreanConjugation.conjugatePredicated` branches plus `-르` irregular expansion.
-pub fn expand_predicate_stem(
+pub(crate) fn expand_predicate_stem(
     word: &str,
     is_adjective: bool,
     out_map: &mut BTreeMap<Box<str>, ConjugatedPredicateInfo>,
@@ -627,12 +629,12 @@ const NUMBER_CHARS: &str = "일이삼사오육칠팔구천백십해경조억만"
 const NUMBER_LAST_CHARS: &str = "일이삼사오육칠팔구천백십해경조억만원배분초";
 
 /// Typo lookup map keyed by misspelled substring.
-pub type KoreanTypoMap = BTreeMap<Box<str>, Box<str>>;
+pub(crate) type KoreanTypoMap = BTreeMap<Box<str>, Box<str>>;
 
 /// Immutable Korean morphological lexicon compiled from `Open Korean Text` (`Apache-2.0`)
 /// core 33 dictionaries plus `entity-freq` basis-point table and optional user nouns.
 #[derive(Debug, Clone)]
-pub struct KoreanLexicon {
+pub(crate) struct KoreanLexicon {
     nouns: BTreeSet<Box<str>>,
     proper_nouns: BTreeSet<Box<str>>,
     verbs: BTreeMap<Box<str>, ConjugatedPredicateInfo>,
@@ -664,7 +666,7 @@ impl KoreanLexicon {
     ///
     /// Returns [`SpacyError::Config`] when `bundled-dicts` is disabled, or [`SpacyError`] if
     /// decompression or bounded validation fails under `limits`.
-    pub fn bundled(limits: &SegmenterLimits) -> Result<std::sync::Arc<Self>> {
+    pub(crate) fn bundled(limits: &SegmenterLimits) -> Result<std::sync::Arc<Self>> {
         #[cfg(feature = "bundled-dicts")]
         {
             if *limits == SegmenterLimits::default() {
@@ -702,7 +704,7 @@ impl KoreanLexicon {
     ///
     /// Returns [`SpacyError::InvalidInput`] if `limits.max_lexicon_entries` is exceeded or a
     /// section line is malformed.
-    pub fn from_serialized_sections(text: &str, limits: &SegmenterLimits) -> Result<Self> {
+    pub(crate) fn from_serialized_sections(text: &str, limits: &SegmenterLimits) -> Result<Self> {
         let mut lex = Self::empty();
         let mut current_section = "";
         let mut entry_count = 0usize;
@@ -820,7 +822,7 @@ impl KoreanLexicon {
 
     /// Creates an empty [`KoreanLexicon`] ready for caller-supplied nouns.
     #[must_use]
-    pub fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             nouns: BTreeSet::new(),
             proper_nouns: BTreeSet::new(),
@@ -849,7 +851,7 @@ impl KoreanLexicon {
     /// # Errors
     ///
     /// Returns [`SpacyError::InvalidInput`] if total noun count exceeds `limits.max_lexicon_entries`.
-    pub fn extend_nouns<I, S>(&mut self, words: I, limits: &SegmenterLimits) -> Result<()>
+    pub(crate) fn extend_nouns<I, S>(&mut self, words: I, limits: &SegmenterLimits) -> Result<()>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
@@ -868,7 +870,11 @@ impl KoreanLexicon {
 
     /// Looks up conjugated predicate metadata for `pos` (`Verb` or `Adjective`) and `surface`.
     #[must_use]
-    pub fn predicate_info(&self, pos: OktPos, surface: &str) -> Option<&ConjugatedPredicateInfo> {
+    pub(crate) fn predicate_info(
+        &self,
+        pos: OktPos,
+        surface: &str,
+    ) -> Option<&ConjugatedPredicateInfo> {
         match pos {
             OktPos::Verb => self.verbs.get(surface),
             OktPos::Adjective => self.adjectives.get(surface),
@@ -878,13 +884,13 @@ impl KoreanLexicon {
 
     /// Returns typo replacement tables grouped by descending typo character length.
     #[must_use]
-    pub fn typos_by_char_len_desc(&self) -> &[(usize, KoreanTypoMap)] {
+    pub(crate) fn typos_by_char_len_desc(&self) -> &[(usize, KoreanTypoMap)] {
         &self.typos_by_char_len_desc
     }
 
     /// Returns `true` if `word` matches `KoreanSubstantive.isName`.
     #[must_use]
-    pub fn is_name(&self, word: &str) -> bool {
+    pub(crate) fn is_name(&self, word: &str) -> bool {
         if self.full_names.contains(word) || self.given_names.contains(word) {
             return true;
         }
@@ -913,7 +919,7 @@ impl KoreanLexicon {
 
     /// Returns `true` if `word` matches `KoreanSubstantive.isKoreanNumber`.
     #[must_use]
-    pub fn is_korean_number(word: &str) -> bool {
+    pub(crate) fn is_korean_number(word: &str) -> bool {
         if word.is_empty() {
             return false;
         }
@@ -933,7 +939,7 @@ impl KoreanLexicon {
     /// Returns `true` if `word` matches `KoreanSubstantive.isKoreanNameVariation`
     /// (`'ㅇ'`-omitted colloquial name forms such as `"우혀니"` -> `"우현"` / `"우현이"`).
     #[must_use]
-    pub fn is_korean_name_variation(&self, word: &str) -> bool {
+    pub(crate) fn is_korean_name_variation(&self, word: &str) -> bool {
         if self.is_name(word) {
             return true;
         }
@@ -974,7 +980,7 @@ impl KoreanLexicon {
 
     /// Returns the entity frequency of `word` in basis points (`0..=10,000`).
     #[must_use]
-    pub fn entity_freq_bp(&self, word: &str) -> u16 {
+    pub(crate) fn entity_freq_bp(&self, word: &str) -> u16 {
         self.entity_freq_bp.get(word).copied().unwrap_or(0)
     }
 }

@@ -72,7 +72,7 @@ impl std::iter::FusedIterator for NonEmptyLines<'_> {}
 /// # Examples
 ///
 /// ```rust
-/// use spacy_segmenters::chunk::iter_nonempty_lines;
+/// use morpheme_segmentation::chunk::iter_nonempty_lines;
 ///
 /// let lines: Vec<(usize, &str)> = iter_nonempty_lines("\nB超 100%\r\n\nHelloๆ\n").collect();
 /// assert_eq!(lines, vec![(1, "B超 100%"), (13, "Helloๆ")]);
@@ -88,7 +88,7 @@ pub const fn iter_nonempty_lines(text: &str) -> NonEmptyLines<'_> {
 /// # Examples
 ///
 /// ```rust
-/// use spacy_segmenters::chunk::line_chunk_ranges;
+/// use morpheme_segmentation::chunk::line_chunk_ranges;
 ///
 /// let ranges = line_chunk_ranges("buku-buku\r\n\nمی‌روم 20فیصد\n");
 /// assert_eq!(ranges.len(), 2);
@@ -136,7 +136,7 @@ pub enum ScriptGroup {
 /// # Examples
 ///
 /// ```rust
-/// use spacy_segmenters::chunk::ScriptChunker;
+/// use morpheme_segmentation::chunk::ScriptChunker;
 ///
 /// let chunker = ScriptChunker::new();
 /// let text = "Hello 한국어\n東京2026";

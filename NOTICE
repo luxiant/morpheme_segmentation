@@ -1,5 +1,5 @@
-spacy-resf-segmenters
-Copyright 2026 spacy-resf-segmenters Contributors
+morpheme_segmentation
+Copyright 2026 morpheme_segmentation Contributors
 
 Package SPDX License Expression: Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0
 
@@ -9,7 +9,9 @@ Version 2.0 (see LICENSE).
 
 Embedded vocabulary resources compiled when the `bundled-dicts` Cargo feature
 is enabled (each capped at 2 MiB uncompressed) retain their respective upstream
-data licenses, itemized below.
+data licenses, itemized below. Compiling `morpheme_segmentation` with
+`default-features = false` and without `bundled-dicts` links pure `Apache-2.0`
+Rust source code only.
 
 ================================================================================
 Core Runtime Dependencies and Upstream Baseline

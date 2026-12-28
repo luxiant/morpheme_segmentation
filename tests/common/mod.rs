@@ -1,11 +1,11 @@
 //! Shared deterministic normalizing dummy segmenter used across offline harness integration tests.
 
-use spacy_core::parts_of_speech::Pos;
-use spacy_infra::error::Result;
-use spacy_segmenters::{
+use morpheme_segmentation::{
     EditSegment, NormalizedView, RawMorphemeSpan, RawSegmenter, SegmentationGranularity,
     SegmenterLimits,
 };
+use spacy_core::parts_of_speech::Pos;
+use spacy_infra::error::Result;
 
 /// Deterministic test `RawSegmenter` exercising all four canonical normalization classes:
 /// 1. Arabic combining diacritic (`harakat`) deletion (`\u{064B}..=\u{065F}`, `\u{0670}`).

@@ -1,7 +1,7 @@
 //! Dual `LanguageRegistry` and `RegistryHub` integration plus [`blank`] pipeline facades.
 //!
 //! Registers enabled language specifications into an explicit `spacy_language::LanguageRegistry`
-//! and registers `"spacy_segmenters.SegmenterTokenizer.v1"` under `"tokenizers"` in an explicit
+//! and registers `"morpheme_segmentation.SegmenterTokenizer.v1"` under `"tokenizers"` in an explicit
 //! `spacy_infra::registry::RegistryHub` without global mutable singletons.
 
 use std::fmt;
@@ -87,9 +87,10 @@ use crate::limits::SegmenterLimits;
 // DD:DQ-73 — Bind Korean STOP_WORDS, WritingSystem, LIKE_NUM, and BlankOptions::korean_options direct injection.
 // DD:DQ-75 — Route active Japanese (ja) under Archetype D so all 40 ISO codes across 39 language groups are active.
 // DD:DQ-79 — Bind Japanese STOP_WORDS, WritingSystem, LIKE_NUM, and BlankOptions::japanese_options direct injection.
+// DD:DQ-81 — Canonicalize the @tokenizers factory identifier to "morpheme_segmentation.SegmenterTokenizer.v1" for v1.0.0.
 
 /// Canonical `@tokenizers` factory identifier registered in [`RegistryHub`].
-pub const SEGMENTER_TOKENIZER_FACTORY: &str = "spacy_segmenters.SegmenterTokenizer.v1";
+pub const SEGMENTER_TOKENIZER_FACTORY: &str = "morpheme_segmentation.SegmenterTokenizer.v1";
 
 /// [`LanguageSpec`] binding a target ISO language code to [`SEGMENTER_TOKENIZER_FACTORY`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,12 +160,12 @@ pub fn register_segmenter_languages(registry: &mut LanguageRegistry) -> Result<(
     Ok(())
 }
 
-/// Registers [`SEGMENTER_TOKENIZER_FACTORY`] (`"spacy_segmenters.SegmenterTokenizer.v1"`)
+/// Registers [`SEGMENTER_TOKENIZER_FACTORY`] (`"morpheme_segmentation.SegmenterTokenizer.v1"`)
 /// under the `"tokenizers"` namespace in `hub`.
 ///
 /// # Errors
 ///
-/// Returns [`SpacyError::Registry`] if `"spacy_segmenters.SegmenterTokenizer.v1"` is already
+/// Returns [`SpacyError::Registry`] if `"morpheme_segmentation.SegmenterTokenizer.v1"` is already
 /// registered in `hub`.
 pub fn register_segmenter_registries(hub: &mut RegistryHub) -> Result<()> {
     hub.register("tokenizers", SEGMENTER_TOKENIZER_FACTORY, |section| {
