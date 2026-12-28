@@ -425,6 +425,14 @@
       "basis": "기존 아키타입 A·C와 동일한 명시적 레지스트리·직렬화·무오염 오프라인 검증 계약을 아키타입 B 5개 신규 활성 언어 코드에 일관되게 강제하기 위함이다.",
       "source": "3-1 (2026-12-28)",
       "status": "active"
+    },
+    {
+      "id": "DQ-54",
+      "title": "3-1 STOP-0·STOP-2 실측 기반 개행 청킹 승격·4종 내장 사전 정제·언어별 경계 세칙",
+      "statement": "DQ-33, DQ-47, DQ-48, DQ-49, DQ-50, DQ-51, DQ-52, DQ-53의 세부 구현 경계를 다음과 같이 확정한다. 첫째, 단독 archetype-b 빌드에서도 개행 경계 청킹을 사용할 수 있도록 NonEmptyLines, iter_nonempty_lines, line_chunk_ranges를 L1 src/chunk.rs로 승격해 루트에서 단일 노출하고 trie_dag.rs에서는 하위 호환 재노출을 유지하며, L5 BlankOptions::malay_indonesian_options 직접 장착 경로는 요청된 정규 언어 코드(\"id\" 또는 \"ms\")를 분절기 lang_code로 바인딩한다. 둘째, resources/id_words.zlib(MIT)는 Sastrawi kata-dasar.txt에서 품사 주석 파편이 혼입된 오염 1행('oper \"v,\"')을 제외한 순수 어근 29,931개(비압축 236,286B, zlib-9 85,626B)로 구축하고, 외래 접미사를 포함한 RemoveDerivationalSuffix(is|isme|isasi|i|kan|an), 38개 방문자 그룹·58개 DisambiguatorPrefixRule(1a~42, 22·33 결번), LoopPengembalianAkhiran, 하이픈 중첩어를 Context.php 순서대로 이식하며(InvalidAffixPairSpecification 보조 검증 함수 병기), id·ms의 is_currency는 이스케이프가 제거된 통화 약어 집합과 전 문자 Unicode Sc 판정을 결합하고 예외 키 'M.Kes,' 말미 쉼표를 정칙화한다. 셋째, resources/tl_words.zlib(CC BY-SA 4.0)는 kaikki.org-dictionary-Tagalog.jsonl에서 비어근 품사·다어절·form_of·명시적 접사/중첩 파생형을 제외한 순수 비파생 어근 21,284개(비압축 171,563B, zlib-9 63,274B)로 구축하여 파생 표제어 조기 일치로 인한 어근 복원 누락을 방지한다. 넷째, resources/fa_words.zlib(MIT)는 Hazm verbs.dat 693개, abbreviations.dat 202개, words.dat (-freq, word) 십진 1.8 MB 상한 B-1 서브셋(Stage 1 정규화 병합 후 양수 빈도 #POS_WORDS 27,132개 + #ZERO_WORDS 113,591개 = 고유 어휘 140,723개, 총 141,618항목, 비압축 1,799,994B, zlib-9 442,417B)으로 구축하고 Stage 1에서 다중 단어 확장(\"﷽\")과 공백 삽입·삭제 패턴을 배제하며 spacy/lang/fa 예외 키 \".ق \"를 \".ق\"로 정칙화한다. 다섯째, resources/ur_words.zlib(MIT + CC BY-SA 4.0 복합 귀속)는 UrduHack WORDS_SPACE 유효 3,343쌍(무손실 일치 3,340쌍 + 원문 접두 바이트 정렬 보정 3쌍 ['اشتہار'+'دیا', 'کاغذ'+'اور', 'بھجواتا'+'تھ'], 오류 6건 제외)과 MIT 코어 어휘·kaikki.org-dictionary-Urdu.jsonl 단조 정규화 단일어 합집합 9,166개(총 12,509항목, 비압축 198,657B, zlib-9 53,934B)로 구축한다.",
+      "basis": "3-1 STOP-0·STOP-1·STOP-2에서 실측한 Sastrawi·Hazm·UrduHack·spaCy v3.8.21·kaikki Wiktionary 원천 데이터의 오염 행과 용량 분포, 단독 피처 컴파일 경계, 그리고 F-3 무손실 바이트 오프셋 불변식이 실제 내장 리소스 및 코드와 1:1로 일치하도록 고정하기 위함이다.",
+      "source": "3-1 (2026-12-28)",
+      "status": "active"
     }
   ]
 }
