@@ -681,6 +681,14 @@
       "basis": "39개 언어군 전수의 런타임 파이프라인 호환성과 스레드 안전성을 보장하고 crates.io 출고 직전 패키징·문서·용량 결함을 단일 명령으로 사전 차단하기 위함이다.",
       "source": "5-1 (2026-12-28)",
       "status": "active"
+    },
+    {
+      "id": "DQ-86",
+      "title": "5-1 STOP-0·STOP-2 실측 기반 all-languages 내장 사전 편입·내부 어휘 모듈 비공개 격리 및 패키징 아카이브 검증 세칙",
+      "statement": "DQ-12, DQ-16, DQ-81, DQ-82, DQ-83, DQ-84, DQ-85의 세부 구현 경계를 다음과 같이 확정한다. 첫째, 루트 Cargo.toml에서 default = [\"all-languages\"] 전환 시 all-languages 배열 첫 항목에 \"bundled-dicts\"를 명시적으로 추가하여 기본 설치 및 docs.rs 빌드에서 14종 내장 압축 사전(압축 합계 4,382,550B)이 함께 활성화되게 하고, 개별 lang-* 및 archetype-a~archetype-d 피처는 무사전 외부 로더 전용 빌드를 위해 bundled-dicts 비포함 상태를 유지하며, spacy-resf-infra·spacy-resf-core·spacy-resf-language·spacy-resf-rules 4종 의존성이 모두 정식 crates.io-index 1.0.0 레지스트리로 해석됨을 확인하고 homepage를 포함한 패키지 메타데이터와 8항목 include 화이트리스트를 고정한다. 둘째, 표준 유니코드 한글 음절·자모 기본 유틸리티(HangulChar, HANGUL_ONSETS, HANGUL_VOWELS, HANGUL_CODAS, DOUBLE_CODAS, has_coda, split_double_coda)와 의도된 언어별 공개 진입점(*Segmenter, *Options, *Mode, *_normalize_view, *_STOP_WORDS, *_like_num, *_is_currency, 공개 옵션용 품사 열거형)만 pub으로 유지하고, ja_lex의 JapaneseLexicon·JapaneseRewriteTable·resolve_japanese_upos_sequence, ko_lex의 KoreanLexicon·KoreanTypoMap·expand_predicate_stem·ConjugatedPredicateInfo 및 14개 src/langs/*/*_lex.rs의 미재노출 내부 헬퍼 전량을 pub(crate) 이하로 축소하며 missing_docs = \"deny\"를 강제한다. 셋째, 참조 spacy 리포지토리 양식을 준용한 자립 예제 3종(examples/basic_segmentation.rs, examples/morpheme_granularity.rs, examples/pipeline_integration.rs: 3줄 //! 헤더, #![deny(unsafe_code)], 내부 DD: 표지 0건, .cfg 정규 입도 식별자 \"morpheme_split\" 검증)과 영문 CHANGELOG.md(1.0.0 - 2026-12-28)·README.md·NOTICE·루트 Rustdoc을 완비한다. 넷째, cargo xtask release-check 5단계에서 15개 사전 기반 언어의 무사전 SpacyError::Config 계약 및 대표 단독 언어 8종 스윕, --examples·--benches 타깃 검증, 공개 문서 3종·예제 3종·src/*.rs 78개 파일의 내부 표지 및 구 식별자 유출 0건 감사, cargo package --list 포함 파일 103개(Cargo 생성 메타데이터 3개 + 루트 매니페스트·문서·라이선스 5개 + 예제 3개 + resources/*.zlib 14개 + src/**/*.rs 78개, 비허용 내부·테스트 파일 0개) 감사, 그리고 cargo publish --dry-run 생성 아카이브(morpheme_segmentation-1.0.0.crate, 최종 크기 5,166,447B < 10,485,760B) 검증을 통과하도록 고정한다.",
+      "basis": "5-1 STOP-0·STOP-1·STOP-2에서 실측한 Cargo 피처 전이 폐포, 14종 *_lex.rs 가시성 구조, 참조 spacy 리포지토리 문서·예제 규격, 그리고 최종 .crate 패키징 파일 목록과 바이트 크기가 원장 및 배포 게이트와 1:1로 일치하도록 고정하기 위함이다.",
+      "source": "5-1 (2026-12-28)",
+      "status": "active"
     }
   ]
 }
