@@ -29,7 +29,10 @@ use spacy_segmenters::SegmenterDocTokenizer;
 // DD:DQ-50 — Verify Tagalog ("tl") blank pipeline against >= 25 clean-room Wiktionary + spaCy v3.8.21 JSONL parity fixtures.
 // DD:DQ-51 — Verify Persian ("fa") blank pipeline against >= 25 Hazm + spaCy v3.8.21 RTL JSONL parity fixtures.
 // DD:DQ-52 — Verify Urdu ("ur") blank pipeline against >= 25 UrduHack + Wiktionary + spaCy v3.8.21 RTL JSONL parity fixtures.
-// DD:DQ-53 — Verify simultaneous expected_tokens, expected_spaces, and expected_lemmas parity across all 5 active Archetype B ISO codes.
+// DD:DQ-53 — Verify simultaneous expected_tokens, expected_spaces, and expected_lemmas parity across active Archetype B ISO codes.
+// DD:DQ-57 — Verify Hebrew ("he") blank pipeline against >= 25 clean-room Wiktionary + spaCy v3.8.21 RTL JSONL parity fixtures.
+// DD:DQ-58 — Verify Arabic ("ar") blank pipeline against >= 25 Camel Morph MSA v1.0 + spaCy v3.8.21 RTL JSONL parity fixtures.
+// DD:DQ-59 — Verify simultaneous expected_tokens, expected_spaces, expected_lemmas, Sentencizer, and DocBin round-trips for he and ar.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParityFixture {
@@ -510,4 +513,20 @@ fn parity_fa_matches_hazm_spacy_clitic_fixtures() {
 #[test]
 fn parity_ur_matches_urduhack_kaikki_spacy_fixtures() {
     run_language_parity_suite_with_upstream("ur", 25, "urduhack-1.1.1-kaikki-spacy-3.8.21-v1");
+}
+
+#[cfg(all(feature = "lang-he", feature = "bundled-dicts"))]
+#[test]
+fn parity_he_matches_clean_room_wiktionary_spacy_fixtures() {
+    run_language_parity_suite_with_upstream(
+        "he",
+        25,
+        "wiktionary-cc-by-sa-4.0-spacy-3.8.21-clitic-v1",
+    );
+}
+
+#[cfg(all(feature = "lang-ar", feature = "bundled-dicts"))]
+#[test]
+fn parity_ar_matches_camel_morph_spacy_fixtures() {
+    run_language_parity_suite_with_upstream("ar", 25, "camel-morph-msa-1.0-spacy-3.8.21-clitic-v1");
 }

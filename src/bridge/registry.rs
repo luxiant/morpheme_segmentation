@@ -31,8 +31,12 @@ use crate::bridge::tokenizer::SegmenterDocTokenizer;
 #[cfg(feature = "archetype-a")]
 use crate::engines::rule_pack::MorphParadigmAnalyzer;
 use crate::engines::{EngineArchetype, RawSegmenter, SegmentationGranularity};
+#[cfg(feature = "lang-ar")]
+use crate::langs::b::ar::{ArabicOptions, ArabicSegmenter};
 #[cfg(feature = "lang-fa")]
 use crate::langs::b::fa::{PersianHazmOptions, PersianHazmSegmenter};
+#[cfg(feature = "lang-he")]
+use crate::langs::b::he::{HebrewOptions, HebrewSegmenter};
 #[cfg(feature = "lang-id")]
 use crate::langs::b::id::{MalayIndonesianOptions, MalayIndonesianSegmenter};
 #[cfg(feature = "lang-tl")]
@@ -64,6 +68,8 @@ use crate::limits::SegmenterLimits;
 // DD:DQ-44 — Bind Vietnamese STOP_WORDS and LIKE_NUM on SegmenterLanguageSpec and direct BlankOptions pipelines.
 // DD:DQ-46 — Route active Archetype B languages (id, ms, tl, fa, ur) through SegmenterLanguageSpec and BlankOptions.
 // DD:DQ-53 — Bind Archetype B defaults (STOP_WORDS, LIKE_NUM, IS_CURRENCY, RTL WritingSystem) and custom BlankOptions overrides.
+// DD:DQ-55 — Route active Semitic languages (he, ar) through SegmenterLanguageSpec and BlankOptions.
+// DD:DQ-59 — Bind HebrewOptions and ArabicOptions direct injection slots and propagate external resource serializability.
 
 /// Canonical `@tokenizers` factory identifier registered in [`RegistryHub`].
 pub const SEGMENTER_TOKENIZER_FACTORY: &str = "spacy_segmenters.SegmenterTokenizer.v1";
@@ -235,6 +241,12 @@ pub struct BlankOptions<'a> {
     /// Optional Urdu (`ur`) configuration and `WORDS_SPACE` / word lexicon overrides.
     #[cfg(feature = "lang-ur")]
     pub urdu_options: Option<UrduOptions>,
+    /// Optional Hebrew (`he`) clitic/possessive configuration and custom/external stem lexicons.
+    #[cfg(feature = "lang-he")]
+    pub hebrew_options: Option<HebrewOptions>,
+    /// Optional Arabic (`ar`) Camel Morph / BAMA / ALMORGEANA configuration and lexicon overrides.
+    #[cfg(feature = "lang-ar")]
+    pub arabic_options: Option<ArabicOptions>,
     /// Optional caller-managed [`LanguageRegistry`].
     pub lang_registry: Option<&'a LanguageRegistry>,
     /// Optional caller-managed [`FactoryRegistry`] (defaults to `spacy-rules` built-in factories).
@@ -284,6 +296,14 @@ impl fmt::Debug for BlankOptions<'_> {
         #[cfg(feature = "lang-ur")]
         {
             s.field("urdu_options", &self.urdu_options);
+        }
+        #[cfg(feature = "lang-he")]
+        {
+            s.field("hebrew_options", &self.hebrew_options);
+        }
+        #[cfg(feature = "lang-ar")]
+        {
+            s.field("arabic_options", &self.arabic_options);
         }
         s.field("lang_registry", &self.lang_registry)
             .field("factory_registry", &self.factory_registry)
@@ -385,6 +405,22 @@ impl<'a> BlankOptions<'a> {
     #[must_use]
     pub fn with_urdu_options(mut self, urdu_options: UrduOptions) -> Self {
         self.urdu_options = Some(urdu_options);
+        self
+    }
+
+    /// Configures Hebrew (`he`) proclitic/possessive options and custom or external stem lexicons.
+    #[cfg(feature = "lang-he")]
+    #[must_use]
+    pub fn with_hebrew_options(mut self, hebrew_options: HebrewOptions) -> Self {
+        self.hebrew_options = Some(hebrew_options);
+        self
+    }
+
+    /// Configures Arabic (`ar`) definite-article and custom/BAMA/ALMORGEANA lexicon options.
+    #[cfg(feature = "lang-ar")]
+    #[must_use]
+    pub fn with_arabic_options(mut self, arabic_options: ArabicOptions) -> Self {
+        self.arabic_options = Some(arabic_options);
         self
     }
 }
@@ -620,7 +656,9 @@ type DirectSegmenterTriple = (&'static str, Arc<dyn RawSegmenter>, bool);
     feature = "lang-id",
     feature = "lang-tl",
     feature = "lang-fa",
-    feature = "lang-ur"
+    feature = "lang-ur",
+    feature = "lang-he",
+    feature = "lang-ar"
 ))]
 fn extract_custom_direct_segmenter(
     lang: &str,
@@ -725,6 +763,32 @@ fn extract_custom_direct_segmenter(
             out = Some(("ur", Arc::new(seg), serializable));
         }
     }
+    #[cfg(feature = "lang-he")]
+    if let Some(he_opts) = options.hebrew_options.take() {
+        if canonical_target != "he" {
+            return Err(SpacyError::InvalidInput(format!(
+                "BlankOptions::hebrew_options is only valid for Hebrew ('he'), found '{lang}'"
+            )));
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !he_opts.uses_external_resources();
+            let seg = HebrewSegmenter::with_options(he_opts)?;
+            out = Some(("he", Arc::new(seg), serializable));
+        }
+    }
+    #[cfg(feature = "lang-ar")]
+    if let Some(ar_opts) = options.arabic_options.take() {
+        if canonical_target != "ar" {
+            return Err(SpacyError::InvalidInput(format!(
+                "BlankOptions::arabic_options is only valid for Arabic ('ar'), found '{lang}'"
+            )));
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !ar_opts.uses_external_resources();
+            let seg = ArabicSegmenter::with_options(ar_opts)?;
+            out = Some(("ar", Arc::new(seg), serializable));
+        }
+    }
     Ok(out)
 }
 
@@ -735,7 +799,9 @@ fn extract_custom_direct_segmenter(
     feature = "lang-id",
     feature = "lang-tl",
     feature = "lang-fa",
-    feature = "lang-ur"
+    feature = "lang-ur",
+    feature = "lang-he",
+    feature = "lang-ar"
 )))]
 const fn extract_custom_direct_segmenter(
     _lang: &str,

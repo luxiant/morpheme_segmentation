@@ -23,7 +23,7 @@
     {
       "id": "O-3",
       "title": "Arc 3 아키타입 B 교착어·접사/FST 엔진 및 9개 언어(id/ms, tl, fa, ur, he, ar, tr, fi, hu) 구현",
-      "reason": "아키타입 B 전용 접사 박리 상태기계, 셈어군 클리틱 호환성 엔진, 순수 Rust FST 런타임 및 외부 FST 로더 구현은 Arc 3 범위로 분리되어 있다. (3-1에서 DQ-46에 따라 발화되어 공통 접사·단조 RTL 엔진과 id/ms, tl, fa, ur 4개 언어군을 우선 구현하며, 셈어군 he·ar는 3-2에서, 우랄·튀르크 tr·fi·hu는 3-3에서 구현한다.)",
+      "reason": "아키타입 B 전용 접사 박리 상태기계, 셈어군 클리틱 호환성 엔진, 순수 Rust FST 런타임 및 외부 FST 로더 구현은 Arc 3 범위로 분리되어 있다. (3-1에서 DQ-46에 따라 발화되어 공통 접사·단조 RTL 엔진과 id/ms, tl, fa, ur 4개 언어군을 우선 구현하며, 셈어군 he·ar는 3-2에서, 우랄·튀르크 tr·fi·hu는 3-3에서 구현한다.) (3-2에서 DQ-55에 따라 서브엔진 B2 CliticCompatibilityEngine과 셈어군 he·ar 2개 언어를 구현하며, 잔여 우랄·튀르크 tr·fi·hu 3개 언어는 3-3에서 구현 후 소비 종료한다.)",
       "reopen_trigger": "Arc 3 개막 시",
       "state": "발화",
       "source": "0-1 (2026-12-27)"

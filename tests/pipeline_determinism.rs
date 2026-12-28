@@ -52,6 +52,11 @@ use spacy_segmenters::{
 // DD:DQ-51 — Validate Persian RTL WritingSystem, Hazm verb/noun lemmatization, clitics, STOP_WORDS/LIKE_NUM, and external words.dat.
 // DD:DQ-52 — Validate Urdu RTL WritingSystem, WORDS_SPACE and post-non-joiner splits, STOP_WORDS/LIKE_NUM, and external lexicons.
 // DD:DQ-53 — Validate BlankOptions custom lexicon overrides, is_serializable() == false on external files, and SpacyError::Config without bundled-dicts.
+// DD:DQ-55 — Confirm ar and he are active under Archetype B while fi, hu, and tr remain deferred under O-3.
+// DD:DQ-56 — Validate CliticCompatibilityEngine external BAMA 6-file and ALMORGEANA .db loading via Arabic pipelines.
+// DD:DQ-57 — Validate Hebrew RTL WritingSystem, מש״ה וכל״ב proclitics, fused definite articles, Gershayim preservation, STOP_WORDS/LIKE_NUM, and external dictionaries.
+// DD:DQ-58 — Validate Arabic RTL WritingSystem, UD_Arabic-PADT clitic splits, للكتاب fusion, 14كم unit splits, 16 safe exceptions, and STOP_WORDS/LIKE_NUM.
+// DD:DQ-59 — Validate Semitic BlankOptions (hebrew_options, arabic_options), external-loader serializability, and no-dict SpacyError::Config errors.
 
 #[test]
 fn pipeline_integrates_sentencizer_matcher_docbin_and_explain() {
@@ -1285,9 +1290,9 @@ fn vietnamese_pipeline_covers_compounds_morphemes_stopwords_like_num_rdr_and_nod
 }
 
 #[test]
-fn archetype_b_3_1_active_5_and_remaining_o3_5_catalog_contracts_hold() {
-    let active_b = ["fa", "id", "ms", "tl", "ur"];
-    let deferred_b = ["ar", "fi", "he", "hu", "tr"];
+fn archetype_b_active_7_and_remaining_o3_3_catalog_contracts_hold() {
+    let active_b = ["ar", "fa", "he", "id", "ms", "tl", "ur"];
+    let deferred_b = ["fi", "hu", "tr"];
 
     let all_b: Vec<_> = LANGUAGE_CATALOG
         .iter()
@@ -1812,4 +1817,428 @@ fn urdu_pipeline_covers_rtl_writing_system_words_space_non_joiners_morphemes_and
     let ext_doc = ext_nlp.call("پاکستان کردیا").unwrap();
     assert_eq!(ext_doc.text(), "پاکستان کردیا");
     assert_eq!(ext_doc.len(), 3);
+}
+
+#[cfg(feature = "lang-he")]
+#[test]
+fn hebrew_pipeline_covers_rtl_proclitics_fused_articles_gershayim_possessives_morphemes_and_external_dict()
+ {
+    use spacy_segmenters::{HebrewOptions, blank_with_options};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        let err = blank("he").unwrap_err();
+        assert!(matches!(err, SpacyError::Config(_)));
+        assert!(!err.to_string().contains("DD:"));
+    }
+
+    let opts = HebrewOptions::new()
+        .with_replace_words([
+            "בית",
+            "הייטק",
+            "מוקד",
+            "ספר",
+            "ילד",
+            "ילדים",
+            "עיר",
+            "חדש",
+            "שלום",
+        ])
+        .with_extra_possessed(["ספרנו", "ביתו"]);
+
+    let mut nlp = blank_with_options(
+        "heb",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_hebrew_options(opts.clone()),
+    )
+    .unwrap();
+    assert_eq!(nlp.lang(), "he");
+    assert!(nlp.tokenizer().is_serializable());
+    assert_eq!(nlp.vocab().writing_system().direction, "rtl");
+    assert!(!nlp.vocab().writing_system().has_case);
+    assert!(nlp.vocab().is_stop_word("של").unwrap());
+    assert!(nlp.vocab().is_stop_word("את").unwrap());
+    assert!(nlp.vocab().get_str("אחד").unwrap().like_num());
+    assert!(nlp.vocab().get_str("מליון").unwrap().like_num());
+    assert!(nlp.vocab().get_str("10,000").unwrap().like_num());
+    assert!(nlp.vocab().get_str("1/2").unwrap().like_num());
+    assert!(!nlp.vocab().get_str("כלב").unwrap().like_num());
+
+    nlp.add_pipe("sentencizer", AddPipeOptions::default())
+        .unwrap();
+
+    let sample = "הילדים קראו \"שלום\" בבית!\nבצה\"ל השקיעו בהייטק ולמוקד ג׳ ספרנו.";
+    let doc = nlp.call(sample).unwrap();
+    assert_eq!(doc.text(), sample);
+    assert_eq!(doc.sents().unwrap().len(), 2);
+
+    let toks: Vec<&str> = doc.iter().map(|t| t.text()).collect();
+    assert_eq!(
+        toks,
+        vec![
+            "ה",
+            "ילדים",
+            "קראו",
+            "\"",
+            "שלום",
+            "\"",
+            "ב",
+            "בית",
+            "!",
+            "\n",
+            "ב",
+            "צה\"ל",
+            "השקיעו",
+            "ב",
+            "הייטק",
+            "ו",
+            "ל",
+            "מוקד",
+            "ג׳",
+            "ספרנו",
+            ".",
+        ]
+    );
+
+    // Verify fused definite article `Definite=Def` feature and exact global byte_span on both lines:
+    let bayit_tok = doc.get(7).unwrap();
+    assert_eq!(bayit_tok.text(), "בית");
+    let bayit_recs = get_token_morphemes(bayit_tok).unwrap();
+    assert_eq!(
+        bayit_recs[0].feats.get("Definite").map(String::as_str),
+        Some("Def")
+    );
+
+    let hitech_tok = doc.get(14).unwrap();
+    assert_eq!(hitech_tok.text(), "הייטק");
+    let hitech_recs = get_token_morphemes(hitech_tok).unwrap();
+    assert_eq!(
+        hitech_recs[0].feats.get("Definite").map(String::as_str),
+        Some("Def")
+    );
+
+    let moked_tok = doc.get(17).unwrap();
+    assert_eq!(moked_tok.text(), "מוקד");
+    let moked_recs = get_token_morphemes(moked_tok).unwrap();
+    assert_eq!(
+        moked_recs[0].feats.get("Definite").map(String::as_str),
+        Some("Def")
+    );
+
+    for tok in doc.iter() {
+        if !tok.is_space() {
+            let recs = get_token_morphemes(tok).unwrap();
+            assert!(!recs.is_empty());
+            for r in &recs {
+                assert_eq!(&doc.text()[r.byte_span.clone()], r.surface);
+            }
+        }
+    }
+
+    // Verify `split_possessive_suffixes: true` detaches `ספרנו` -> `ספר` + `נו`:
+    let poss_nlp = blank_with_options(
+        "he",
+        BlankOptions::new().with_hebrew_options(opts.with_split_possessive_suffixes(true)),
+    )
+    .unwrap();
+    let poss_doc = poss_nlp.call("ספרנו החדש").unwrap();
+    let poss_toks: Vec<&str> = poss_doc.iter().map(|t| t.text()).collect();
+    assert_eq!(poss_toks, vec!["ספר", "נו", "ה", "חדש"]);
+
+    let mut matcher = Matcher::new(Arc::clone(nlp.vocab()));
+    matcher
+        .add(
+            "IN_IDF",
+            vec![vec![
+                TokenPattern::new().with_lemma("ב"),
+                TokenPattern::new().with_orth("צה\"ל"),
+            ]],
+        )
+        .unwrap();
+    assert_eq!(matcher.call(&doc).unwrap().len(), 1);
+
+    let shared = Arc::new(nlp);
+    let baseline = {
+        let mut bin = DocBin::new();
+        bin.add(&shared.call(sample).unwrap()).unwrap();
+        bin.to_bytes().unwrap()
+    };
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let c = Arc::clone(&shared);
+        handles.push(thread::spawn(move || {
+            let d = c.call(sample).unwrap();
+            let mut bin = DocBin::new();
+            bin.add(&d).unwrap();
+            bin.to_bytes().unwrap()
+        }));
+    }
+    for h in handles {
+        assert_eq!(h.join().unwrap(), baseline);
+    }
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = std::env::temp_dir().join(format!(
+        "spacy_seg_he_ext_{}_{}.txt",
+        std::process::id(),
+        stamp
+    ));
+    fs::write(&tmp, "#STEMS\nבית\nספר\n#POSSESSED\nספרנו\n").unwrap();
+    let ext_nlp = blank_with_options(
+        "he",
+        BlankOptions::new().with_hebrew_options(HebrewOptions::new().with_replace_dict_path(&tmp)),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp);
+    assert!(!ext_nlp.tokenizer().is_serializable());
+    assert!(matches!(
+        ext_nlp.tokenizer().to_bytes(&[]),
+        Err(SpacyError::Serialization { .. })
+    ));
+    let ext_doc = ext_nlp.call("בבית ספרנו").unwrap();
+    assert_eq!(ext_doc.text(), "בבית ספרנו");
+    assert_eq!(ext_doc.len(), 3);
+}
+
+#[cfg(feature = "lang-ar")]
+#[test]
+fn arabic_pipeline_covers_rtl_camel_morph_clitics_lil_fusion_units_exceptions_bama_db_and_external_dict()
+ {
+    use spacy_segmenters::{ArabicOptions, blank_with_options};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        let err = blank("ar").unwrap_err();
+        assert!(matches!(err, SpacyError::Config(_)));
+        assert!(!err.to_string().contains("DD:"));
+    }
+
+    let opts = ArabicOptions::new().with_replace_stems([
+        ("كتاب", "كتاب"),
+        ("مدرسة", "مدرسة"),
+        ("كم", "كم"),
+        ("أنا", "أنا"),
+        ("سنة", "سنة"),
+    ]);
+
+    let mut nlp = blank_with_options(
+        "ara",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_arabic_options(opts.clone()),
+    )
+    .unwrap();
+    assert_eq!(nlp.lang(), "ar");
+    assert!(nlp.tokenizer().is_serializable());
+    assert_eq!(nlp.vocab().writing_system().direction, "rtl");
+    assert!(!nlp.vocab().writing_system().has_case);
+    assert!(nlp.vocab().is_stop_word("في").unwrap());
+    assert!(nlp.vocab().is_stop_word("أنا").unwrap());
+    assert!(nlp.vocab().get_str("382").unwrap().like_num());
+    assert!(nlp.vocab().get_str("٣٨٢").unwrap().like_num());
+    assert!(nlp.vocab().get_str("۱۲۳").unwrap().like_num());
+    assert!(nlp.vocab().get_str("ﻋﺸﺮﺓ").unwrap().like_num());
+    assert!(nlp.vocab().get_str("عشرة").unwrap().like_num());
+    assert!(!nlp.vocab().get_str("كتاب").unwrap().like_num());
+
+    nlp.add_pipe("sentencizer", AddPipeOptions::default())
+        .unwrap();
+
+    let sample = "أنا قرأت 14كم من كِتـَابِهِم!\nللكتاب سنة 1445 .هـ اهـ.";
+    let doc = nlp.call(sample).unwrap();
+    assert_eq!(doc.text(), sample);
+    assert_eq!(doc.sents().unwrap().len(), 2);
+
+    // Confirm `أنا` is NOT overwritten by classical Hadith abbreviation `أنبأنا`:
+    assert_eq!(doc.get(0).unwrap().text(), "أنا");
+    assert_eq!(doc.get(0).unwrap().norm_().unwrap().as_ref(), "أنا");
+
+    // Confirm `14كم` -> `14` + `كم`, and `للكتاب` -> `ل` + `لكتاب` (`norm_ = "الكتاب"`, `lemma_ = "كتاب"`):
+    let toks: Vec<&str> = doc.iter().map(|t| t.text()).collect();
+    assert_eq!(
+        toks,
+        vec![
+            "أنا",
+            "قرأت",
+            "14",
+            "كم",
+            "من",
+            "كِتـَابِ",
+            "هِم",
+            "!",
+            "\n",
+            "ل",
+            "لكتاب",
+            "سنة",
+            "1445",
+            ".هـ",
+            "اهـ",
+            ".",
+        ]
+    );
+    assert_eq!(doc.get(10).unwrap().norm_().unwrap().as_ref(), "الكتاب");
+    assert_eq!(doc.get(10).unwrap().lemma_().unwrap().as_ref(), "كتاب");
+    assert_eq!(doc.get(13).unwrap().norm_().unwrap().as_ref(), "هجري");
+    assert_eq!(doc.get(14).unwrap().norm_().unwrap().as_ref(), "انتهى");
+
+    // Verify WordWithMorph and CliticSplit Token._.morphemes global byte_span integrity across lines:
+    let wwm_nlp = blank_with_options(
+        "ar",
+        BlankOptions::new()
+            .with_granularity(SegmentationGranularity::WordWithMorph)
+            .with_register_extensions(true)
+            .with_arabic_options(opts.clone()),
+    )
+    .unwrap();
+    let wwm_doc = wwm_nlp.call(sample).unwrap();
+    assert_eq!(wwm_doc.text(), sample);
+    for d in [&doc, &wwm_doc] {
+        for tok in d.iter() {
+            if !tok.is_space() {
+                let recs = get_token_morphemes(tok).unwrap();
+                assert!(!recs.is_empty());
+                for r in &recs {
+                    assert_eq!(&d.text()[r.byte_span.clone()], r.surface);
+                }
+            }
+        }
+    }
+
+    // Verify `split_definite_article: true` detaches `ال-` and fused `ل`:
+    let d3_nlp = blank_with_options(
+        "ar",
+        BlankOptions::new().with_arabic_options(opts.with_split_definite_article(true)),
+    )
+    .unwrap();
+    let d3_doc = d3_nlp.call("والمدرسة للكتاب").unwrap();
+    let d3_toks: Vec<&str> = d3_doc.iter().map(|t| t.text()).collect();
+    assert_eq!(d3_toks, vec!["و", "ال", "مدرسة", "ل", "ل", "كتاب"]);
+    assert_eq!(d3_doc.get(4).unwrap().norm_().unwrap().as_ref(), "ال");
+
+    let mut matcher = Matcher::new(Arc::clone(nlp.vocab()));
+    matcher
+        .add(
+            "FOR_THE_BOOK",
+            vec![vec![
+                TokenPattern::new().with_lemma("ل"),
+                TokenPattern::new().with_norm("الكتاب"),
+            ]],
+        )
+        .unwrap();
+    assert_eq!(matcher.call(&doc).unwrap().len(), 1);
+
+    let shared = Arc::new(nlp);
+    let baseline = {
+        let mut bin = DocBin::new();
+        bin.add(&shared.call(sample).unwrap()).unwrap();
+        bin.to_bytes().unwrap()
+    };
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let c = Arc::clone(&shared);
+        handles.push(thread::spawn(move || {
+            let d = c.call(sample).unwrap();
+            let mut bin = DocBin::new();
+            bin.add(&d).unwrap();
+            bin.to_bytes().unwrap()
+        }));
+    }
+    for h in handles {
+        assert_eq!(h.join().unwrap(), baseline);
+    }
+
+    // 1) External ALMORGEANA `.db` loader via BlankOptions (`is_serializable() == false`):
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let tmp_db = std::env::temp_dir().join(format!("spacy_seg_ar_alm_{pid}_{stamp}.db"));
+    let db_content = concat!(
+        "###DEFINES###\n",
+        "DEFINE pos pos:noun\n",
+        "###ORDER###\n",
+        "ORDER diac lex bw pos prc0 prc1 enc0 source\n",
+        "###PREFIXES###\n",
+        "\tP000\tdiac: bw: prc0:0 source:lex\n",
+        "ب\tP001\tdiac:بِ bw:بِ/PREP prc0:0 prc1:bi_prep source:lex\n",
+        "لل\tP002\tdiac:لِل# bw:لِ/PREP+ال/DET prc0:Al_det prc1:li_prep source:lex\n",
+        "###STEMS###\n",
+        "كتاب\tX001\tdiac:كِتَاب lex:كِتاب_1 bw:كِتَاب/NOUN pos:noun source:lex\n",
+        "###SUFFIXES###\n",
+        "\tS000\tdiac: bw: enc0:0 source:lex\n",
+        "هم\tS001\tdiac:هُم bw:هُم/POSS_PRON_3MP enc0:3mp_poss source:lex\n",
+        "###TABLE AB###\n",
+        "P000 X001\n",
+        "P001 X001\n",
+        "P002 X001\n",
+        "###TABLE BC###\n",
+        "X001 S000\n",
+        "X001 S001\n",
+        "###TABLE AC###\n",
+        "P000 S000\n",
+        "P000 S001\n",
+        "P001 S000\n",
+        "P001 S001\n",
+        "P002 S000\n",
+    );
+    fs::write(&tmp_db, db_content).unwrap();
+    let db_nlp = blank_with_options(
+        "ar",
+        BlankOptions::new()
+            .with_arabic_options(ArabicOptions::new().with_almorgeana_db_path(&tmp_db)),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp_db);
+    assert!(!db_nlp.tokenizer().is_serializable());
+    let db_doc = db_nlp.call("بكتابهم للكتاب").unwrap();
+    assert_eq!(db_doc.text(), "بكتابهم للكتاب");
+    let db_toks: Vec<&str> = db_doc.iter().map(|t| t.text()).collect();
+    assert_eq!(db_toks, vec!["ب", "كتاب", "هم", "ل", "لكتاب"]);
+
+    // 2) External BAMA 6-file Buckwalter directory loader via BlankOptions (`is_serializable() == false`):
+    let tmp_bama_dir = std::env::temp_dir().join(format!("spacy_seg_ar_bama_{pid}_{stamp}"));
+    fs::create_dir_all(&tmp_bama_dir).unwrap();
+    fs::write(
+        tmp_bama_dir.join("dictPrefixes"),
+        "\t\tPref-0\t\nwb\twabi\tNPref-WaBi\tand+with <pos>wa/CONJ+bi/PREP+</pos>\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp_bama_dir.join("dictStems"),
+        ";; kitAb_1\nktAb\tkitAb\tN\tbook <pos>kitAb/NOUN</pos>\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp_bama_dir.join("dictSuffixes"),
+        "\t\tSuff-0\t\nhm\thum\tNSuff-hm\ttheir <pos>+hum/POSS_PRON_3MP</pos>\n",
+    )
+    .unwrap();
+    fs::write(tmp_bama_dir.join("tableAB"), "Pref-0 N\nNPref-WaBi N\n").unwrap();
+    fs::write(tmp_bama_dir.join("tableBC"), "N Suff-0\nN NSuff-hm\n").unwrap();
+    fs::write(
+        tmp_bama_dir.join("tableAC"),
+        "Pref-0 Suff-0\nPref-0 NSuff-hm\nNPref-WaBi Suff-0\nNPref-WaBi NSuff-hm\n",
+    )
+    .unwrap();
+    let bama_nlp = blank_with_options(
+        "ar",
+        BlankOptions::new()
+            .with_arabic_options(ArabicOptions::new().with_bama_dir_path(&tmp_bama_dir)),
+    )
+    .unwrap();
+    let _ = fs::remove_dir_all(&tmp_bama_dir);
+    assert!(!bama_nlp.tokenizer().is_serializable());
+    let bama_doc = bama_nlp.call("وبكتابهم").unwrap();
+    assert_eq!(bama_doc.text(), "وبكتابهم");
+    let bama_toks: Vec<&str> = bama_doc.iter().map(|t| t.text()).collect();
+    assert_eq!(bama_toks, vec!["و", "ب", "كتاب", "هم"]);
 }

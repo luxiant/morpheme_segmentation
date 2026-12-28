@@ -1,7 +1,7 @@
 spacy-resf-segmenters
 Copyright 2026 spacy-resf-segmenters Contributors
 
-Package SPDX License Expression: Apache-2.0 AND CC-BY-SA-4.0
+Package SPDX License Expression: Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0
 
 All Rust source code, build automation (`crates/xtask`), and clean-room
 algorithms in this repository are licensed under the Apache License,
@@ -24,10 +24,10 @@ Core Runtime Dependencies and Upstream Baseline
   Scope: Language-specific punctuation, tokenizer exception, stop-word,
   LIKE_NUM, IS_CURRENCY, and writing-system tables adapted from `spacy/lang/*`
   (including Indonesian `spacy/lang/id`, Malay `spacy/lang/ms`, Tagalog
-  `spacy/lang/tl`, Persian `spacy/lang/fa`, Urdu `spacy/lang/ur`, Thai
-  `spacy/lang/th`, Chinese `spacy/lang/zh`, and Vietnamese `spacy/lang/vi`),
-  and offline golden tokenizer parity test cases adapted from
-  `spacy/tests/lang/*`.
+  `spacy/lang/tl`, Persian `spacy/lang/fa`, Urdu `spacy/lang/ur`, Hebrew
+  `spacy/lang/he`, Arabic `spacy/lang/ar`, Thai `spacy/lang/th`, Chinese
+  `spacy/lang/zh`, and Vietnamese `spacy/lang/vi`), and offline golden
+  tokenizer parity test cases adapted from `spacy/tests/lang/*`.
 
 ================================================================================
 Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
@@ -124,6 +124,43 @@ Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
   level 9 (53,934 bytes). UrduHack's neural `SentencePiece` model (`wtk.py`) is
   excluded.
 
+- `resources/he_words.zlib` (Hebrew unvocalized stem and possessed-form lexicon)
+  Source: Hebrew (`lang_code == "he"`) headword and inflection entries from
+  Wiktionary (https://www.wiktionary.org/) extracted by wiktextract /
+  kaikki.org (https://kaikki.org/dictionary/Hebrew/)
+  Copyright: Wiktionary contributors and kaikki.org / Tatu Ylonen
+  License: Creative Commons Attribution-ShareAlike 4.0 International
+  (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/)
+  Preparation and modifications: Stripped Hebrew `Niqqud` and cantillation
+  marks, excluded non-stem parts of speech, multi-word phrases, 10 single-letter
+  headwords that collide with proclitic particles, and 48 definite-only forms
+  (`הבית`, etc.), and partitioned into 70,770 unpossessed stems and modern
+  inflections (`#STEMS`) plus 39,901 possessed inflected forms (`#POSSESSED`)
+  (110,671 total entries; 1,363,951 bytes uncompressed), sorted in ascending
+  UTF-8 byte order, and compressed with zlib level 9 (272,706 bytes). No
+  AGPL-3.0 `HebMorph` or `hspell` assets are included in this file.
+
+- `resources/ar_words.zlib` (Modern Standard Arabic proclitics, stems, suffixes,
+  and three-way compatibility matrices)
+  Source: `camel_morph_msa_v1.0.db` from Camel Morph MSA v1.0 by the Computational
+  Approaches to Modeling Language (`CAMeL`) Lab at New York University Abu Dhabi
+  (https://github.com/CAMeL-Lab/camel_morph)
+  Copyright: New York University Abu Dhabi (CAMeL Lab)
+  License: Creative Commons Attribution 4.0 International
+  (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/)
+  Preparation and modifications: Excluded 4,368 multi-word Tatweel prefix rows
+  and 9 `NOAN` backoff rows, applied `1 -> 1` Arabic orthographic lookup folding
+  and unvocalized `lex:` lemma extraction, and serialized into compact grouped
+  tables retaining 100% of single-word prefixes (260 groups across 221 `cat_A`
+  categories), 100% of suffixes (1,573 groups across 543 `cat_C` categories),
+  100% of core `source:lex` stem groups (54,102 `#STEMS` groups across 416
+  `cat_B` categories), all three compatibility matrices (`4,314` `TableAB`,
+  `8,980` `TableBC`, and `1,432` `TableAC` pairs), and the top 12,715
+  `source:wiki` proper-noun fallback groups (`#WIKI_STEMS`, ranked by
+  `(-lex_logprob, surf, lemma)`) within 1,799,998 bytes uncompressed, compressed
+  with zlib level 9 (385,371 bytes). No GPL `PyArabic`, `AraMorph`, or
+  `calima-msa-r13` assets are included in this file.
+
 ================================================================================
 Permissive Reference Implementations and Eligible Upstream Sources
 ================================================================================
@@ -184,6 +221,14 @@ permissively licensed projects:
   Scope: Monotonic Urdu character, two-codepoint combining pair, and diacritic
   folding rules (`normalization/character.py`) and `WORDS_SPACE` multi-word
   boundary restoration adapted in `src/langs/b/ur.rs` without `SentencePiece`.
+
+- Camel Morph — NYU Abu Dhabi CAMeL Lab (https://github.com/CAMeL-Lab/camel_morph)
+  Copyright New York University Abu Dhabi
+  License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+  Scope: ALMORGEANA `.db` three-slot morphological database schema (`PREFIXES`,
+  `STEMS`, `SUFFIXES`, `TABLE AB`, `TABLE BC`, `TABLE AC`) and Modern Standard
+  Arabic tokenization/lemmatization specifications supported by
+  `CliticCompatibilityEngine` in `src/engines/affix_fst.rs` and `src/langs/b/ar.rs`.
 
 - Sudachi (https://github.com/WorksApplications/Sudachi)
   Copyright Works Applications Co., Ltd. and Sudachi contributors

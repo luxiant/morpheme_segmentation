@@ -4,9 +4,9 @@
   "entries": [
     {
       "id": "DQ-1",
-      "title": "소스 코드 Apache-2.0·내장 사전 CC BY-SA 4.0 복합 라이선스 표기 및 MIT 코어 단방향 참조",
-      "statement": "본 크레이트의 모든 Rust 소스 코드는 Apache-2.0 라이선스를 따르며, CC BY-SA 4.0 내장 사전 리소스 허용(DQ-37)에 따라 패키지 SPDX 라이선스 식은 루트 Cargo.toml에 Apache-2.0 AND CC-BY-SA-4.0으로 명시하고 LICENSE·NOTICE·README.md에 코드와 사전 데이터의 라이선스를 분리 고지한다. 의존성 방향은 본 새틀라이트 크레이트에서 순수 MIT 라이선스의 spacy-resf 본체 코어 크레이트로 향하는 단방향만 허용한다.",
-      "basis": "Open Korean Text, PyThaiNLP, Zemberek-NLP, Sudachi 등 Apache-2.0 원천 자산의 특허 조항과 호환되면서도 spacy-resf 본체의 순수 MIT 의존성 그래프를 오염시키지 않기 위함이다. (2-1에서 DQ-37에 따라 내장 어휘 데이터의 CC BY-SA 4.0 귀속을 반영해 패키지 SPDX 식을 Apache-2.0 AND CC-BY-SA-4.0으로 확장한다.)",
+      "title": "소스 코드 Apache-2.0·내장 사전 CC BY 4.0 및 CC BY-SA 4.0 복합 라이선스 표기 및 MIT 코어 단방향 참조",
+      "statement": "본 크레이트의 모든 Rust 소스 코드는 Apache-2.0 라이선스를 따르며, CC BY 4.0 및 CC BY-SA 4.0 내장 사전 리소스 허용(DQ-37, DQ-48)에 따라 패키지 SPDX 라이선스 식은 루트 Cargo.toml에 Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0으로 명시하고 LICENSE·NOTICE·README.md에 코드와 사전 데이터의 라이선스를 분리 고지한다. 의존성 방향은 본 새틀라이트 크레이트에서 순수 MIT 라이선스의 spacy-resf 본체 코어 크레이트로 향하는 단방향만 허용한다.",
+      "basis": "Open Korean Text, PyThaiNLP, Zemberek-NLP, Sudachi 등 Apache-2.0 원천 자산의 특허 조항과 호환되면서도 spacy-resf 본체의 순수 MIT 의존성 그래프를 오염시키지 않기 위함이다. (2-1에서 DQ-37에 따라 내장 어휘 데이터의 CC BY-SA 4.0 귀속을 반영해 패키지 SPDX 식을 Apache-2.0 AND CC-BY-SA-4.0으로 확장한다.) (3-2에서 DQ-48 및 DQ-58에 따라 CC BY 4.0 내장 어휘 리소스 추가를 반영해 패키지 SPDX 식을 Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0으로 확장한다.)",
       "source": "0-1 (2026-12-27)",
       "status": "active"
     },
@@ -432,6 +432,46 @@
       "statement": "DQ-33, DQ-47, DQ-48, DQ-49, DQ-50, DQ-51, DQ-52, DQ-53의 세부 구현 경계를 다음과 같이 확정한다. 첫째, 단독 archetype-b 빌드에서도 개행 경계 청킹을 사용할 수 있도록 NonEmptyLines, iter_nonempty_lines, line_chunk_ranges를 L1 src/chunk.rs로 승격해 루트에서 단일 노출하고 trie_dag.rs에서는 하위 호환 재노출을 유지하며, L5 BlankOptions::malay_indonesian_options 직접 장착 경로는 요청된 정규 언어 코드(\"id\" 또는 \"ms\")를 분절기 lang_code로 바인딩한다. 둘째, resources/id_words.zlib(MIT)는 Sastrawi kata-dasar.txt에서 품사 주석 파편이 혼입된 오염 1행('oper \"v,\"')을 제외한 순수 어근 29,931개(비압축 236,286B, zlib-9 85,626B)로 구축하고, 외래 접미사를 포함한 RemoveDerivationalSuffix(is|isme|isasi|i|kan|an), 38개 방문자 그룹·58개 DisambiguatorPrefixRule(1a~42, 22·33 결번), LoopPengembalianAkhiran, 하이픈 중첩어를 Context.php 순서대로 이식하며(InvalidAffixPairSpecification 보조 검증 함수 병기), id·ms의 is_currency는 이스케이프가 제거된 통화 약어 집합과 전 문자 Unicode Sc 판정을 결합하고 예외 키 'M.Kes,' 말미 쉼표를 정칙화한다. 셋째, resources/tl_words.zlib(CC BY-SA 4.0)는 kaikki.org-dictionary-Tagalog.jsonl에서 비어근 품사·다어절·form_of·명시적 접사/중첩 파생형을 제외한 순수 비파생 어근 21,284개(비압축 171,563B, zlib-9 63,274B)로 구축하여 파생 표제어 조기 일치로 인한 어근 복원 누락을 방지한다. 넷째, resources/fa_words.zlib(MIT)는 Hazm verbs.dat 693개, abbreviations.dat 202개, words.dat (-freq, word) 십진 1.8 MB 상한 B-1 서브셋(Stage 1 정규화 병합 후 양수 빈도 #POS_WORDS 27,132개 + #ZERO_WORDS 113,591개 = 고유 어휘 140,723개, 총 141,618항목, 비압축 1,799,994B, zlib-9 442,417B)으로 구축하고 Stage 1에서 다중 단어 확장(\"﷽\")과 공백 삽입·삭제 패턴을 배제하며 spacy/lang/fa 예외 키 \".ق \"를 \".ق\"로 정칙화한다. 다섯째, resources/ur_words.zlib(MIT + CC BY-SA 4.0 복합 귀속)는 UrduHack WORDS_SPACE 유효 3,343쌍(무손실 일치 3,340쌍 + 원문 접두 바이트 정렬 보정 3쌍 ['اشتہار'+'دیا', 'کاغذ'+'اور', 'بھجواتا'+'تھ'], 오류 6건 제외)과 MIT 코어 어휘·kaikki.org-dictionary-Urdu.jsonl 단조 정규화 단일어 합집합 9,166개(총 12,509항목, 비압축 198,657B, zlib-9 53,934B)로 구축한다.",
       "basis": "3-1 STOP-0·STOP-1·STOP-2에서 실측한 Sastrawi·Hazm·UrduHack·spaCy v3.8.21·kaikki Wiktionary 원천 데이터의 오염 행과 용량 분포, 단독 피처 컴파일 경계, 그리고 F-3 무손실 바이트 오프셋 불변식이 실제 내장 리소스 및 코드와 1:1로 일치하도록 고정하기 위함이다.",
       "source": "3-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-55",
+      "title": "3-2 셈어군 2개 언어(he, ar) 및 서브엔진 B2 활성화 경계와 이연 O-3 발화 유지",
+      "statement": "3-2 페이즈에서는 L3 서브엔진 B2 CliticCompatibilityEngine(3단 전접어·어간·후접어 호환성 검증기 및 외부 BAMA·ALMORGEANA 로더)을 완성하고 히브리어(he)와 아랍어(ar) 2개 셈어군 분절기를 구현하여 활성화함으로써 크레이트 누적 활성 범위를 34개 언어군(35개 ISO 코드)으로 확장한다. 결정 원장의 이연 항목 O-3는 발화 상태를 유지하며, 3-3 페이즈 대상인 우랄·튀르크 FST 언어군 3개 언어(tr, fi, hu)는 3-2 완료 시점까지 무음 공백 폴백 없이 기존과 동일하게 Err(SpacyError::Unimplemented { deferred_id: \"O-3\" })를 반환한다.",
+      "basis": "셈어군 특유의 다중 전접어 연쇄·정관사 융합·3단 형태소 호환성 행렬을 독립 페이즈에서 수직 검증한 뒤 마지막 3-3 페이즈에서 .hfstol 바이너리 FST 런타임과 우랄·튀르크 3개 언어를 안전하게 완결하기 위함이다.",
+      "source": "3-2 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-56",
+      "title": "L3 서브엔진 B2 CliticCompatibilityEngine 3단 호환성 행렬 및 외부 BAMA·ALMORGEANA 로더 규격",
+      "statement": "L0~L3의 spacy_language::Language 비의존 경계(DQ-9)와 #![deny(unsafe_code)](F-4) 안에서 기존 src/engines/affix_fst.rs의 CliticCompatibilityEngine 공개 API 하위 호환성을 보존하면서, SafeDoubleArrayTrie 3종(전접어 트라이 cat_A, 어간 트라이 cat_B, 후접어 트라이 cat_C)과 정렬 정수 카테고리 쌍 기반 3단 호환성 테이블((cat_A, cat_B) in TableAB && (cat_B, cat_C) in TableBC && (cat_A, cat_C) in TableAC) 검증기를 구현한다. 어절 분석기는 분할 후보 상한(기본 64)을 강제하고 고정소수점 i64 정수 우선순위(유효 단일 어간 직접 일치 우선 -> 접어 수 최소 -> 어간 바이트 최장 -> lemma 사전순)로 결정론적 최적 해를 선택하여 AnalyzedWord로 방출하며, BoundedResourceLoader(SegmenterLimits 바이트·항목 상한 적용)를 통해 외부 표준 BAMA 6종 파일(dictPrefixes, dictStems, dictSuffixes, tableAB, tableBC, tableAC)과 단일 ALMORGEANA·Camel Morph .db 파일을 스트리밍 적재하는 경로를 제공한다.",
+      "basis": "아랍어와 히브리어의 전접어·어간·후접어 조합 폭발과 과분할 오탐을 무잠금 불변 트라이와 정렬 호환성 행렬로 제어하고 외부 대형 형태소 DB 확장성을 보장하기 위함이다.",
+      "source": "3-2 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-57",
+      "title": "히브리어(he) AGPL 격리, 클린룸 전접어·융합 정관사 분절기 및 Wiktionary(CC BY-SA 4.0) 사전 규격",
+      "statement": "히브리어(he)는 HebMorph 코드와 hspell 어휘 데이터(전량 AGPL-3.0)의 참조·복사를 영구 배제하고 순수 클린룸 HebrewSegmenter(HebrewOptions)로 구현한다. Stage 1 단조 RTL 정규화는 모음부호(Niqqud)·성서 억양 기호를 단조 삭제로 제거하고 히브리어 표현형 합자를 정칙화하되 약어 내부 Gershayim(\"/״)과 외래 자음 변형 Geresh('/׳)를 어절 내부 문자로 보존한다. Stage 2는 מש״ה וכל״ב 전접어 순차 슬롯 상태기계(접속사 ו -> 종속사 ש/כש/מש -> 전치사 ב/כ/ל/מ -> 표면 정관사 ה)와 어간 트라이 검증을 결합하며, 표면에 ה가 탈락한 융합 정관사(בבית = ב + [ה] + בית)는 빈 토큰(E031) 없이 실존 연속 바이트 스팬(\"ב\" + \"בית\")으로만 분할하고 Definite=Def 자질과 sub_morphemes에 기록한다. 기본 CliticSplit에서는 검증된 전접어를 분할하고(split_definite_article: true 기본값, 토글 제공) 소유 대명사 후접어는 단일 어간으로 유지하며(split_possessive_suffixes: false 기본값, 토글 및 MorphemeSplit에서 분리), 기본 내장 사전(resources/he_words.zlib)은 Wiktionary(kaikki.org, CC BY-SA 4.0) 히브리어 단일어 표제어를 비압축 2 MiB 이하로 정제·압축해 내장하고 spaCy spacy/lang/he(MIT)의 RTL WritingSystem·STOP_WORDS·like_num을 바인딩한다.",
+      "basis": "AGPL-3.0 오염 없이 현대 히브리어의 전접어 연쇄, 융합 정관사, Gershayim 약어를 F-3 무손실 바이트 불변식 안에서 정확히 분절하기 위함이다.",
+      "source": "3-2 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-58",
+      "title": "아랍어(ar) GPL 격리, Camel Morph MSA v1.0(CC BY 4.0) 내장 3단 사전 및 복합 SPDX 라이선스 확장 규격",
+      "statement": "아랍어(ar)는 PyArabic·AraMorph·calima-msa-r13(전량 GPL)을 영구 배제하고, NYUAD Camel Morph MSA v1.0(CC BY 4.0) 데이터베이스에서 비모음화 전접어·어간(대표 lemma 포함)·후접어 및 TableAB/BC/AC 3단 호환성 행렬을 아랍 유니코드 기준으로 비압축 1.8 MB 이하로 정제·압축하여 resources/ar_words.zlib로 기본 내장한 ArabicSegmenter(ArabicOptions)로 구현한다. 실제 CC BY 4.0 리소스가 내장됨에 따라 DQ-48 예고대로 DQ-1을 개정하고 루트 Cargo.toml의 license 필드를 Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0으로 확장하며 NOTICE와 README.md에 NYUAD CAMeL Lab의 CC BY 4.0 귀속을 명시한다. Stage 1 단조 RTL 정규화는 Tashkeel 발음부호·일반 Tatweel 제거 및 아랍 표현형 정칙화를 수행하되 약어 예외 토큰 내부 문자는 보존하고, 기본 CliticSplit에서는 UD_Arabic-PADT 관례에 따라 접속·전치·미래 전접어(و, ف, ب, ك, ل, س)와 호환 대명사 후접어를 분할하되 정관사 ال-은 명사에 부착 유지한다(split_definite_article: false 기본값, للكتاب 등 ل+ال 융합형은 \"ل\" + \"لكتاب\"[norm_form=\"الكتاب\"]으로 무손실 분할). 아울러 숫자+단위 접합(14كم -> 14 + كم) 분리와 spaCy spacy/lang/ar(MIT)의 RTL WritingSystem·약어 예외·STOP_WORDS·like_num을 바인딩한다.",
+      "basis": "GPL 사전 없이 공식 CC BY 4.0 형태소 DB와 3단 호환성 행렬로 현대 표준 아랍어(MSA) 접어 분절과 원형 복원을 달성하고 크레이트 SPDX 라이선스 고지를 실물 리소스와 일치시키기 위함이다.",
+      "source": "3-2 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-59",
+      "title": "아키타입 B(3-2) L5 BlankOptions 통합, 무사전 에러 계약 및 셈어군 2개 언어 오프라인 골든 Parity 검증 기준",
+      "statement": "L5 브리지(SegmenterLanguageSpec::defaults, register_segmenter_languages, blank, blank_with_options)는 활성화된 히브리어(he)와 아랍어(ar)를 SegmenterDocTokenizer 파이프라인에 연결하여 RTL WritingSystem, STOP_WORDS, like_num을 바인딩하고, BlankOptions에 언어별 옵션 슬롯(hebrew_options, arabic_options) 직접 장착 경로를 제공한다. bundled-dicts 피처가 비활성화된 빌드에서 커스텀·외부 사전을 주입하지 않고 he 또는 ar 분절기를 초기화하면 무음 폴백 없이 명시적 SpacyError::Config를 반환하며, 외부 사전·BAMA·.db 파일 주입 인스턴스는 is_serializable() == false를 반환한다. 오프라인 골든 Parity 픽스처(tests/fixtures/parity/{he,ar}.jsonl, 각 25건 이상)는 GPL·AGPL 코퍼스를 복사하지 않고 spaCy MIT 테스트·예제와 클린룸 자체 작성 문장만으로 구축하여 기본 CliticSplit 기준 expected_tokens·expected_spaces·expected_lemmas 3종 동시 일치, 3단 입도 전환 시 Doc::text() == input 및 Token._.morphemes 무결성, Sentencizer·Matcher·DocBin 라운드트립, 미착수 3개 언어(tr, fi, hu)의 O-3 에러 유지를 통합 검증한다.",
+      "basis": "셈어군 2개 신규 활성 언어에서도 기존 아키타입 A·B·C와 동일한 레지스트리·직렬화·무오염 오프라인 검증 계약을 일관되게 보증하기 위함이다.",
+      "source": "3-2 (2026-12-28)",
       "status": "active"
     }
   ]

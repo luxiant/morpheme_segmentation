@@ -1,14 +1,16 @@
-//! Archetype B agglutinative, affix/clitic, RTL, and FST language packs (`id`/`ms`, `tl`, `fa`,
-//! `ur`, and deferred `ar`, `fi`, `he`, `hu`, `tr`).
+//! Archetype B agglutinative, affix/clitic, RTL, and FST language packs (`ar`, `fa`, `he`,
+//! `id`/`ms`, `tl`, `ur`, and unimplemented `fi`, `hu`, `tr`).
 //!
-//! Routes active Indonesian (`id`), Malay (`ms`), Tagalog (`tl`), Persian (`fa`), and Urdu (`ur`)
-//! segmenters, binds `STOP_WORDS`, `LIKE_NUM`, `IS_CURRENCY`, and right-to-left `WritingSystem`
-//! metadata onto [`LanguageDefaults`], and preserves explicit deferral errors for the
-//! remaining five Archetype B languages (`ar`, `fi`, `he`, `hu`, `tr`).
+//! Routes active Arabic (`ar`), Persian (`fa`), Hebrew (`he`), Indonesian (`id`), Malay (`ms`),
+//! Tagalog (`tl`), and Urdu (`ur`) segmenters, binds `STOP_WORDS`, `LIKE_NUM`, `IS_CURRENCY`, and
+//! right-to-left `WritingSystem` metadata onto [`LanguageDefaults`], and preserves explicit
+//! unimplemented errors for the remaining three Archetype B languages (`fi`, `hu`, `tr`).
 
 use std::sync::Arc;
 
 #[cfg(any(
+    feature = "lang-ar",
+    feature = "lang-he",
     feature = "lang-id",
     feature = "lang-tl",
     feature = "lang-fa",
@@ -22,18 +24,32 @@ use crate::engines::RawSegmenter;
 
 // DD:DQ-12 — Share MalayIndonesianSegmenter across lang-id and lang-ms via Cargo feature implication.
 // DD:DQ-13 — Return SpacyError::Unimplemented { deferred_id: "O-3" } for deferred Archetype B packs and E048 when disabled.
-// DD:DQ-46 — Activate id, ms, tl, fa, and ur while keeping ar, fi, he, hu, and tr deferred under O-3.
+// DD:DQ-46 — Activate id, ms, tl, fa, and ur under Archetype B.
 // DD:DQ-49 — Bind Sastrawi ECS segmenter and separated id/ms STOP_WORDS, LIKE_NUM, and IS_CURRENCY defaults.
 // DD:DQ-50 — Bind clean-room Tagalog affix segmenter, STOP_WORDS, and LIKE_NUM defaults.
 // DD:DQ-51 — Bind Persian Hazm segmenter, STOP_WORDS, LIKE_NUM, and RTL WritingSystem defaults.
 // DD:DQ-52 — Bind Urdu boundary-restoration segmenter, STOP_WORDS, LIKE_NUM, and RTL WritingSystem defaults.
 // DD:DQ-53 — Propagate SpacyError::Config when bundled-dicts is disabled without custom lexicon options.
-// DD:O-3 — Track remaining Semitic (ar, he) and Uralic/Turkic FST (fi, hu, tr) Archetype B implementations.
+// DD:DQ-55 — Activate Hebrew (he) and Arabic (ar) while keeping fi, hu, and tr deferred under O-3.
+// DD:DQ-57 — Bind Hebrew clean-room segmenter, STOP_WORDS, LIKE_NUM, and RTL WritingSystem defaults.
+// DD:DQ-58 — Bind Arabic Camel Morph MSA segmenter, STOP_WORDS, LIKE_NUM, and RTL WritingSystem defaults.
+// DD:DQ-59 — Propagate SpacyError::Config for Semitic segmenters without bundled-dicts unless options supply a lexicon.
+// DD:O-3 — Track remaining Uralic/Turkic FST (fi, hu, tr) Archetype B implementations.
+
+#[cfg(feature = "lang-ar")]
+pub mod ar;
+#[cfg(feature = "lang-ar")]
+mod ar_lex;
 
 #[cfg(feature = "lang-fa")]
 pub mod fa;
 #[cfg(feature = "lang-fa")]
 mod fa_lex;
+
+#[cfg(feature = "lang-he")]
+pub mod he;
+#[cfg(feature = "lang-he")]
+mod he_lex;
 
 #[cfg(feature = "lang-id")]
 pub mod id;
@@ -54,15 +70,19 @@ mod ur_lex;
 ///
 /// # Errors
 ///
-/// - Returns [`SpacyError::Config`] when `bundled-dicts` is disabled for `"id"`, `"ms"`, `"tl"`,
-///   `"fa"`, or `"ur"`.
+/// - Returns [`SpacyError::Config`] when `bundled-dicts` is disabled for `"ar"`, `"fa"`, `"he"`,
+///   `"id"`, `"ms"`, `"tl"`, or `"ur"`.
 /// - Returns [`SpacyError::Unimplemented`] for enabled but not yet implemented Archetype B
-///   languages (`"ar"`, `"fi"`, `"he"`, `"hu"`, `"tr"`).
+///   languages (`"fi"`, `"hu"`, `"tr"`).
 /// - Returns [`SpacyError::Domain`] (`E048`) if `lang_code` is disabled or unknown.
 pub fn create_archetype_b_segmenter(lang_code: &str) -> Result<Arc<dyn RawSegmenter>> {
     match lang_code {
+        #[cfg(feature = "lang-ar")]
+        "ar" => Ok(Arc::new(ar::ArabicSegmenter::new()?)),
         #[cfg(feature = "lang-fa")]
         "fa" => Ok(Arc::new(fa::PersianHazmSegmenter::new()?)),
+        #[cfg(feature = "lang-he")]
+        "he" => Ok(Arc::new(he::HebrewSegmenter::new()?)),
         #[cfg(feature = "lang-id")]
         "id" => Ok(Arc::new(id::MalayIndonesianSegmenter::new()?)),
         #[cfg(feature = "lang-ms")]
@@ -71,12 +91,8 @@ pub fn create_archetype_b_segmenter(lang_code: &str) -> Result<Arc<dyn RawSegmen
         "tl" => Ok(Arc::new(tl::TagalogAffixSegmenter::new()?)),
         #[cfg(feature = "lang-ur")]
         "ur" => Ok(Arc::new(ur::UrduSegmenter::new()?)),
-        #[cfg(feature = "lang-ar")]
-        "ar" => Err(SpacyError::Unimplemented { deferred_id: "O-3" }),
         #[cfg(feature = "lang-fi")]
         "fi" => Err(SpacyError::Unimplemented { deferred_id: "O-3" }),
-        #[cfg(feature = "lang-he")]
-        "he" => Err(SpacyError::Unimplemented { deferred_id: "O-3" }),
         #[cfg(feature = "lang-hu")]
         "hu" => Err(SpacyError::Unimplemented { deferred_id: "O-3" }),
         #[cfg(feature = "lang-tr")]
@@ -91,6 +107,8 @@ pub fn create_archetype_b_segmenter(lang_code: &str) -> Result<Arc<dyn RawSegmen
 }
 
 #[cfg(any(
+    feature = "lang-ar",
+    feature = "lang-he",
     feature = "lang-id",
     feature = "lang-tl",
     feature = "lang-fa",
@@ -98,6 +116,18 @@ pub fn create_archetype_b_segmenter(lang_code: &str) -> Result<Arc<dyn RawSegmen
 ))]
 pub(crate) fn configure_archetype_b_defaults(lang_code: &str, defaults: &mut LanguageDefaults) {
     match lang_code {
+        #[cfg(feature = "lang-ar")]
+        "ar" => {
+            defaults.stop_words = ar::AR_STOP_WORDS.iter().map(|&w| String::from(w)).collect();
+            defaults.writing_system.direction = String::from("rtl");
+            defaults.writing_system.has_case = false;
+            defaults.writing_system.has_letters = true;
+            // INVARIANT: `AttrId::LikeNum` is a compile-time boolean lexical flag (`flag_bit().is_some()`).
+            defaults
+                .lex_attr_getters
+                .set_bool_getter(AttrId::LikeNum, ar::ar_like_num)
+                .expect("AttrId::LikeNum is a valid boolean lexical attribute");
+        }
         #[cfg(feature = "lang-fa")]
         "fa" => {
             defaults.stop_words = fa::FA_STOP_WORDS.iter().map(|&w| String::from(w)).collect();
@@ -108,6 +138,18 @@ pub(crate) fn configure_archetype_b_defaults(lang_code: &str, defaults: &mut Lan
             defaults
                 .lex_attr_getters
                 .set_bool_getter(AttrId::LikeNum, fa::fa_like_num)
+                .expect("AttrId::LikeNum is a valid boolean lexical attribute");
+        }
+        #[cfg(feature = "lang-he")]
+        "he" => {
+            defaults.stop_words = he::HE_STOP_WORDS.iter().map(|&w| String::from(w)).collect();
+            defaults.writing_system.direction = String::from("rtl");
+            defaults.writing_system.has_case = false;
+            defaults.writing_system.has_letters = true;
+            // INVARIANT: `AttrId::LikeNum` is a compile-time boolean lexical flag (`flag_bit().is_some()`).
+            defaults
+                .lex_attr_getters
+                .set_bool_getter(AttrId::LikeNum, he::he_like_num)
                 .expect("AttrId::LikeNum is a valid boolean lexical attribute");
         }
         #[cfg(feature = "lang-id")]
@@ -164,6 +206,8 @@ pub(crate) fn configure_archetype_b_defaults(lang_code: &str, defaults: &mut Lan
 }
 
 #[cfg(not(any(
+    feature = "lang-ar",
+    feature = "lang-he",
     feature = "lang-id",
     feature = "lang-tl",
     feature = "lang-fa",

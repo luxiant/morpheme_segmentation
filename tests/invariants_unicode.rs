@@ -721,3 +721,121 @@ fn urdu_rtl_monotonic_edits_and_unspaced_joins_preserve_lossless_text_across_all
         }
     }
 }
+
+// DD:DQ-57 — Verify lossless Doc::text() == input across all 3 granularities on Hebrew Niqqud, fused definite articles, and Gershayim acronyms.
+#[cfg(feature = "lang-he")]
+#[test]
+fn hebrew_rtl_niqqud_fused_articles_and_gershayim_preserve_lossless_text_across_all_granularities()
+{
+    use spacy_segmenters::{BlankOptions, HebrewOptions, HebrewSegmenter, blank_with_options};
+
+    let base_opts = HebrewOptions::new()
+        .with_replace_words([
+            "בית",
+            "הייטק",
+            "מוקד",
+            "ספר",
+            "מדינה",
+            "ילד",
+            "ילדים",
+            "חדש",
+            "שלום",
+            "קומקום",
+            "עברית",
+            "ישראל",
+        ])
+        .with_extra_possessed(["ספרנו", "ביתו"]);
+
+    let seg = HebrewSegmenter::with_options(base_opts.clone()).unwrap();
+    let clean = "הילדים קראו בבית בצה\"ל";
+    let clean_view = seg.normalize(clean).unwrap();
+    assert!(!clean_view.is_modified());
+
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  שָׁלוֹם \u{FB4F} לָכֶם בַּבַּיִת הֶחָדָשׁ! בצה\"ל ורה\"מ בהייטק למוקד 100 👨‍👩‍👧‍👦🦀\r\n\t\"שלום\" לצ'ופצ'יק לצ׳ופצ׳יק ביום ג׳ ספרנו  ",
+        "כשהמורה נכנס\u{200F} אל \u{FB31}ית הספר, התלמידים קראו את ספרנו.",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        for split_poss in [false, true] {
+            let nlp = blank_with_options(
+                "he",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_register_extensions(true)
+                    .with_hebrew_options(
+                        base_opts.clone().with_split_possessive_suffixes(split_poss),
+                    ),
+            )
+            .unwrap();
+
+            for &input in &cases {
+                let doc = nlp.call(input).unwrap();
+                assert_eq!(doc.text(), input);
+                for tok in doc.iter() {
+                    assert!(!tok.text().is_empty());
+                }
+            }
+        }
+    }
+}
+
+// DD:DQ-58 — Verify lossless Doc::text() == input across all 3 granularities on Arabic Tashkeel, Tatweel abbreviations, لل- fusion, and 14كم units.
+#[cfg(feature = "lang-ar")]
+#[test]
+fn arabic_rtl_tashkeel_tatweel_lil_fusion_and_units_preserve_lossless_text_across_all_granularities()
+ {
+    use spacy_segmenters::{ArabicOptions, ArabicSegmenter, BlankOptions, blank_with_options};
+
+    let base_opts = ArabicOptions::new().with_replace_stems([
+        ("كتاب", "كتاب"),
+        ("مدرسة", "مدرسة"),
+        ("جامعة", "جامعة"),
+        ("كم", "كم"),
+        ("أنا", "أنا"),
+        ("سلام", "سلام"),
+    ]);
+
+    let seg = ArabicSegmenter::with_options(base_opts.clone()).unwrap();
+    let clean = "أنا في المدرسة للكتاب";
+    let clean_view = seg.normalize(clean).unwrap();
+    assert!(!clean_view.is_modified());
+
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  السَّلَامُ \u{FEFB} كِتـَابُهُمْ للكتاب 14كم سنة ١٤٤٥ .هـ و ٣٨٢ ق.م اهـ! 👨‍👩‍👧‍👦🦀\r\n\tفي الشـ و الظـ تفاصيل أيضـ ص.ب 1250  ",
+        "وقد نجح ليكون بذلك في جامعتها وبها.",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        for split_def in [false, true] {
+            let nlp = blank_with_options(
+                "ar",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_register_extensions(true)
+                    .with_arabic_options(base_opts.clone().with_split_definite_article(split_def)),
+            )
+            .unwrap();
+
+            for &input in &cases {
+                let doc = nlp.call(input).unwrap();
+                assert_eq!(doc.text(), input);
+                for tok in doc.iter() {
+                    assert!(!tok.text().is_empty());
+                }
+            }
+        }
+    }
+}

@@ -21,7 +21,8 @@ use crate::engines::{EngineArchetype, RawSegmenter};
 // DD:DQ-26 — Activate all 25 Archetype A languages in LANGUAGE_CATALOG while preserving O-2..O-4 on Archetypes B..D.
 // DD:DQ-32 — Activate Thai (th) and Chinese (zh) in LANGUAGE_CATALOG under Archetype C.
 // DD:DQ-40 — Activate Vietnamese (vi) in LANGUAGE_CATALOG so all 3 Archetype C languages are implemented and O-2 closes.
-// DD:DQ-46 — Activate Indonesian (id), Malay (ms), Tagalog (tl), Persian (fa), and Urdu (ur) under Archetype B while preserving O-3 on ar, fi, he, hu, and tr.
+// DD:DQ-46 — Activate Indonesian (id), Malay (ms), Tagalog (tl), Persian (fa), and Urdu (ur) under Archetype B.
+// DD:DQ-55 — Activate Hebrew (he) and Arabic (ar) under Archetype B while preserving O-3 on fi, hu, and tr.
 
 /// Static catalog descriptor for a single target ISO language code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +98,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-3",
         feature_name: "lang-ar",
         is_feature_enabled: cfg!(feature = "lang-ar"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "bg",
@@ -214,7 +215,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-3",
         feature_name: "lang-he",
         is_feature_enabled: cfg!(feature = "lang-he"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "hr",

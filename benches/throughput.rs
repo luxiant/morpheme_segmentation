@@ -11,6 +11,8 @@
 // DD:DQ-50 — Benchmark Tagalog clean-room affix segmentation throughput when lang-tl and bundled-dicts are active.
 // DD:DQ-51 — Benchmark Persian Hazm RTL segmentation throughput when lang-fa and bundled-dicts are active.
 // DD:DQ-52 — Benchmark Urdu RTL boundary-restoration throughput when lang-ur and bundled-dicts are active.
+// DD:DQ-57 — Benchmark Hebrew clean-room RTL clitic segmentation throughput when lang-he and bundled-dicts are active.
+// DD:DQ-58 — Benchmark Arabic Camel Morph 3-slot matrix RTL segmentation throughput when lang-ar and bundled-dicts are active.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -218,6 +220,28 @@ fn main() {
             "سائنسدانوں نے یونیورسٹی میں تحقیق اور مطالعہ کرکے بہترین نتائج پیش کیے۔",
         ],
     );
+
+    #[cfg(all(feature = "lang-he", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "he-cleanroom",
+        "he",
+        &[
+            "סין מקימה קרן של 440 מיליון דולר להשקעה בישראל והחוקרים פרסמו מאמר באוניברסיטה.",
+            "כשהמורה נכנס לכיתה, התלמידים פתחו את המחברות וקראו את הספר החדש בבית.",
+            "החיילים בצה\"ל התאמנו בבסיס בדרום ורה\"מ הודיע על תוכנית לאומית חדשה.",
+        ],
+    );
+
+    #[cfg(all(feature = "lang-ar", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "ar-camel",
+        "ar",
+        &[
+            "نال الكاتب خالد توفيق جائزة الرواية العربية في معرض الشارقة الدولي للكتاب.",
+            "كشفت دراسة حديثة أن الخيل تقرأ تعبيرات الوجه وتستطيع أن تتذكر مشاعر الناس وعواطفهم.",
+            "سيسافر المهندسون بالقطار السريع لمسافة 14كم إلى المحطة المركزية عام 1445 .هـ.",
+        ],
+    );
 }
 
 #[cfg(all(
@@ -229,7 +253,9 @@ fn main() {
         feature = "lang-id",
         feature = "lang-tl",
         feature = "lang-fa",
-        feature = "lang-ur"
+        feature = "lang-ur",
+        feature = "lang-he",
+        feature = "lang-ar"
     )
 ))]
 fn bench_language_pipeline(label: &str, lang: &str, samples: &[&str]) {

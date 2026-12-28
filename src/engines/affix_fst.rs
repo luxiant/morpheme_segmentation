@@ -5,9 +5,12 @@
 //! clitic, and FST language families (`id`/`ms`, `tl`, `fa`, `ur`, `he`, `ar`, `tr`, `fi`, `hu`)
 //! without backtracking regular expressions or `spacy_language::Language` dependencies.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io::Read;
 use std::ops::Range;
+use std::path::Path;
 use std::sync::Arc;
 
 use spacy_core::parts_of_speech::Pos;
@@ -16,20 +19,27 @@ use spacy_infra::error::{Result, SpacyError};
 pub use crate::chunk::{NonEmptyLines, iter_nonempty_lines, line_chunk_ranges};
 use crate::chunk::{ScriptChunker, ScriptGroup};
 use crate::engines::SegmentationGranularity;
-use crate::lexicon::{FstRuntime, SafeDoubleArrayTrie};
+use crate::lexicon::{BoundedResourceLoader, FstRuntime, SafeDoubleArrayTrie};
+use crate::limits::SegmenterLimits;
 use crate::norm::{EditSegment, NormalizedView};
 use crate::span::{RawMorphemeSpan, RawSubMorpheme, validate_monotonic_spans};
 
+// DD:F-2 — Rank Semitic clitic-stem-enclitic analyses with deterministic fixed-point i64 integer priority scores.
 // DD:F-3 — Enforce non-empty, contiguous, whitespace-free UTF-8 byte spans across granularity projections.
 // DD:F-4 — Enforce #![deny(unsafe_code)], Send + Sync Arc structures, BTreeMap/BTreeSet determinism, and search caps.
 // DD:DQ-4 — Provide clean-room pure-Rust affix and clitic engines without copyleft code.
 // DD:DQ-8 — Project AnalyzedWord across WordWithMorph, CliticSplit (Archetype B default), and MorphemeSplit.
 // DD:DQ-9 — Keep Layer 3 Archetype B engines decoupled from spacy_language::Language.
 // DD:DQ-10 — Preserve Cow::Borrowed fast path and piecewise monotonic EditSegment reverse byte projection.
+// DD:DQ-11 — Enforce SegmenterLimits byte and entry caps on external BAMA and ALMORGEANA morphology loaders.
 // DD:DQ-46 — Establish shared Archetype B scanning, projection, affix-stripping, and monotonic RTL normalization core.
 // DD:DQ-47 — Combine newline chunking, WordPunctScanner, whitespace-free RTL normalization, and 3-tier span projection.
+// DD:DQ-48 — Isolate copyleft Semitic analyzers via clean-room 3-slot compatibility matrices and bounded external loaders.
 // DD:DQ-49 — Bound affix stripping depth and candidate branching with SafeDoubleArrayTrie root verification.
 // DD:DQ-50 — Preserve discontinuous infixes inside contiguous stem spans while recording RawSubMorpheme offsets.
+// DD:DQ-56 — Implement 3-trie TableAB/BC/AC CliticCompatibilityEngine, 64-candidate i64 ranker, and BAMA/.db loaders.
+// DD:DQ-57 — Preserve word-internal Hebrew Gershayim and internal/trailing Unicode Geresh without breaking quote tokens.
+// DD:DQ-58 — Support UD_Arabic-PADT definite-article attachment toggles and fused Lam-Alef norm composition.
 // DD:O-3 — Establish AffixRuleMachine and CliticCompatibilityEngine contracts for Archetype B.
 
 /// Default maximum sequential affix-stripping depth per word in [`AffixRuleMachine`] (`6`).
@@ -37,6 +47,10 @@ pub const DEFAULT_MAX_AFFIX_STRIP_DEPTH: usize = 6;
 
 /// Default maximum candidate branches explored per word in [`AffixRuleMachine`] (`64`).
 pub const DEFAULT_MAX_AFFIX_BRANCH_CANDIDATES: usize = 64;
+
+/// Default maximum compatible clitic-stem-enclitic candidates evaluated per word in
+/// [`CliticCompatibilityEngine`] (`64`).
+pub const DEFAULT_MAX_CLITIC_CANDIDATES: usize = 64;
 
 const _: fn() = || {
     fn assert_send_sync<T: Send + Sync>() {}
@@ -456,6 +470,16 @@ pub fn project_analyzed_word(
             out.push(span);
         } else {
             let mut span = RawMorphemeSpan::new(span_range, word.rule_tag);
+            if grp.iter().any(|m| m.norm_form.is_some()) {
+                let mut composed = String::with_capacity(slice.len() + 4);
+                for m in grp {
+                    match &m.norm_form {
+                        Some(nf) => composed.push_str(nf),
+                        None => composed.push_str(&original_text[m.orig_span.clone()]),
+                    }
+                }
+                span.norm_form = Some(composed.into_boxed_str());
+            }
             let stem_lemma = grp
                 .iter()
                 .find(|m| m.role == MorphemeRole::Stem && m.lemma.is_some())
@@ -616,6 +640,9 @@ pub struct WordPunctScannerConfig {
     pub group_repeated_end_punct: bool,
     /// Group paired ASCII single or double quotes (`''`, `""`) into a single punctuation token.
     pub group_double_quotes: bool,
+    /// Preserve single Hebrew acronym Gershayim (`"` or `\u{05F4}` `״`) between Hebrew letters and
+    /// single Unicode Geresh (`\u{05F3}` `׳`) internally or at the end of a Hebrew token.
+    pub preserve_hebrew_gershayim_geresh: bool,
 }
 
 impl Default for WordPunctScannerConfig {
@@ -635,6 +662,7 @@ impl WordPunctScannerConfig {
             split_digit_letter_transitions: true,
             group_repeated_end_punct: false,
             group_double_quotes: true,
+            preserve_hebrew_gershayim_geresh: false,
         }
     }
 
@@ -677,6 +705,13 @@ impl WordPunctScannerConfig {
     #[must_use]
     pub const fn with_group_double_quotes(mut self, flag: bool) -> Self {
         self.group_double_quotes = flag;
+        self
+    }
+
+    /// Configures Hebrew acronym Gershayim (`"` / `״`) and Unicode Geresh (`׳`) preservation.
+    #[must_use]
+    pub const fn with_preserve_hebrew_gershayim_geresh(mut self, flag: bool) -> Self {
+        self.preserve_hebrew_gershayim_geresh = flag;
         self
     }
 }
@@ -1014,6 +1049,7 @@ impl WordPunctScanner {
     fn scan_word(&self, line: &str, start: usize) -> usize {
         let mut cursor = start;
         let mut active_family: Option<WordScriptFamily> = None;
+        let mut prev_base_is_hebrew = false;
 
         while cursor < line.len() {
             let Some(ch) = line[cursor..].chars().next() else {
@@ -1021,7 +1057,13 @@ impl WordPunctScanner {
             };
             let ch_len = ch.len_utf8();
 
-            if is_combining_mark(ch) || is_inline_joiner(ch) {
+            if is_combining_mark(ch) {
+                cursor += ch_len;
+                continue;
+            }
+
+            if is_inline_joiner(ch) {
+                prev_base_is_hebrew = false;
                 cursor += ch_len;
                 continue;
             }
@@ -1030,6 +1072,7 @@ impl WordPunctScanner {
                 if self.config.split_digit_letter_transitions {
                     break;
                 }
+                prev_base_is_hebrew = false;
                 cursor += ch_len;
                 continue;
             }
@@ -1046,6 +1089,7 @@ impl WordPunctScanner {
                 if fam.is_some() {
                     active_family = fam;
                 }
+                prev_base_is_hebrew = is_hebrew_letter_char(ch);
                 cursor += ch_len;
                 continue;
             }
@@ -1063,6 +1107,7 @@ impl WordPunctScanner {
                                 if a != b && (a == WordScriptFamily::Rtl || b == WordScriptFamily::Rtl)
                         );
                     if !incompatible_rtl {
+                        prev_base_is_hebrew = false;
                         cursor = after;
                         continue;
                     }
@@ -1077,6 +1122,24 @@ impl WordPunctScanner {
                 if let Some(next_ch) = line[after..].chars().next()
                     && is_word_core_char(next_ch)
                 {
+                    prev_base_is_hebrew = false;
+                    cursor = after;
+                    continue;
+                }
+            }
+
+            if self.config.preserve_hebrew_gershayim_geresh && cursor > start && prev_base_is_hebrew
+            {
+                let after = cursor + ch_len;
+                if matches!(ch, '"' | '\u{05F4}')
+                    && next_non_combining_char(&line[after..]).is_some_and(is_hebrew_letter_char)
+                {
+                    prev_base_is_hebrew = false;
+                    cursor = after;
+                    continue;
+                }
+                if ch == '\u{05F3}' && !line[after..].starts_with('\u{05F3}') {
+                    prev_base_is_hebrew = false;
                     cursor = after;
                     continue;
                 }
@@ -1314,6 +1377,17 @@ pub const fn is_supported_digit(ch: char) -> bool {
 
 fn is_inline_joiner(ch: char) -> bool {
     matches!(ch, '\u{200C}' | '\u{200D}')
+}
+
+fn is_hebrew_letter_char(ch: char) -> bool {
+    matches!(
+        u32::from(ch),
+        0x05D0..=0x05EA | 0x05EF..=0x05F2 | 0xFB1D | 0xFB1F..=0xFB4F
+    )
+}
+
+fn next_non_combining_char(text: &str) -> Option<char> {
+    text.chars().find(|&c| !is_combining_mark(c))
 }
 
 fn next_char_is_word_core(text: &str, idx: usize) -> bool {
@@ -2103,20 +2177,494 @@ impl RtlCharNormalizer {
 }
 
 // ---------------------------------------------------------------------------
-// Sub-Engine B2 Contract: Semitic Clitic Compatibility Engine
+// Sub-Engine B2: Semitic 3-Slot Clitic Compatibility Matrix Engine & Loaders
 // ---------------------------------------------------------------------------
 
-/// Thread-safe proclitic-stem-enclitic compatibility engine with optional [`FstRuntime`] backing.
+/// Constituent sub-segment inside a compound prefix or suffix entry of
+/// [`CliticCompatibilityEngine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliticSubPiece {
+    /// Unicode scalar count (`chars().count()`) covered by this sub-piece (`>= 1`).
+    pub char_len: u16,
+    /// Structural role assigned during Stage 3 granularity projection.
+    pub role: MorphemeRole,
+    /// Optional base lemma assigned when detached as an independent token.
+    pub lemma: Option<Box<str>>,
+    /// Optional normalized surface override (`NORM`), such as `"ال"` on elided `"ل"` in `"لل-"`.
+    pub norm_form: Option<Box<str>>,
+    /// Marks a definite-article morpheme (`ال-` or fused `ل-`) controlled by
+    /// [`CliticCompatibilityEngine::split_definite_article`].
+    pub is_definite_article: bool,
+}
+
+impl CliticSubPiece {
+    /// Creates a [`CliticSubPiece`] covering `char_len` Unicode scalars with `role`.
+    #[must_use]
+    pub const fn new(char_len: u16, role: MorphemeRole) -> Self {
+        Self {
+            char_len,
+            role,
+            lemma: None,
+            norm_form: None,
+            is_definite_article: false,
+        }
+    }
+
+    /// Sets the base lemma (`LEMMA`) for this sub-piece.
+    #[must_use]
+    pub fn with_lemma(mut self, lemma: impl Into<Box<str>>) -> Self {
+        self.lemma = Some(lemma.into());
+        self
+    }
+
+    /// Sets the normalized surface override (`NORM`) for this sub-piece.
+    #[must_use]
+    pub fn with_norm_form(mut self, norm_form: impl Into<Box<str>>) -> Self {
+        self.norm_form = Some(norm_form.into());
+        self
+    }
+
+    /// Marks whether this sub-piece represents a definite article.
+    #[must_use]
+    pub const fn with_definite_article(mut self, is_definite_article: bool) -> Self {
+        self.is_definite_article = is_definite_article;
+        self
+    }
+}
+
+/// Prefix (`cat_A`) lexicon entry stored in [`CliticCompatibilityEngine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliticPrefixEntry {
+    /// Unvocalized prefix surface string (empty `""` for a null prefix).
+    pub surface: Box<str>,
+    /// Numeric `cat_A` category identifier indexed into `TableAB` and `TableAC`.
+    pub cat_id: u16,
+    /// Ordered constituent sub-pieces whose `char_len` sum equals `surface.chars().count()`.
+    pub pieces: Box<[CliticSubPiece]>,
+    /// Static diagnostic identifier emitted when this entry participates in an analysis.
+    pub rule_tag: &'static str,
+}
+
+impl CliticPrefixEntry {
+    /// Creates a [`CliticPrefixEntry`] for `surface` and `cat_id`.
+    ///
+    /// When `surface` is non-empty, defaults to a single [`MorphemeRole::Proclitic`] sub-piece
+    /// covering the full prefix character length unless overridden with [`Self::with_pieces`].
+    #[must_use]
+    pub fn new(surface: impl Into<Box<str>>, cat_id: u16, rule_tag: &'static str) -> Self {
+        let surface: Box<str> = surface.into();
+        let pieces = if surface.is_empty() {
+            Box::from([])
+        } else {
+            let char_len = u16::try_from(surface.chars().count()).unwrap_or(u16::MAX);
+            Box::from([
+                CliticSubPiece::new(char_len, MorphemeRole::Proclitic).with_lemma(surface.as_ref())
+            ])
+        };
+        Self {
+            surface,
+            cat_id,
+            pieces,
+            rule_tag,
+        }
+    }
+
+    /// Overrides the constituent [`CliticSubPiece`] decomposition of this prefix.
+    #[must_use]
+    pub fn with_pieces(mut self, pieces: Vec<CliticSubPiece>) -> Self {
+        self.pieces = pieces.into_boxed_slice();
+        self
+    }
+}
+
+/// Stem (`cat_B`) lexicon entry stored in [`CliticCompatibilityEngine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliticStemEntry {
+    /// Unvocalized stem surface string (must be non-empty).
+    pub surface: Box<str>,
+    /// Numeric `cat_B` category identifier indexed into `TableAB` and `TableBC`.
+    pub cat_id: u16,
+    /// Representative unvocalized base lemma (`LEMMA`).
+    pub lemma: Box<str>,
+    /// Optional coarse Universal Dependencies part-of-speech hint (`POS`).
+    pub upos: Option<Pos>,
+    /// Static diagnostic identifier emitted when this stem entry matches.
+    pub rule_tag: &'static str,
+}
+
+impl CliticStemEntry {
+    /// Creates a [`CliticStemEntry`] with `surface`, `cat_id`, `lemma`, and `rule_tag`.
+    #[must_use]
+    pub fn new(
+        surface: impl Into<Box<str>>,
+        cat_id: u16,
+        lemma: impl Into<Box<str>>,
+        rule_tag: &'static str,
+    ) -> Self {
+        Self {
+            surface: surface.into(),
+            cat_id,
+            lemma: lemma.into(),
+            upos: None,
+            rule_tag,
+        }
+    }
+
+    /// Attaches a coarse Universal Dependencies [`Pos`] tag hint to this stem.
+    #[must_use]
+    pub const fn with_upos(mut self, upos: Pos) -> Self {
+        self.upos = Some(upos);
+        self
+    }
+}
+
+/// Suffix (`cat_C`) lexicon entry stored in [`CliticCompatibilityEngine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliticSuffixEntry {
+    /// Unvocalized suffix surface string (empty `""` for a null suffix).
+    pub surface: Box<str>,
+    /// Numeric `cat_C` category identifier indexed into `TableBC` and `TableAC`.
+    pub cat_id: u16,
+    /// Ordered constituent sub-pieces whose `char_len` sum equals `surface.chars().count()`.
+    pub pieces: Box<[CliticSubPiece]>,
+    /// Static diagnostic identifier emitted when this suffix entry matches.
+    pub rule_tag: &'static str,
+}
+
+impl CliticSuffixEntry {
+    /// Creates a [`CliticSuffixEntry`] for `surface` and `cat_id`.
+    ///
+    /// When `surface` is non-empty, defaults to a single [`MorphemeRole::Enclitic`] sub-piece
+    /// covering the full suffix character length unless overridden with [`Self::with_pieces`].
+    #[must_use]
+    pub fn new(surface: impl Into<Box<str>>, cat_id: u16, rule_tag: &'static str) -> Self {
+        let surface: Box<str> = surface.into();
+        let pieces = if surface.is_empty() {
+            Box::from([])
+        } else {
+            let char_len = u16::try_from(surface.chars().count()).unwrap_or(u16::MAX);
+            Box::from([
+                CliticSubPiece::new(char_len, MorphemeRole::Enclitic).with_lemma(surface.as_ref())
+            ])
+        };
+        Self {
+            surface,
+            cat_id,
+            pieces,
+            rule_tag,
+        }
+    }
+
+    /// Overrides the constituent [`CliticSubPiece`] decomposition of this suffix.
+    #[must_use]
+    pub fn with_pieces(mut self, pieces: Vec<CliticSubPiece>) -> Self {
+        self.pieces = pieces.into_boxed_slice();
+        self
+    }
+}
+
+/// Specification assembling a three-slot [`CliticCompatibilityEngine`] via
+/// [`CliticCompatibilityEngine::from_spec`].
+#[derive(Debug, Clone)]
+pub struct CliticEngineSpec {
+    /// Canonical ISO language code (`"ar"`, `"he"`, etc.).
+    pub lang_code: &'static str,
+    /// Optional symbolic `cat_A` names indexed by `u16` identifier.
+    pub cat_a_names: Vec<Box<str>>,
+    /// Optional symbolic `cat_B` names indexed by `u16` identifier.
+    pub cat_b_names: Vec<Box<str>>,
+    /// Optional symbolic `cat_C` names indexed by `u16` identifier.
+    pub cat_c_names: Vec<Box<str>>,
+    /// Prefix (`cat_A`) entries, including empty-surface null prefixes.
+    pub prefixes: Vec<CliticPrefixEntry>,
+    /// Non-empty stem (`cat_B`) entries.
+    pub stems: Vec<CliticStemEntry>,
+    /// Suffix (`cat_C`) entries, including empty-surface null suffixes.
+    pub suffixes: Vec<CliticSuffixEntry>,
+    /// Allowed `(cat_A, cat_B)` compatibility pairs (`TableAB`).
+    pub table_ab: Vec<(u16, u16)>,
+    /// Allowed `(cat_B, cat_C)` compatibility pairs (`TableBC`).
+    pub table_bc: Vec<(u16, u16)>,
+    /// Allowed `(cat_A, cat_C)` compatibility pairs (`TableAC`).
+    pub table_ac: Vec<(u16, u16)>,
+    /// Fold Arabic `أ`/`إ`/`آ`/`ٱ` -> `ا`, `ى` -> `ي`, and `ة` -> `ه` (`1 -> 1` char lookup key).
+    pub arabic_lookup_folding: bool,
+    /// Detach definite-article sub-pieces (`is_definite_article == true`) in `CliticSplit`.
+    pub split_definite_article: bool,
+    /// Per-word cap on compatible `(prefix, stem, suffix)` candidates evaluated.
+    pub max_candidates: usize,
+    /// Optional backing [`FstRuntime`].
+    pub fst: FstRuntime,
+}
+
+impl CliticEngineSpec {
+    /// Creates an empty [`CliticEngineSpec`] for `lang_code` with default options.
+    #[must_use]
+    pub fn new(lang_code: &'static str) -> Self {
+        Self {
+            lang_code,
+            cat_a_names: Vec::new(),
+            cat_b_names: Vec::new(),
+            cat_c_names: Vec::new(),
+            prefixes: Vec::new(),
+            stems: Vec::new(),
+            suffixes: Vec::new(),
+            table_ab: Vec::new(),
+            table_bc: Vec::new(),
+            table_ac: Vec::new(),
+            arabic_lookup_folding: lang_code == "ar",
+            split_definite_article: false,
+            max_candidates: DEFAULT_MAX_CLITIC_CANDIDATES,
+            fst: FstRuntime::empty(),
+        }
+    }
+
+    /// Configures `1 -> 1` Arabic Alef/Yeh/Teh-Marbuta orthographic trie lookup folding.
+    #[must_use]
+    pub const fn with_arabic_lookup_folding(mut self, flag: bool) -> Self {
+        self.arabic_lookup_folding = flag;
+        self
+    }
+
+    /// Configures whether definite-article pieces detach in `CliticSplit`.
+    #[must_use]
+    pub const fn with_split_definite_article(mut self, flag: bool) -> Self {
+        self.split_definite_article = flag;
+        self
+    }
+
+    /// Overrides the maximum compatible candidates evaluated per word.
+    #[must_use]
+    pub const fn with_max_candidates(mut self, max_candidates: usize) -> Self {
+        self.max_candidates = max_candidates;
+        self
+    }
+}
+
+/// Validated three-slot `(prefix, stem, suffix)` candidate ranked by fixed-point `i64` priority.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliticAnalysisCandidate {
+    /// Fixed-point `i64` priority score (`is_direct_stem` -> fewest detached clitics -> longest stem bytes).
+    pub priority_score: i64,
+    /// `true` when both prefix and suffix are empty (direct single-stem lexicon match).
+    pub is_direct_stem: bool,
+    /// Count of constituent sub-pieces that detach in `CliticSplit`.
+    pub detached_clitic_count: usize,
+    /// UTF-8 byte length of the matched stem inside the normalized word slice.
+    pub stem_byte_len: usize,
+    /// Unicode scalar count covered by the prefix (`0` for null prefix).
+    pub prefix_char_len: usize,
+    /// Unicode scalar count covered by the stem (`>= 1`).
+    pub stem_char_len: usize,
+    /// Unicode scalar count covered by the suffix (`0` for null suffix).
+    pub suffix_char_len: usize,
+    /// Matched `(cat_A, cat_B, cat_C)` category identifier triple.
+    pub cat_triple: (u16, u16, u16),
+    /// Representative base lemma (`LEMMA`) from the matched stem entry.
+    pub lemma: Box<str>,
+    /// Coarse Universal Dependencies [`Pos`] tag hint from the matched stem entry.
+    pub upos: Option<Pos>,
+    /// Prefix constituent sub-pieces.
+    pub prefix_pieces: Box<[CliticSubPiece]>,
+    /// Suffix constituent sub-pieces.
+    pub suffix_pieces: Box<[CliticSubPiece]>,
+    /// Diagnostic rule tag from the matched stem entry.
+    pub rule_tag: &'static str,
+}
+
+/// Folds an Arabic Unicode character into its `1 -> 1` unvocalized lookup key equivalent
+/// (`أ`/`إ`/`آ`/`ٱ` -> `ا`, `ى` -> `ي`, `ة` -> `ه`), returning all other scalars unchanged.
+#[must_use]
+pub const fn fold_arabic_lookup_char(ch: char) -> char {
+    match ch {
+        '\u{0622}' | '\u{0623}' | '\u{0625}' | '\u{0671}' => '\u{0627}',
+        '\u{0649}' => '\u{064A}',
+        '\u{0629}' => '\u{0647}',
+        other => other,
+    }
+}
+
+fn fold_arabic_lookup_cow(text: &str, enabled: bool) -> Cow<'_, str> {
+    if !enabled || !text.chars().any(|c| fold_arabic_lookup_char(c) != c) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.chars().map(fold_arabic_lookup_char).collect())
+}
+
+/// Decodes a Buckwalter ASCII transliteration string into Arabic Unicode.
+///
+/// Characters that already reside in Arabic Unicode blocks pass through unchanged so mixed or
+/// pre-decoded strings remain idempotent.
+#[must_use]
+pub fn decode_buckwalter_to_arabic(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for ch in input.chars() {
+        let mapped = match ch {
+            '\'' => '\u{0621}', // ء
+            '|' => '\u{0622}',  // آ
+            '>' => '\u{0623}',  // أ
+            '&' => '\u{0624}',  // ؤ
+            '<' => '\u{0625}',  // إ
+            '}' => '\u{0626}',  // ئ
+            'A' => '\u{0627}',  // ا
+            'b' => '\u{0628}',  // ب
+            'p' => '\u{0629}',  // ة
+            't' => '\u{062A}',  // ت
+            'v' => '\u{062B}',  // ث
+            'j' => '\u{062C}',  // ج
+            'H' => '\u{062D}',  // ح
+            'x' => '\u{062E}',  // خ
+            'd' => '\u{062F}',  // د
+            '*' => '\u{0630}',  // ذ
+            'r' => '\u{0631}',  // ر
+            'z' => '\u{0632}',  // ز
+            's' => '\u{0633}',  // س
+            '$' => '\u{0634}',  // ش
+            'S' => '\u{0635}',  // ص
+            'D' => '\u{0636}',  // ض
+            'T' => '\u{0637}',  // ط
+            'Z' => '\u{0638}',  // ظ
+            'E' => '\u{0639}',  // ع
+            'g' => '\u{063A}',  // غ
+            '_' => '\u{0640}',  // ـ
+            'f' => '\u{0641}',  // ف
+            'q' => '\u{0642}',  // ق
+            'k' => '\u{0643}',  // ك
+            'l' => '\u{0644}',  // ل
+            'm' => '\u{0645}',  // م
+            'n' => '\u{0646}',  // ن
+            'h' => '\u{0647}',  // ه
+            'w' => '\u{0648}',  // و
+            'Y' => '\u{0649}',  // ى
+            'y' => '\u{064A}',  // ي
+            'F' => '\u{064B}',  // Fathatan
+            'N' => '\u{064C}',  // Dammatan
+            'K' => '\u{064D}',  // Kasratan
+            'a' => '\u{064E}',  // Fatha
+            'u' => '\u{064F}',  // Damma
+            'i' => '\u{0650}',  // Kasra
+            '~' => '\u{0651}',  // Shadda
+            'o' => '\u{0652}',  // Sukun
+            '`' => '\u{0670}',  // Superscript Alef
+            '{' => '\u{0671}',  // Alef Wasla ٱ
+            'P' => '\u{067E}',  // پ
+            'J' => '\u{0686}',  // چ
+            'V' => '\u{06A4}',  // ڤ
+            'G' => '\u{06AF}',  // گ
+            other => other,
+        };
+        out.push(mapped);
+    }
+    out
+}
+
+fn is_arabic_diacritic_or_tatweel(ch: char) -> bool {
+    matches!(
+        u32::from(ch),
+        0x0610..=0x061A | 0x0640 | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06ED
+    )
+}
+
+fn strip_arabic_diacritics_and_wasla(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if is_arabic_diacritic_or_tatweel(ch) {
+            continue;
+        }
+        if ch == '\u{0671}' {
+            out.push('\u{0627}');
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn contains_arabic_unicode(text: &str) -> bool {
+    text.chars().any(|c| {
+        matches!(
+            u32::from(c),
+            0x0600..=0x06FF | 0x0750..=0x08FF | 0xFB50..=0xFEFF
+        )
+    })
+}
+
+fn decode_maybe_buckwalter_unvocalized(raw: &str) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    if contains_arabic_unicode(raw) {
+        strip_arabic_diacritics_and_wasla(raw)
+    } else {
+        strip_arabic_diacritics_and_wasla(&decode_buckwalter_to_arabic(raw))
+    }
+}
+
+fn clean_semitic_lemma(raw_lex: &str) -> String {
+    // Strip trailing homograph digits (`_1`, `_2`) and stem-vowel annotations (`-a`, `-u`, `-َ`).
+    let without_homograph = raw_lex.split('_').next().unwrap_or(raw_lex);
+    let base = without_homograph
+        .split('-')
+        .next()
+        .unwrap_or(without_homograph);
+    decode_maybe_buckwalter_unvocalized(base)
+}
+
+fn compute_clitic_priority_score(
+    is_direct_stem: bool,
+    detached_clitic_count: usize,
+    stem_byte_len: usize,
+) -> i64 {
+    let direct_bits = i64::from(is_direct_stem) << 48;
+    let clamped_clitics = i64::try_from(detached_clitic_count.min(4095)).unwrap_or(4095);
+    let clitic_bits = (4095_i64 - clamped_clitics) << 32;
+    let stem_bits = i64::try_from(stem_byte_len.min(0x7FFF_FFFF)).unwrap_or(0x7FFF_FFFF);
+    direct_bits + clitic_bits + stem_bits
+}
+
+fn compare_clitic_candidates(a: &CliticAnalysisCandidate, b: &CliticAnalysisCandidate) -> Ordering {
+    b.priority_score
+        .cmp(&a.priority_score)
+        .then_with(|| a.lemma.cmp(&b.lemma))
+        .then_with(|| a.cat_triple.cmp(&b.cat_triple))
+}
+
+/// Thread-safe three-slot (`cat_A` proclitic/prefix, `cat_B` stem, `cat_C` suffix/enclitic)
+/// morphological compatibility engine backed by immutable [`SafeDoubleArrayTrie`] indexes,
+/// sorted `(u16, u16)` compatibility matrices (`TableAB`, `TableBC`, `TableAC`), bounded
+/// candidate evaluation, fixed-point `i64` priority ranking, and optional [`FstRuntime`].
 #[derive(Debug, Clone)]
 pub struct CliticCompatibilityEngine {
     lang_code: &'static str,
     proclitic_to_stem_classes: Arc<BTreeMap<Box<str>, BTreeSet<Box<str>>>>,
     stem_to_enclitic_classes: Arc<BTreeMap<Box<str>, BTreeSet<Box<str>>>>,
+    cat_a_index: Arc<BTreeMap<Box<str>, u16>>,
+    cat_b_index: Arc<BTreeMap<Box<str>, u16>>,
+    cat_c_index: Arc<BTreeMap<Box<str>, u16>>,
+    prefix_trie: SafeDoubleArrayTrie,
+    prefix_ranges: Arc<[(u32, u32)]>,
+    prefix_entries: Arc<[CliticPrefixEntry]>,
+    null_prefixes: Arc<[CliticPrefixEntry]>,
+    stem_trie: SafeDoubleArrayTrie,
+    stem_ranges: Arc<[(u32, u32)]>,
+    stem_entries: Arc<[CliticStemEntry]>,
+    suffix_trie: SafeDoubleArrayTrie,
+    suffix_ranges: Arc<[(u32, u32)]>,
+    suffix_entries: Arc<[CliticSuffixEntry]>,
+    null_suffixes: Arc<[CliticSuffixEntry]>,
+    max_suffix_chars: usize,
+    table_ab: Arc<[(u16, u16)]>,
+    table_bc: Arc<[(u16, u16)]>,
+    table_ac: Arc<[(u16, u16)]>,
+    arabic_lookup_folding: bool,
+    split_definite_article: bool,
+    max_candidates: usize,
     fst: FstRuntime,
 }
 
 impl CliticCompatibilityEngine {
-    /// Creates a [`CliticCompatibilityEngine`] for `lang_code`.
+    /// Creates a [`CliticCompatibilityEngine`] for `lang_code` from symbolic class maps and an
+    /// optional [`FstRuntime`].
     #[must_use]
     pub fn new(
         lang_code: &'static str,
@@ -2124,12 +2672,430 @@ impl CliticCompatibilityEngine {
         stem_to_enclitic_classes: BTreeMap<Box<str>, BTreeSet<Box<str>>>,
         fst: FstRuntime,
     ) -> Self {
+        let mut cat_a_set: BTreeSet<Box<str>> = BTreeSet::new();
+        let mut cat_b_set: BTreeSet<Box<str>> = BTreeSet::new();
+        let mut cat_c_set: BTreeSet<Box<str>> = BTreeSet::new();
+
+        for (a, bs) in &proclitic_to_stem_classes {
+            cat_a_set.insert(a.clone());
+            for b in bs {
+                cat_b_set.insert(b.clone());
+            }
+        }
+        for (b, cs) in &stem_to_enclitic_classes {
+            cat_b_set.insert(b.clone());
+            for c in cs {
+                cat_c_set.insert(c.clone());
+            }
+        }
+
+        let cat_a_map: BTreeMap<Box<str>, u16> = cat_a_set
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, k)| u16::try_from(i).ok().map(|id| (k, id)))
+            .collect();
+        let cat_b_map: BTreeMap<Box<str>, u16> = cat_b_set
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, k)| u16::try_from(i).ok().map(|id| (k, id)))
+            .collect();
+        let cat_c_map: BTreeMap<Box<str>, u16> = cat_c_set
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, k)| u16::try_from(i).ok().map(|id| (k, id)))
+            .collect();
+
+        let mut ab_pairs = Vec::new();
+        for (a, bs) in &proclitic_to_stem_classes {
+            if let Some(&aid) = cat_a_map.get(a) {
+                for b in bs {
+                    if let Some(&bid) = cat_b_map.get(b) {
+                        ab_pairs.push((aid, bid));
+                    }
+                }
+            }
+        }
+        ab_pairs.sort_unstable();
+        ab_pairs.dedup();
+
+        let mut bc_pairs = Vec::new();
+        for (b, cs) in &stem_to_enclitic_classes {
+            if let Some(&bid) = cat_b_map.get(b) {
+                for c in cs {
+                    if let Some(&cid) = cat_c_map.get(c) {
+                        bc_pairs.push((bid, cid));
+                    }
+                }
+            }
+        }
+        bc_pairs.sort_unstable();
+        bc_pairs.dedup();
+
         Self {
             lang_code,
             proclitic_to_stem_classes: Arc::new(proclitic_to_stem_classes),
             stem_to_enclitic_classes: Arc::new(stem_to_enclitic_classes),
+            cat_a_index: Arc::new(cat_a_map),
+            cat_b_index: Arc::new(cat_b_map),
+            cat_c_index: Arc::new(cat_c_map),
+            prefix_trie: SafeDoubleArrayTrie::empty(),
+            prefix_ranges: Arc::from([]),
+            prefix_entries: Arc::from([]),
+            null_prefixes: Arc::from([]),
+            stem_trie: SafeDoubleArrayTrie::empty(),
+            stem_ranges: Arc::from([]),
+            stem_entries: Arc::from([]),
+            suffix_trie: SafeDoubleArrayTrie::empty(),
+            suffix_ranges: Arc::from([]),
+            suffix_entries: Arc::from([]),
+            null_suffixes: Arc::from([]),
+            max_suffix_chars: 0,
+            table_ab: Arc::from(ab_pairs),
+            table_bc: Arc::from(bc_pairs),
+            table_ac: Arc::from([]),
+            arabic_lookup_folding: lang_code == "ar",
+            split_definite_article: false,
+            max_candidates: DEFAULT_MAX_CLITIC_CANDIDATES,
             fst,
         }
+    }
+
+    /// Builds a three-slot [`CliticCompatibilityEngine`] from a validated [`CliticEngineSpec`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if any stem entry has an empty surface or lemma, if
+    /// any prefix/suffix sub-piece has `char_len == 0` or disagrees with its surface character
+    /// count, or if trie construction fails.
+    pub fn from_spec(mut spec: CliticEngineSpec) -> Result<Self> {
+        let folding = spec.arabic_lookup_folding;
+
+        // Build prefix trie and null-prefix slice.
+        let mut null_prefixes = Vec::new();
+        let mut grouped_prefixes: BTreeMap<Box<str>, Vec<CliticPrefixEntry>> = BTreeMap::new();
+        for mut entry in spec.prefixes {
+            let key: Box<str> = fold_arabic_lookup_cow(&entry.surface, folding)
+                .into_owned()
+                .into_boxed_str();
+            let key_chars = key.chars().count();
+            if key.is_empty() {
+                if !entry.pieces.is_empty() {
+                    return Err(SpacyError::InvalidInput(String::from(
+                        "null CliticPrefixEntry ('') must not carry non-empty sub-pieces",
+                    )));
+                }
+                null_prefixes.push(entry);
+                continue;
+            }
+            if entry.pieces.is_empty() {
+                let clen = u16::try_from(key_chars).map_err(|_| {
+                    SpacyError::InvalidInput(String::from(
+                        "prefix character length exceeds u16::MAX",
+                    ))
+                })?;
+                entry.pieces = Box::from([CliticSubPiece::new(clen, MorphemeRole::Proclitic)
+                    .with_lemma(entry.surface.as_ref())]);
+            } else {
+                validate_sub_pieces(&key, &entry.pieces, "CliticPrefixEntry")?;
+            }
+            grouped_prefixes.entry(key).or_default().push(entry);
+        }
+        let (prefix_trie, prefix_ranges, prefix_entries) = compile_indexed_trie(grouped_prefixes)?;
+
+        // Build stem trie (empty stems are rejected).
+        let mut grouped_stems: BTreeMap<Box<str>, Vec<CliticStemEntry>> = BTreeMap::new();
+        for entry in spec.stems {
+            if entry.surface.is_empty() || entry.lemma.is_empty() {
+                return Err(SpacyError::InvalidInput(String::from(
+                    "CliticStemEntry surface and lemma must be non-empty",
+                )));
+            }
+            let key: Box<str> = fold_arabic_lookup_cow(&entry.surface, folding)
+                .into_owned()
+                .into_boxed_str();
+            grouped_stems.entry(key).or_default().push(entry);
+        }
+        let (stem_trie, stem_ranges, stem_entries) = compile_indexed_trie(grouped_stems)?;
+
+        // Build suffix trie and null-suffix slice.
+        let mut null_suffixes = Vec::new();
+        let mut max_suffix_chars = 0usize;
+        let mut grouped_suffixes: BTreeMap<Box<str>, Vec<CliticSuffixEntry>> = BTreeMap::new();
+        for mut entry in spec.suffixes {
+            let key: Box<str> = fold_arabic_lookup_cow(&entry.surface, folding)
+                .into_owned()
+                .into_boxed_str();
+            let key_chars = key.chars().count();
+            if key.is_empty() {
+                if !entry.pieces.is_empty() {
+                    return Err(SpacyError::InvalidInput(String::from(
+                        "null CliticSuffixEntry ('') must not carry non-empty sub-pieces",
+                    )));
+                }
+                null_suffixes.push(entry);
+                continue;
+            }
+            if entry.pieces.is_empty() {
+                let clen = u16::try_from(key_chars).map_err(|_| {
+                    SpacyError::InvalidInput(String::from(
+                        "suffix character length exceeds u16::MAX",
+                    ))
+                })?;
+                entry.pieces = Box::from([CliticSubPiece::new(clen, MorphemeRole::Enclitic)
+                    .with_lemma(entry.surface.as_ref())]);
+            } else {
+                validate_sub_pieces(&key, &entry.pieces, "CliticSuffixEntry")?;
+            }
+            if key_chars > max_suffix_chars {
+                max_suffix_chars = key_chars;
+            }
+            grouped_suffixes.entry(key).or_default().push(entry);
+        }
+        let (suffix_trie, suffix_ranges, suffix_entries) = compile_indexed_trie(grouped_suffixes)?;
+
+        spec.table_ab.sort_unstable();
+        spec.table_ab.dedup();
+        spec.table_bc.sort_unstable();
+        spec.table_bc.dedup();
+        spec.table_ac.sort_unstable();
+        spec.table_ac.dedup();
+
+        let cat_a_index = build_symbol_index(&spec.cat_a_names)?;
+        let cat_b_index = build_symbol_index(&spec.cat_b_names)?;
+        let cat_c_index = build_symbol_index(&spec.cat_c_names)?;
+
+        // Populate symbolic compatibility maps when symbolic category names are supplied.
+        let mut proc_to_stem: BTreeMap<Box<str>, BTreeSet<Box<str>>> = BTreeMap::new();
+        if !spec.cat_a_names.is_empty() && !spec.cat_b_names.is_empty() {
+            for &(a, b) in &spec.table_ab {
+                if let (Some(an), Some(bn)) = (
+                    spec.cat_a_names.get(usize::from(a)),
+                    spec.cat_b_names.get(usize::from(b)),
+                ) {
+                    proc_to_stem
+                        .entry(an.clone())
+                        .or_default()
+                        .insert(bn.clone());
+                }
+            }
+        }
+        let mut stem_to_enc: BTreeMap<Box<str>, BTreeSet<Box<str>>> = BTreeMap::new();
+        if !spec.cat_b_names.is_empty() && !spec.cat_c_names.is_empty() {
+            for &(b, c) in &spec.table_bc {
+                if let (Some(bn), Some(cn)) = (
+                    spec.cat_b_names.get(usize::from(b)),
+                    spec.cat_c_names.get(usize::from(c)),
+                ) {
+                    stem_to_enc
+                        .entry(bn.clone())
+                        .or_default()
+                        .insert(cn.clone());
+                }
+            }
+        }
+
+        Ok(Self {
+            lang_code: spec.lang_code,
+            proclitic_to_stem_classes: Arc::new(proc_to_stem),
+            stem_to_enclitic_classes: Arc::new(stem_to_enc),
+            cat_a_index: Arc::new(cat_a_index),
+            cat_b_index: Arc::new(cat_b_index),
+            cat_c_index: Arc::new(cat_c_index),
+            prefix_trie,
+            prefix_ranges,
+            prefix_entries,
+            null_prefixes: Arc::from(null_prefixes),
+            stem_trie,
+            stem_ranges,
+            stem_entries,
+            suffix_trie,
+            suffix_ranges,
+            suffix_entries,
+            null_suffixes: Arc::from(null_suffixes),
+            max_suffix_chars,
+            table_ab: Arc::from(spec.table_ab),
+            table_bc: Arc::from(spec.table_bc),
+            table_ac: Arc::from(spec.table_ac),
+            arabic_lookup_folding: folding,
+            split_definite_article: spec.split_definite_article,
+            max_candidates: spec.max_candidates,
+            fst: spec.fst,
+        })
+    }
+
+    /// Loads a [`CliticCompatibilityEngine`] from standard BAMA 6-file streams
+    /// (`dictPrefixes`, `dictStems`, `dictSuffixes`, `tableAB`, `tableBC`, `tableAC`),
+    /// enforcing [`SegmenterLimits`] byte and cumulative entry bounds and decoding Buckwalter
+    /// ASCII transliteration into Arabic Unicode.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::Io`] on stream read errors or [`SpacyError::InvalidInput`] if UTF-8
+    /// validation fails, a row violates BAMA syntax, or [`SegmenterLimits`] caps are exceeded.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_bama_readers<R1, R2, R3, R4, R5, R6>(
+        lang_code: &'static str,
+        dict_prefixes: R1,
+        dict_stems: R2,
+        dict_suffixes: R3,
+        table_ab: R4,
+        table_bc: R5,
+        table_ac: R6,
+        limits: SegmenterLimits,
+    ) -> Result<Self>
+    where
+        R1: Read,
+        R2: Read,
+        R3: Read,
+        R4: Read,
+        R5: Read,
+        R6: Read,
+    {
+        let loader = BoundedResourceLoader::new(limits);
+        let pref_bytes = loader.read_bytes_from_reader(dict_prefixes)?;
+        let stem_bytes = loader.read_bytes_from_reader(dict_stems)?;
+        let suff_bytes = loader.read_bytes_from_reader(dict_suffixes)?;
+        let ab_bytes = loader.read_bytes_from_reader(table_ab)?;
+        let bc_bytes = loader.read_bytes_from_reader(table_bc)?;
+        let ac_bytes = loader.read_bytes_from_reader(table_ac)?;
+
+        let pref_text = decode_utf8_resource(&pref_bytes, "dictPrefixes")?;
+        let stem_text = decode_utf8_resource(&stem_bytes, "dictStems")?;
+        let suff_text = decode_utf8_resource(&suff_bytes, "dictSuffixes")?;
+        let ab_text = decode_utf8_resource(&ab_bytes, "tableAB")?;
+        let bc_text = decode_utf8_resource(&bc_bytes, "tableBC")?;
+        let ac_text = decode_utf8_resource(&ac_bytes, "tableAC")?;
+
+        parse_bama_six_texts(
+            lang_code, pref_text, stem_text, suff_text, ab_text, bc_text, ac_text, &limits,
+        )
+    }
+
+    /// Loads a [`CliticCompatibilityEngine`] from six explicit BAMA file paths under `limits`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::Io`] if opening or reading any file fails, or
+    /// [`SpacyError::InvalidInput`] on format or limit violations.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_bama_files(
+        lang_code: &'static str,
+        dict_prefixes: impl AsRef<Path>,
+        dict_stems: impl AsRef<Path>,
+        dict_suffixes: impl AsRef<Path>,
+        table_ab: impl AsRef<Path>,
+        table_bc: impl AsRef<Path>,
+        table_ac: impl AsRef<Path>,
+        limits: SegmenterLimits,
+    ) -> Result<Self> {
+        let loader = BoundedResourceLoader::new(limits);
+        let pref_bytes = loader.read_file_bytes(dict_prefixes)?;
+        let stem_bytes = loader.read_file_bytes(dict_stems)?;
+        let suff_bytes = loader.read_file_bytes(dict_suffixes)?;
+        let ab_bytes = loader.read_file_bytes(table_ab)?;
+        let bc_bytes = loader.read_file_bytes(table_bc)?;
+        let ac_bytes = loader.read_file_bytes(table_ac)?;
+
+        let pref_text = decode_utf8_resource(&pref_bytes, "dictPrefixes")?;
+        let stem_text = decode_utf8_resource(&stem_bytes, "dictStems")?;
+        let suff_text = decode_utf8_resource(&suff_bytes, "dictSuffixes")?;
+        let ab_text = decode_utf8_resource(&ab_bytes, "tableAB")?;
+        let bc_text = decode_utf8_resource(&bc_bytes, "tableBC")?;
+        let ac_text = decode_utf8_resource(&ac_bytes, "tableAC")?;
+
+        parse_bama_six_texts(
+            lang_code, pref_text, stem_text, suff_text, ab_text, bc_text, ac_text, &limits,
+        )
+    }
+
+    /// Loads a [`CliticCompatibilityEngine`] from a directory containing the standard six BAMA
+    /// filenames (`dictPrefixes`, `dictStems`, `dictSuffixes`, `tableAB`, `tableBC`, `tableAC`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::Io`] if any required file cannot be opened or read, or
+    /// [`SpacyError::InvalidInput`] on format or [`SegmenterLimits`] violations.
+    pub fn from_bama_dir(
+        lang_code: &'static str,
+        dir: impl AsRef<Path>,
+        limits: SegmenterLimits,
+    ) -> Result<Self> {
+        let base = dir.as_ref();
+        Self::from_bama_files(
+            lang_code,
+            base.join("dictPrefixes"),
+            base.join("dictStems"),
+            base.join("dictSuffixes"),
+            base.join("tableAB"),
+            base.join("tableBC"),
+            base.join("tableAC"),
+            limits,
+        )
+    }
+
+    /// Loads a [`CliticCompatibilityEngine`] from a single ALMORGEANA / Camel Morph `.db` stream
+    /// (`###PREFIXES###`, `###STEMS###`, `###SUFFIXES###`, `###TABLE AB###`, `###TABLE BC###`,
+    /// `###TABLE AC###`) bounded by [`SegmenterLimits`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::Io`] on stream read failures or [`SpacyError::InvalidInput`] on
+    /// malformed `.db` rows, missing sections, or [`SegmenterLimits`] violations.
+    pub fn from_almorgeana_db_reader<R: Read>(
+        lang_code: &'static str,
+        reader: R,
+        limits: SegmenterLimits,
+    ) -> Result<Self> {
+        let loader = BoundedResourceLoader::new(limits);
+        let bytes = loader.read_bytes_from_reader(reader)?;
+        let text = decode_utf8_resource(&bytes, "ALMORGEANA .db")?;
+        parse_almorgeana_db_text(lang_code, text, &limits)
+    }
+
+    /// Loads a [`CliticCompatibilityEngine`] from a local ALMORGEANA / Camel Morph `.db` file
+    /// bounded by [`SegmenterLimits`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::Io`] if opening or reading `path` fails, or
+    /// [`SpacyError::InvalidInput`] on malformed `.db` content or [`SegmenterLimits`] violations.
+    pub fn from_almorgeana_db_file(
+        lang_code: &'static str,
+        path: impl AsRef<Path>,
+        limits: SegmenterLimits,
+    ) -> Result<Self> {
+        let loader = BoundedResourceLoader::new(limits);
+        let bytes = loader.read_file_bytes(path)?;
+        let text = decode_utf8_resource(&bytes, "ALMORGEANA .db")?;
+        parse_almorgeana_db_text(lang_code, text, &limits)
+    }
+
+    /// Overrides the maximum compatible candidates evaluated per word (default `64`).
+    #[must_use]
+    pub const fn with_max_candidates(mut self, max_candidates: usize) -> Self {
+        self.max_candidates = max_candidates;
+        self
+    }
+
+    /// Configures whether definite-article pieces detach in `CliticSplit`.
+    #[must_use]
+    pub const fn with_split_definite_article(mut self, split_definite_article: bool) -> Self {
+        self.split_definite_article = split_definite_article;
+        self
+    }
+
+    /// Configures `1 -> 1` Arabic Alef/Yeh/Teh-Marbuta lookup folding at query time.
+    #[must_use]
+    pub const fn with_arabic_lookup_folding(mut self, arabic_lookup_folding: bool) -> Self {
+        self.arabic_lookup_folding = arabic_lookup_folding;
+        self
+    }
+
+    /// Attaches an [`FstRuntime`] instance to this compatibility engine.
+    #[must_use]
+    pub fn with_fst(mut self, fst: FstRuntime) -> Self {
+        self.fst = fst;
+        self
     }
 
     /// Returns the canonical ISO language code of this compatibility engine.
@@ -2138,20 +3104,139 @@ impl CliticCompatibilityEngine {
         self.lang_code
     }
 
-    /// Checks whether `proclitic_class` may attach to `stem_class`.
+    /// Returns the configured per-word compatible candidate evaluation limit.
     #[must_use]
-    pub fn is_proclitic_compatible(&self, proclitic_class: &str, stem_class: &str) -> bool {
-        self.proclitic_to_stem_classes
-            .get(proclitic_class)
-            .is_some_and(|allowed| allowed.contains(stem_class))
+    pub const fn max_candidates(&self) -> usize {
+        self.max_candidates
     }
 
-    /// Checks whether `stem_class` may take `enclitic_class`.
+    /// Returns `true` when definite-article sub-pieces detach in `CliticSplit`.
+    #[must_use]
+    pub const fn split_definite_article(&self) -> bool {
+        self.split_definite_article
+    }
+
+    /// Returns `true` when `1 -> 1` Arabic Alef/Yeh/Teh-Marbuta lookup folding is active.
+    #[must_use]
+    pub const fn arabic_lookup_folding(&self) -> bool {
+        self.arabic_lookup_folding
+    }
+
+    /// Borrows the prefix (`cat_A`) [`SafeDoubleArrayTrie`].
+    #[must_use]
+    pub const fn prefix_trie(&self) -> &SafeDoubleArrayTrie {
+        &self.prefix_trie
+    }
+
+    /// Borrows the stem (`cat_B`) [`SafeDoubleArrayTrie`].
+    #[must_use]
+    pub const fn stem_trie(&self) -> &SafeDoubleArrayTrie {
+        &self.stem_trie
+    }
+
+    /// Borrows the suffix (`cat_C`) [`SafeDoubleArrayTrie`].
+    #[must_use]
+    pub const fn suffix_trie(&self) -> &SafeDoubleArrayTrie {
+        &self.suffix_trie
+    }
+
+    /// Returns the sorted `(cat_A, cat_B)` compatibility pair slice (`TableAB`).
+    #[must_use]
+    pub fn table_ab(&self) -> &[(u16, u16)] {
+        &self.table_ab
+    }
+
+    /// Returns the sorted `(cat_B, cat_C)` compatibility pair slice (`TableBC`).
+    #[must_use]
+    pub fn table_bc(&self) -> &[(u16, u16)] {
+        &self.table_bc
+    }
+
+    /// Returns the sorted `(cat_A, cat_C)` compatibility pair slice (`TableAC`).
+    #[must_use]
+    pub fn table_ac(&self) -> &[(u16, u16)] {
+        &self.table_ac
+    }
+
+    /// Checks whether numeric `(cat_a, cat_b)` belongs to `TableAB`.
+    #[must_use]
+    pub fn is_ab_compatible(&self, cat_a: u16, cat_b: u16) -> bool {
+        self.table_ab.binary_search(&(cat_a, cat_b)).is_ok()
+    }
+
+    /// Checks whether numeric `(cat_b, cat_c)` belongs to `TableBC`.
+    #[must_use]
+    pub fn is_bc_compatible(&self, cat_b: u16, cat_c: u16) -> bool {
+        self.table_bc.binary_search(&(cat_b, cat_c)).is_ok()
+    }
+
+    /// Checks whether numeric `(cat_a, cat_c)` belongs to `TableAC`.
+    #[must_use]
+    pub fn is_ac_compatible(&self, cat_a: u16, cat_c: u16) -> bool {
+        self.table_ac.binary_search(&(cat_a, cat_c)).is_ok()
+    }
+
+    /// Checks simultaneous three-way compatibility:
+    /// `(cat_a, cat_b) in TableAB && (cat_b, cat_c) in TableBC && (cat_a, cat_c) in TableAC`.
+    #[must_use]
+    pub fn is_compatible_triple_ids(&self, cat_a: u16, cat_b: u16, cat_c: u16) -> bool {
+        self.is_ab_compatible(cat_a, cat_b)
+            && self.is_bc_compatible(cat_b, cat_c)
+            && self.is_ac_compatible(cat_a, cat_c)
+    }
+
+    /// Checks whether symbolic `proclitic_class` may attach to `stem_class`.
+    #[must_use]
+    pub fn is_proclitic_compatible(&self, proclitic_class: &str, stem_class: &str) -> bool {
+        if self
+            .proclitic_to_stem_classes
+            .get(proclitic_class)
+            .is_some_and(|allowed| allowed.contains(stem_class))
+        {
+            return true;
+        }
+        if let (Some(&aid), Some(&bid)) = (
+            self.cat_a_index.get(proclitic_class),
+            self.cat_b_index.get(stem_class),
+        ) {
+            return self.is_ab_compatible(aid, bid);
+        }
+        false
+    }
+
+    /// Checks whether symbolic `stem_class` may take `enclitic_class`.
     #[must_use]
     pub fn is_enclitic_compatible(&self, stem_class: &str, enclitic_class: &str) -> bool {
-        self.stem_to_enclitic_classes
+        if self
+            .stem_to_enclitic_classes
             .get(stem_class)
             .is_some_and(|allowed| allowed.contains(enclitic_class))
+        {
+            return true;
+        }
+        if let (Some(&bid), Some(&cid)) = (
+            self.cat_b_index.get(stem_class),
+            self.cat_c_index.get(enclitic_class),
+        ) {
+            return self.is_bc_compatible(bid, cid);
+        }
+        false
+    }
+
+    /// Checks whether symbolic `proclitic_class` and `enclitic_class` co-occur in `TableAC`.
+    #[must_use]
+    pub fn is_proclitic_enclitic_compatible(
+        &self,
+        proclitic_class: &str,
+        enclitic_class: &str,
+    ) -> bool {
+        if let (Some(&aid), Some(&cid)) = (
+            self.cat_a_index.get(proclitic_class),
+            self.cat_c_index.get(enclitic_class),
+        ) {
+            return self.is_ac_compatible(aid, cid);
+        }
+        false
     }
 
     /// Borrows the underlying pure-Rust [`FstRuntime`].
@@ -2159,6 +3244,1161 @@ impl CliticCompatibilityEngine {
     pub const fn fst(&self) -> &FstRuntime {
         &self.fst
     }
+
+    /// Enumerates up to [`Self::max_candidates`] three-way compatible `(prefix, stem, suffix)`
+    /// analyses for `normalized_word`, returning them sorted by deterministic fixed-point `i64`
+    /// priority (direct unsplit stem match -> fewest detached clitics -> longest stem byte length
+    /// -> lexicographic `lemma`).
+    #[must_use]
+    pub fn analyze_candidates(&self, normalized_word: &str) -> Vec<CliticAnalysisCandidate> {
+        if normalized_word.is_empty() || self.max_candidates == 0 {
+            return Vec::new();
+        }
+        if self.stem_trie.is_empty() {
+            return Vec::new();
+        }
+
+        let mut norm_char_bytes: Vec<usize> =
+            normalized_word.char_indices().map(|(off, _)| off).collect();
+        let num_chars = norm_char_bytes.len();
+        norm_char_bytes.push(normalized_word.len());
+
+        let query = fold_arabic_lookup_cow(normalized_word, self.arabic_lookup_folding);
+        let query_str = query.as_ref();
+        let mut query_char_bytes: Vec<usize> =
+            query_str.char_indices().map(|(off, _)| off).collect();
+        query_char_bytes.push(query_str.len());
+        if query_char_bytes.len() != norm_char_bytes.len() {
+            return Vec::new();
+        }
+
+        // Collect valid prefix matches in ascending character-length order (null prefix 0 first).
+        let mut matched_prefixes: Vec<(usize, &[CliticPrefixEntry])> = Vec::new();
+        if !self.null_prefixes.is_empty() {
+            matched_prefixes.push((0, &self.null_prefixes));
+        }
+        for m in self.prefix_trie.prefix_matches(query_str) {
+            if m.end_byte < query_str.len()
+                && let Ok(p_chars) = query_char_bytes.binary_search(&m.end_byte)
+                && let Some(entries) =
+                    slice_from_ranges(&self.prefix_entries, &self.prefix_ranges, m.value)
+            {
+                matched_prefixes.push((p_chars, entries));
+            }
+        }
+        if matched_prefixes.is_empty() {
+            return Vec::new();
+        }
+
+        // Collect valid suffix matches in ascending suffix length (`s_start == num_chars` first).
+        let mut matched_suffixes: Vec<(usize, &[CliticSuffixEntry])> = Vec::new();
+        if !self.null_suffixes.is_empty() {
+            matched_suffixes.push((num_chars, &self.null_suffixes));
+        }
+        if self.max_suffix_chars > 0 && !self.suffix_trie.is_empty() {
+            let earliest = num_chars.saturating_sub(self.max_suffix_chars).max(1);
+            for s_start_chars in (earliest..num_chars).rev() {
+                let s_byte = query_char_bytes[s_start_chars];
+                if let Some(val) = self.suffix_trie.exact_match(&query_str[s_byte..])
+                    && let Some(entries) =
+                        slice_from_ranges(&self.suffix_entries, &self.suffix_ranges, val)
+                {
+                    matched_suffixes.push((s_start_chars, entries));
+                }
+            }
+        }
+        if matched_suffixes.is_empty() {
+            return Vec::new();
+        }
+
+        let mut candidates: Vec<CliticAnalysisCandidate> = Vec::new();
+
+        'outer: for &(p_chars, pref_slice) in &matched_prefixes {
+            let p_qbyte = query_char_bytes[p_chars];
+            for &(s_start_chars, suff_slice) in &matched_suffixes {
+                if p_chars >= s_start_chars {
+                    continue;
+                }
+                let s_qbyte = query_char_bytes[s_start_chars];
+                let Some(stem_val) = self.stem_trie.exact_match(&query_str[p_qbyte..s_qbyte])
+                else {
+                    continue;
+                };
+                let Some(stem_slice) =
+                    slice_from_ranges(&self.stem_entries, &self.stem_ranges, stem_val)
+                else {
+                    continue;
+                };
+
+                let is_direct_stem = p_chars == 0 && s_start_chars == num_chars;
+                let stem_char_len = s_start_chars - p_chars;
+                let suffix_char_len = num_chars - s_start_chars;
+                let stem_byte_len = norm_char_bytes[s_start_chars] - norm_char_bytes[p_chars];
+
+                for pref in pref_slice {
+                    for stem in stem_slice {
+                        if !self.is_ab_compatible(pref.cat_id, stem.cat_id) {
+                            continue;
+                        }
+                        for suff in suff_slice {
+                            if !self.is_bc_compatible(stem.cat_id, suff.cat_id)
+                                || !self.is_ac_compatible(pref.cat_id, suff.cat_id)
+                            {
+                                continue;
+                            }
+
+                            let detached_clitic_count = pref
+                                .pieces
+                                .iter()
+                                .filter(|piece| {
+                                    let role = if piece.is_definite_article
+                                        && self.split_definite_article
+                                    {
+                                        MorphemeRole::Proclitic
+                                    } else {
+                                        piece.role
+                                    };
+                                    role == MorphemeRole::Proclitic
+                                })
+                                .count()
+                                + suff
+                                    .pieces
+                                    .iter()
+                                    .filter(|piece| piece.role == MorphemeRole::Enclitic)
+                                    .count();
+
+                            let priority_score = compute_clitic_priority_score(
+                                is_direct_stem,
+                                detached_clitic_count,
+                                stem_byte_len,
+                            );
+
+                            candidates.push(CliticAnalysisCandidate {
+                                priority_score,
+                                is_direct_stem,
+                                detached_clitic_count,
+                                stem_byte_len,
+                                prefix_char_len: p_chars,
+                                stem_char_len,
+                                suffix_char_len,
+                                cat_triple: (pref.cat_id, stem.cat_id, suff.cat_id),
+                                lemma: stem.lemma.clone(),
+                                upos: stem.upos,
+                                prefix_pieces: pref.pieces.clone(),
+                                suffix_pieces: suff.pieces.clone(),
+                                rule_tag: stem.rule_tag,
+                            });
+
+                            if candidates.len() >= self.max_candidates {
+                                break 'outer;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        candidates.sort_by(compare_clitic_candidates);
+        candidates
+    }
+
+    /// Analyzes the normalized word at `norm_span` inside `view` and reverse-projects its
+    /// highest-ranked compatible decomposition into an [`AnalyzedWord`] over `view.original()`.
+    ///
+    /// Returns `Ok(None)` when no three-way compatible `(prefix, stem, suffix)` candidate matches.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if `norm_span` is empty, misaligned with UTF-8
+    /// boundaries, or fails [`NormalizedView::project_to_original`].
+    pub fn analyze_word_in_view(
+        &self,
+        view: &NormalizedView<'_>,
+        norm_span: Range<usize>,
+    ) -> Result<Option<AnalyzedWord>> {
+        let norm_text = view.as_str();
+        validate_non_empty_utf8_range(norm_text, &norm_span, "clitic norm_span")?;
+        let norm_word = &norm_text[norm_span.clone()];
+
+        let Some(best) = self.analyze_candidates(norm_word).into_iter().next() else {
+            return Ok(None);
+        };
+
+        let orig_word_span = view.project_to_original(norm_span.clone())?;
+        let mut word =
+            AnalyzedWord::new(orig_word_span, best.rule_tag).with_lemma(best.lemma.clone());
+        if let Some(upos) = best.upos {
+            word = word.with_upos(upos);
+        }
+        if view.is_modified() {
+            word = word.with_norm_form(norm_word);
+        }
+
+        let has_def = best.prefix_pieces.iter().any(|p| p.is_definite_article);
+        if has_def && !self.split_definite_article {
+            word = word.with_feat("Definite", "Def");
+        }
+
+        let mut word_char_offsets: Vec<usize> = norm_word
+            .char_indices()
+            .map(|(off, _)| norm_span.start + off)
+            .collect();
+        word_char_offsets.push(norm_span.end);
+
+        let mut morphs: Vec<AnalyzedMorpheme> =
+            Vec::with_capacity(best.prefix_pieces.len() + 1 + best.suffix_pieces.len());
+        let mut char_cursor = 0usize;
+
+        for piece in best.prefix_pieces.iter() {
+            let next_cursor = char_cursor + usize::from(piece.char_len);
+            let piece_norm_range = word_char_offsets[char_cursor]..word_char_offsets[next_cursor];
+            let piece_orig_range = view.project_to_original(piece_norm_range.clone())?;
+            char_cursor = next_cursor;
+
+            let role = if piece.is_definite_article && self.split_definite_article {
+                MorphemeRole::Proclitic
+            } else {
+                piece.role
+            };
+            let mut m = AnalyzedMorpheme::new(role, piece_orig_range, best.rule_tag);
+            if let Some(ref lem) = piece.lemma {
+                m = m.with_lemma(lem.clone());
+            }
+            if let Some(ref nf) = piece.norm_form {
+                m = m.with_norm_form(nf.clone());
+            } else if view.is_modified() {
+                m = m.with_norm_form(&norm_text[piece_norm_range]);
+            }
+            if piece.is_definite_article {
+                m = m.with_feat("Definite", "Def");
+            }
+            morphs.push(m);
+        }
+
+        let stem_end_cursor = char_cursor + best.stem_char_len;
+        let stem_norm_range = word_char_offsets[char_cursor]..word_char_offsets[stem_end_cursor];
+        let stem_orig_range = view.project_to_original(stem_norm_range.clone())?;
+        char_cursor = stem_end_cursor;
+
+        let mut stem_morph =
+            AnalyzedMorpheme::new(MorphemeRole::Stem, stem_orig_range, best.rule_tag)
+                .with_lemma(best.lemma.clone());
+        if let Some(upos) = best.upos {
+            stem_morph = stem_morph.with_upos(upos);
+        }
+        if view.is_modified() {
+            stem_morph = stem_morph.with_norm_form(&norm_text[stem_norm_range]);
+        }
+        morphs.push(stem_morph);
+
+        for piece in best.suffix_pieces.iter() {
+            let next_cursor = char_cursor + usize::from(piece.char_len);
+            let piece_norm_range = word_char_offsets[char_cursor]..word_char_offsets[next_cursor];
+            let piece_orig_range = view.project_to_original(piece_norm_range.clone())?;
+            char_cursor = next_cursor;
+
+            let mut m = AnalyzedMorpheme::new(piece.role, piece_orig_range, best.rule_tag);
+            if let Some(ref lem) = piece.lemma {
+                m = m.with_lemma(lem.clone());
+            }
+            if let Some(ref nf) = piece.norm_form {
+                m = m.with_norm_form(nf.clone());
+            } else if view.is_modified() {
+                m = m.with_norm_form(&norm_text[piece_norm_range]);
+            }
+            morphs.push(m);
+        }
+
+        // Guard against single-codepoint presentation-form ligatures (`ﻻ -> لا`) where a morpheme
+        // boundary falls inside an indivisible original character.
+        let strictly_partitioned = {
+            let mut prev_end = word.orig_span.start;
+            let mut ok = true;
+            for m in &morphs {
+                if m.orig_span.start != prev_end || m.orig_span.is_empty() {
+                    ok = false;
+                    break;
+                }
+                prev_end = m.orig_span.end;
+            }
+            ok && prev_end == word.orig_span.end
+        };
+
+        if strictly_partitioned {
+            word = word.with_morphemes(morphs);
+        }
+        Ok(Some(word))
+    }
+
+    /// Convenience wrapper analyzing `text[word_span]` over an identity [`NormalizedView`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if `word_span` is empty or misaligned with UTF-8 boundaries.
+    pub fn analyze_word(
+        &self,
+        text: &str,
+        word_span: Range<usize>,
+    ) -> Result<Option<AnalyzedWord>> {
+        let view = NormalizedView::identity(text);
+        self.analyze_word_in_view(&view, word_span)
+    }
+}
+
+fn validate_sub_pieces(key: &str, pieces: &[CliticSubPiece], label: &str) -> Result<()> {
+    let expected_chars = key.chars().count();
+    let mut sum_chars = 0usize;
+    for (idx, p) in pieces.iter().enumerate() {
+        if p.char_len == 0 {
+            return Err(SpacyError::InvalidInput(format!(
+                "{label} ('{key}') sub-piece[{idx}] must have char_len >= 1"
+            )));
+        }
+        sum_chars += usize::from(p.char_len);
+    }
+    if sum_chars != expected_chars {
+        return Err(SpacyError::InvalidInput(format!(
+            "{label} ('{key}') sub-pieces sum to {sum_chars} chars, expected {expected_chars}"
+        )));
+    }
+    Ok(())
+}
+
+type CompiledIndexedTrie<T> = (SafeDoubleArrayTrie, Arc<[(u32, u32)]>, Arc<[T]>);
+
+fn compile_indexed_trie<T>(grouped: BTreeMap<Box<str>, Vec<T>>) -> Result<CompiledIndexedTrie<T>> {
+    if grouped.is_empty() {
+        return Ok((SafeDoubleArrayTrie::empty(), Arc::from([]), Arc::from([])));
+    }
+    let mut flat_entries: Vec<T> = Vec::new();
+    let mut ranges: Vec<(u32, u32)> = Vec::with_capacity(grouped.len());
+    let mut keys: Vec<Box<str>> = Vec::with_capacity(grouped.len());
+
+    for (key, bucket) in grouped {
+        let start = u32::try_from(flat_entries.len()).map_err(|_| {
+            SpacyError::InvalidInput(String::from("clitic lexicon entry offset exceeds u32::MAX"))
+        })?;
+        flat_entries.extend(bucket);
+        let end = u32::try_from(flat_entries.len()).map_err(|_| {
+            SpacyError::InvalidInput(String::from("clitic lexicon entry end exceeds u32::MAX"))
+        })?;
+        ranges.push((start, end));
+        keys.push(key);
+    }
+
+    let mut trie_pairs: Vec<(&str, u32)> = Vec::with_capacity(keys.len());
+    for (idx, key) in keys.iter().enumerate() {
+        let range_id = u32::try_from(idx).map_err(|_| {
+            SpacyError::InvalidInput(String::from("clitic trie key index exceeds u32::MAX"))
+        })?;
+        trie_pairs.push((key.as_ref(), range_id));
+    }
+
+    let trie = SafeDoubleArrayTrie::from_sorted_entries(&trie_pairs)?;
+    Ok((trie, Arc::from(ranges), Arc::from(flat_entries)))
+}
+
+fn slice_from_ranges<'a, T>(
+    entries: &'a [T],
+    ranges: &[(u32, u32)],
+    range_idx: u32,
+) -> Option<&'a [T]> {
+    let &(start, end) = ranges.get(usize::try_from(range_idx).ok()?)?;
+    entries.get(usize::try_from(start).ok()?..usize::try_from(end).ok()?)
+}
+
+fn build_symbol_index(names: &[Box<str>]) -> Result<BTreeMap<Box<str>, u16>> {
+    let mut out = BTreeMap::new();
+    for (idx, name) in names.iter().enumerate() {
+        let id = u16::try_from(idx).map_err(|_| {
+            SpacyError::InvalidInput(String::from("clitic category table exceeds u16::MAX"))
+        })?;
+        out.insert(name.clone(), id);
+    }
+    Ok(out)
+}
+
+fn decode_utf8_resource<'a>(bytes: &'a [u8], label: &str) -> Result<&'a str> {
+    std::str::from_utf8(bytes)
+        .map_err(|e| SpacyError::InvalidInput(format!("{label} is not valid UTF-8: {e}")))
+}
+
+#[derive(Default)]
+struct CategoryInterner {
+    map: BTreeMap<Box<str>, u16>,
+    names: Vec<Box<str>>,
+}
+
+impl CategoryInterner {
+    fn intern(&mut self, name: &str) -> Result<u16> {
+        if let Some(&id) = self.map.get(name) {
+            return Ok(id);
+        }
+        let id = u16::try_from(self.names.len()).map_err(|_| {
+            SpacyError::InvalidInput(format!(
+                "clitic category count exceeds u16::MAX while interning '{name}'"
+            ))
+        })?;
+        let boxed: Box<str> = name.into();
+        self.names.push(boxed.clone());
+        self.map.insert(boxed, id);
+        Ok(id)
+    }
+
+    fn lookup(&self, name: &str) -> Option<u16> {
+        self.map.get(name).copied()
+    }
+}
+
+fn extract_bama_pos_payload(col3: &str) -> Option<&str> {
+    if let Some(start) = col3.find("<pos>") {
+        let rest = &col3[(start + 5)..];
+        let end = rest.find("</pos>").unwrap_or(rest.len());
+        let trimmed = rest[..end].trim().trim_matches('+');
+        if !trimmed.is_empty() {
+            return Some(trimmed);
+        }
+    }
+    for tok in col3.split_whitespace() {
+        let trimmed = tok.trim_matches('+');
+        if trimmed.contains('/') && !trimmed.starts_with("gloss:") {
+            return Some(trimmed);
+        }
+    }
+    None
+}
+
+fn map_coarse_pos_tag(raw_tag: &str) -> Option<Pos> {
+    let upper = raw_tag.to_ascii_uppercase();
+    if upper == "NOUN_PROP" || upper.contains("NOUN_PROP") {
+        Some(Pos::Propn)
+    } else if upper == "NOUN_NUM" || upper == "ADJ_NUM" || upper == "DIGIT" {
+        Some(Pos::Num)
+    } else if upper.starts_with("NOUN") {
+        Some(Pos::Noun)
+    } else if upper == "VERB"
+        || upper == "PV"
+        || upper == "IV"
+        || upper == "CV"
+        || upper.starts_with("PV_")
+        || upper.starts_with("IV_")
+    {
+        Some(Pos::Verb)
+    } else if upper.starts_with("ADJ") {
+        Some(Pos::Adj)
+    } else if upper.starts_with("ADV") {
+        Some(Pos::Adv)
+    } else if upper == "PREP" {
+        Some(Pos::Adp)
+    } else if upper.starts_with("PRON") {
+        Some(Pos::Pron)
+    } else if upper == "SUB_CONJ" || upper == "CONJ_SUB" {
+        Some(Pos::Sconj)
+    } else if upper == "CONJ" {
+        Some(Pos::Cconj)
+    } else if upper.starts_with("INTERJ") {
+        Some(Pos::Intj)
+    } else if upper.starts_with("PART") || upper == "DET" {
+        Some(Pos::Part)
+    } else if upper == "PUNC" {
+        Some(Pos::Punct)
+    } else {
+        None
+    }
+}
+
+fn is_verbal_subject_prefix_tag(tag: &str) -> bool {
+    let upper = tag.to_ascii_uppercase();
+    (upper.starts_with("IV") || upper.starts_with("CV") || upper.starts_with("PV"))
+        && !upper.contains("SUFF")
+        && !upper.contains("PART")
+}
+
+fn is_enclitic_pronoun_tag(tag: &str) -> bool {
+    let upper = tag.to_ascii_uppercase();
+    upper.contains("POSS_PRON")
+        || upper.contains("SUFF_DO")
+        || upper.contains("XVSUFF_DO")
+        || upper.contains("IVSUFF_DO")
+        || upper.contains("PVSUFF_DO")
+        || upper.contains("CVSUFF_DO")
+        || upper.ends_with("_PRON")
+        || upper.contains("PRON_")
+}
+
+fn decompose_prefix_from_bw(
+    surface: &str,
+    bw_payload: Option<&str>,
+    force_al_det: bool,
+) -> Vec<CliticSubPiece> {
+    if surface.is_empty() {
+        return Vec::new();
+    }
+    let surf_chars: Vec<char> = surface.chars().collect();
+    let total_chars = surf_chars.len();
+
+    if let Some(bw) = bw_payload
+        && !bw.is_empty()
+    {
+        let mut parsed_parts: Vec<(String, &str)> = Vec::new();
+        for seg in bw.split('+') {
+            if seg.is_empty() {
+                continue;
+            }
+            if let Some((form_raw, tag_raw)) = seg.split_once('/') {
+                if form_raw == "(null)" || tag_raw == "STEM" {
+                    continue;
+                }
+                let unvoc = decode_maybe_buckwalter_unvocalized(form_raw);
+                if !unvoc.is_empty() {
+                    parsed_parts.push((unvoc, tag_raw));
+                }
+            }
+        }
+
+        if !parsed_parts.is_empty() {
+            // Handle Arabic `ل + ال -> لل` (`li/PREP + Al/DET` where `Al` elides to 1-char `ل`).
+            let mut lengths: Vec<usize> = parsed_parts
+                .iter()
+                .map(|(s, _)| s.chars().count())
+                .collect();
+            let sum_len: usize = lengths.iter().sum();
+            if sum_len == total_chars + 1 {
+                for idx in 0..parsed_parts.len() {
+                    if parsed_parts[idx].1.eq_ignore_ascii_case("DET") && lengths[idx] == 2 {
+                        lengths[idx] = 1;
+                        break;
+                    }
+                }
+            }
+
+            if lengths.iter().sum::<usize>() == total_chars {
+                let mut pieces = Vec::with_capacity(parsed_parts.len());
+                let mut cursor = 0usize;
+                for ((_, tag), plen) in parsed_parts.into_iter().zip(lengths) {
+                    if plen == 0 {
+                        continue;
+                    }
+                    let slice_str: String = surf_chars[cursor..(cursor + plen)].iter().collect();
+                    cursor += plen;
+                    let clen = u16::try_from(plen).unwrap_or(u16::MAX);
+                    let is_det = tag.eq_ignore_ascii_case("DET");
+                    if is_det {
+                        let mut p = CliticSubPiece::new(clen, MorphemeRole::Prefix)
+                            .with_lemma("ال")
+                            .with_definite_article(true);
+                        if slice_str == "ل" {
+                            p = p.with_norm_form("ال");
+                        }
+                        pieces.push(p);
+                    } else if is_verbal_subject_prefix_tag(tag) {
+                        pieces.push(CliticSubPiece::new(clen, MorphemeRole::Prefix));
+                    } else {
+                        pieces.push(
+                            CliticSubPiece::new(clen, MorphemeRole::Proclitic)
+                                .with_lemma(slice_str),
+                        );
+                    }
+                }
+                if !pieces.is_empty() {
+                    return pieces;
+                }
+            }
+        }
+    }
+
+    let clen = u16::try_from(total_chars).unwrap_or(u16::MAX);
+    if force_al_det || surface == "ال" {
+        if surface == "لل" {
+            return vec![
+                CliticSubPiece::new(1, MorphemeRole::Proclitic).with_lemma("ل"),
+                CliticSubPiece::new(1, MorphemeRole::Prefix)
+                    .with_lemma("ال")
+                    .with_norm_form("ال")
+                    .with_definite_article(true),
+            ];
+        }
+        if total_chars > 2 && surface.ends_with("ال") {
+            let lead_len = u16::try_from(total_chars - 2).unwrap_or(1);
+            let lead_str: String = surf_chars[..(total_chars - 2)].iter().collect();
+            return vec![
+                CliticSubPiece::new(lead_len, MorphemeRole::Proclitic).with_lemma(lead_str),
+                CliticSubPiece::new(2, MorphemeRole::Prefix)
+                    .with_lemma("ال")
+                    .with_definite_article(true),
+            ];
+        }
+        return vec![
+            CliticSubPiece::new(clen, MorphemeRole::Prefix)
+                .with_lemma("ال")
+                .with_definite_article(true),
+        ];
+    }
+
+    vec![CliticSubPiece::new(clen, MorphemeRole::Proclitic).with_lemma(surface)]
+}
+
+fn decompose_suffix_from_bw(surface: &str, bw_payload: Option<&str>) -> Vec<CliticSubPiece> {
+    if surface.is_empty() {
+        return Vec::new();
+    }
+    let surf_chars: Vec<char> = surface.chars().collect();
+    let total_chars = surf_chars.len();
+
+    if let Some(bw) = bw_payload
+        && !bw.is_empty()
+    {
+        let mut enclitic_char_lens: Vec<usize> = Vec::new();
+        let mut saw_any_tag = false;
+        for seg in bw.split('+') {
+            if seg.is_empty() {
+                continue;
+            }
+            if let Some((form_raw, tag_raw)) = seg.split_once('/') {
+                saw_any_tag = true;
+                if form_raw == "(null)" || tag_raw == "STEM" {
+                    continue;
+                }
+                let unvoc = decode_maybe_buckwalter_unvocalized(form_raw);
+                if !unvoc.is_empty() && is_enclitic_pronoun_tag(tag_raw) {
+                    enclitic_char_lens.push(unvoc.chars().count());
+                }
+            }
+        }
+
+        let enc_total: usize = enclitic_char_lens.iter().sum();
+        if saw_any_tag && enc_total <= total_chars {
+            let bound_len = total_chars - enc_total;
+            let mut pieces = Vec::new();
+            let mut cursor = 0usize;
+            if bound_len > 0 {
+                let clen = u16::try_from(bound_len).unwrap_or(u16::MAX);
+                pieces.push(CliticSubPiece::new(clen, MorphemeRole::Suffix));
+                cursor += bound_len;
+            }
+            for elen in enclitic_char_lens {
+                if elen == 0 {
+                    continue;
+                }
+                let slice_str: String = surf_chars[cursor..(cursor + elen)].iter().collect();
+                cursor += elen;
+                let clen = u16::try_from(elen).unwrap_or(u16::MAX);
+                pieces
+                    .push(CliticSubPiece::new(clen, MorphemeRole::Enclitic).with_lemma(slice_str));
+            }
+            if !pieces.is_empty() {
+                return pieces;
+            }
+        }
+    }
+
+    let clen = u16::try_from(total_chars).unwrap_or(u16::MAX);
+    vec![CliticSubPiece::new(clen, MorphemeRole::Enclitic).with_lemma(surface)]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn parse_bama_six_texts(
+    lang_code: &'static str,
+    pref_text: &str,
+    stem_text: &str,
+    suff_text: &str,
+    ab_text: &str,
+    bc_text: &str,
+    ac_text: &str,
+    limits: &SegmenterLimits,
+) -> Result<CliticCompatibilityEngine> {
+    let mut cat_a = CategoryInterner::default();
+    let mut cat_b = CategoryInterner::default();
+    let mut cat_c = CategoryInterner::default();
+    let mut entry_counter = 0usize;
+
+    let mut prefixes = Vec::new();
+    for (line_idx, raw_line) in pref_text.lines().enumerate() {
+        let line = raw_line.trim_end_matches('\r');
+        if line.trim().is_empty()
+            || line.trim_start().starts_with(';')
+            || line.trim_start().starts_with('#')
+        {
+            continue;
+        }
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() < 3 {
+            return Err(SpacyError::InvalidInput(format!(
+                "BAMA dictPrefixes line {} expected at least 3 tab-separated columns",
+                line_idx + 1
+            )));
+        }
+        entry_counter += 1;
+        limits.validate_entry_count(entry_counter)?;
+
+        let surf = decode_maybe_buckwalter_unvocalized(cols[0].trim());
+        let cat_name = cols[2].trim();
+        if cat_name.is_empty() {
+            return Err(SpacyError::InvalidInput(format!(
+                "BAMA dictPrefixes line {} has empty category",
+                line_idx + 1
+            )));
+        }
+        let cid = cat_a.intern(cat_name)?;
+        let col3 = cols.get(3).copied().unwrap_or("");
+        let bw_payload = extract_bama_pos_payload(col3);
+        let pieces = decompose_prefix_from_bw(&surf, bw_payload, false);
+        prefixes.push(CliticPrefixEntry::new(surf, cid, "BAMA_PREFIX").with_pieces(pieces));
+    }
+
+    let mut stems = Vec::new();
+    let mut current_header_lemma: Option<String> = None;
+    for (line_idx, raw_line) in stem_text.lines().enumerate() {
+        let line = raw_line.trim_end_matches('\r');
+        let trimmed_start = line.trim_start();
+        if trimmed_start.is_empty() || trimmed_start.starts_with('#') {
+            continue;
+        }
+        if let Some(after_semi) = trimmed_start.strip_prefix(";;") {
+            let candidate = after_semi.trim();
+            if !candidate.is_empty() && !candidate.starts_with('-') {
+                let first_tok = candidate.split_whitespace().next().unwrap_or("");
+                let cleaned = clean_semitic_lemma(first_tok);
+                if !cleaned.is_empty() {
+                    current_header_lemma = Some(cleaned);
+                }
+            }
+            continue;
+        }
+        if trimmed_start.starts_with(';') {
+            continue;
+        }
+
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() < 3 {
+            return Err(SpacyError::InvalidInput(format!(
+                "BAMA dictStems line {} expected at least 3 tab-separated columns",
+                line_idx + 1
+            )));
+        }
+        entry_counter += 1;
+        limits.validate_entry_count(entry_counter)?;
+
+        let surf = decode_maybe_buckwalter_unvocalized(cols[0].trim());
+        if surf.is_empty() {
+            continue;
+        }
+        let cat_name = cols[2].trim();
+        if cat_name.is_empty() {
+            return Err(SpacyError::InvalidInput(format!(
+                "BAMA dictStems line {} has empty category",
+                line_idx + 1
+            )));
+        }
+        let cid = cat_b.intern(cat_name)?;
+        let col3 = cols.get(3).copied().unwrap_or("");
+        let inline_lex = col3
+            .split_whitespace()
+            .find_map(|tok| tok.strip_prefix("lex:"))
+            .map(clean_semitic_lemma)
+            .filter(|s| !s.is_empty());
+        let lemma = inline_lex
+            .or_else(|| current_header_lemma.clone())
+            .unwrap_or_else(|| {
+                let voc = clean_semitic_lemma(cols[1].trim());
+                if voc.is_empty() { surf.clone() } else { voc }
+            });
+        let upos = extract_bama_pos_payload(col3)
+            .and_then(|bw| bw.rsplit_once('/').map(|(_, t)| t))
+            .and_then(map_coarse_pos_tag);
+
+        let mut entry = CliticStemEntry::new(surf, cid, lemma, "BAMA_STEM");
+        if let Some(pos) = upos {
+            entry = entry.with_upos(pos);
+        }
+        stems.push(entry);
+    }
+
+    let mut suffixes = Vec::new();
+    for (line_idx, raw_line) in suff_text.lines().enumerate() {
+        let line = raw_line.trim_end_matches('\r');
+        if line.trim().is_empty()
+            || line.trim_start().starts_with(';')
+            || line.trim_start().starts_with('#')
+        {
+            continue;
+        }
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() < 3 {
+            return Err(SpacyError::InvalidInput(format!(
+                "BAMA dictSuffixes line {} expected at least 3 tab-separated columns",
+                line_idx + 1
+            )));
+        }
+        entry_counter += 1;
+        limits.validate_entry_count(entry_counter)?;
+
+        let surf = decode_maybe_buckwalter_unvocalized(cols[0].trim());
+        let cat_name = cols[2].trim();
+        if cat_name.is_empty() {
+            return Err(SpacyError::InvalidInput(format!(
+                "BAMA dictSuffixes line {} has empty category",
+                line_idx + 1
+            )));
+        }
+        let cid = cat_c.intern(cat_name)?;
+        let col3 = cols.get(3).copied().unwrap_or("");
+        let bw_payload = extract_bama_pos_payload(col3);
+        let pieces = decompose_suffix_from_bw(&surf, bw_payload);
+        suffixes.push(CliticSuffixEntry::new(surf, cid, "BAMA_SUFFIX").with_pieces(pieces));
+    }
+
+    let table_ab = parse_compatibility_pair_lines(
+        ab_text,
+        &cat_a,
+        &cat_b,
+        "tableAB",
+        &mut entry_counter,
+        limits,
+    )?;
+    let table_bc = parse_compatibility_pair_lines(
+        bc_text,
+        &cat_b,
+        &cat_c,
+        "tableBC",
+        &mut entry_counter,
+        limits,
+    )?;
+    let table_ac = parse_compatibility_pair_lines(
+        ac_text,
+        &cat_a,
+        &cat_c,
+        "tableAC",
+        &mut entry_counter,
+        limits,
+    )?;
+
+    let mut spec = CliticEngineSpec::new(lang_code);
+    spec.cat_a_names = cat_a.names;
+    spec.cat_b_names = cat_b.names;
+    spec.cat_c_names = cat_c.names;
+    spec.prefixes = prefixes;
+    spec.stems = stems;
+    spec.suffixes = suffixes;
+    spec.table_ab = table_ab;
+    spec.table_bc = table_bc;
+    spec.table_ac = table_ac;
+    CliticCompatibilityEngine::from_spec(spec)
+}
+
+fn parse_compatibility_pair_lines(
+    text: &str,
+    left_cats: &CategoryInterner,
+    right_cats: &CategoryInterner,
+    label: &str,
+    entry_counter: &mut usize,
+    limits: &SegmenterLimits,
+) -> Result<Vec<(u16, u16)>> {
+    let mut pairs = Vec::new();
+    for (line_idx, raw_line) in text.lines().enumerate() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let (Some(left), Some(right), None) = (parts.next(), parts.next(), parts.next()) else {
+            return Err(SpacyError::InvalidInput(format!(
+                "{label} line {} expected exactly 2 category columns, found '{trimmed}'",
+                line_idx + 1
+            )));
+        };
+        *entry_counter += 1;
+        limits.validate_entry_count(*entry_counter)?;
+        if let (Some(lid), Some(rid)) = (left_cats.lookup(left), right_cats.lookup(right)) {
+            pairs.push((lid, rid));
+        }
+    }
+    Ok(pairs)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AlmorgeanaSection {
+    Header,
+    Prefixes,
+    Stems,
+    Suffixes,
+    TableAb,
+    TableBc,
+    TableAc,
+}
+
+fn parse_micro_logprob(raw: &str) -> i64 {
+    let s = raw.trim();
+    if s.is_empty() {
+        return -99_000_000;
+    }
+    let (neg, rest) = if let Some(stripped) = s.strip_prefix('-') {
+        (true, stripped)
+    } else if let Some(stripped) = s.strip_prefix('+') {
+        (false, stripped)
+    } else {
+        (false, s)
+    };
+
+    let (int_part_str, frac_part_str) = match rest.split_once('.') {
+        Some((ip, fp)) => (ip, fp),
+        None => (rest, ""),
+    };
+    let Ok(int_val) = int_part_str.parse::<i64>() else {
+        return -99_000_000;
+    };
+    let mut frac_val = 0_i64;
+    let mut scale = 100_000_i64;
+    for b in frac_part_str.bytes().take(6) {
+        if !b.is_ascii_digit() {
+            return -99_000_000;
+        }
+        frac_val += i64::from(b - b'0') * scale;
+        scale /= 10;
+    }
+    let combined = int_val.saturating_mul(1_000_000).saturating_add(frac_val);
+    if neg { -combined } else { combined }
+}
+
+type StemDedupKey = (Box<str>, u16);
+type StemDedupVal = (i64, Box<str>, Option<Pos>);
+
+fn parse_almorgeana_db_text(
+    lang_code: &'static str,
+    text: &str,
+    limits: &SegmenterLimits,
+) -> Result<CliticCompatibilityEngine> {
+    let mut section = AlmorgeanaSection::Header;
+    let mut saw_any_db_section = false;
+    let mut cat_a = CategoryInterner::default();
+    let mut cat_b = CategoryInterner::default();
+    let mut cat_c = CategoryInterner::default();
+    let mut entry_counter = 0usize;
+
+    let mut prefixes: Vec<CliticPrefixEntry> = Vec::new();
+    let mut suffixes: Vec<CliticSuffixEntry> = Vec::new();
+    // Deduplicate stems per (surface, cat_id) keeping highest integer micro-logprob then lexicographic lemma.
+    let mut stem_best: BTreeMap<StemDedupKey, StemDedupVal> = BTreeMap::new();
+    let mut raw_ab: Vec<(Box<str>, Box<str>)> = Vec::new();
+    let mut raw_bc: Vec<(Box<str>, Box<str>)> = Vec::new();
+    let mut raw_ac: Vec<(Box<str>, Box<str>)> = Vec::new();
+
+    for (line_idx, raw_line) in text.lines().enumerate() {
+        let line = raw_line.trim_end_matches('\r');
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("###") && trimmed.ends_with("###") {
+            section = match trimmed {
+                "###PREFIXES###" => {
+                    saw_any_db_section = true;
+                    AlmorgeanaSection::Prefixes
+                }
+                "###STEMS###" => {
+                    saw_any_db_section = true;
+                    AlmorgeanaSection::Stems
+                }
+                "###SUFFIXES###" => {
+                    saw_any_db_section = true;
+                    AlmorgeanaSection::Suffixes
+                }
+                "###TABLE AB###" => {
+                    saw_any_db_section = true;
+                    AlmorgeanaSection::TableAb
+                }
+                "###TABLE BC###" => {
+                    saw_any_db_section = true;
+                    AlmorgeanaSection::TableBc
+                }
+                "###TABLE AC###" => {
+                    saw_any_db_section = true;
+                    AlmorgeanaSection::TableAc
+                }
+                _ => AlmorgeanaSection::Header,
+            };
+            continue;
+        }
+        if trimmed.starts_with('#') || trimmed.starts_with(';') {
+            continue;
+        }
+
+        match section {
+            AlmorgeanaSection::Header => {}
+            AlmorgeanaSection::Prefixes => {
+                let cols: Vec<&str> = line.split('\t').collect();
+                if cols.len() != 3 {
+                    return Err(SpacyError::InvalidInput(format!(
+                        "ALMORGEANA ###PREFIXES### line {} expected 3 tab-separated columns",
+                        line_idx + 1
+                    )));
+                }
+                entry_counter += 1;
+                limits.validate_entry_count(entry_counter)?;
+
+                let raw_surf = cols[0].trim();
+                // Skip multi-word Tatweel (`ـ`) negative prefix entries (`ماـنا`) in Camel Morph DBs.
+                if raw_surf.contains('\u{0640}') {
+                    continue;
+                }
+                let fstr = cols[2];
+                if fstr.contains("source:backoff") {
+                    continue;
+                }
+                let surf = decode_maybe_buckwalter_unvocalized(raw_surf);
+                let cid = cat_a.intern(cols[1].trim())?;
+                let bw_val = extract_db_feat(fstr, "bw");
+                let has_al = extract_db_feat(fstr, "prc0") == Some("Al_det");
+                let pieces = decompose_prefix_from_bw(&surf, bw_val, has_al);
+                prefixes.push(CliticPrefixEntry::new(surf, cid, "DB_PREFIX").with_pieces(pieces));
+            }
+            AlmorgeanaSection::Stems => {
+                let cols: Vec<&str> = line.split('\t').collect();
+                if cols.len() != 3 {
+                    return Err(SpacyError::InvalidInput(format!(
+                        "ALMORGEANA ###STEMS### line {} expected 3 tab-separated columns",
+                        line_idx + 1
+                    )));
+                }
+                entry_counter += 1;
+                limits.validate_entry_count(entry_counter)?;
+
+                let raw_surf = cols[0].trim();
+                let fstr = cols[2];
+                if raw_surf.is_empty()
+                    || raw_surf == "NOAN"
+                    || raw_surf.contains('\u{0640}')
+                    || fstr.contains("source:backoff")
+                {
+                    continue;
+                }
+                let surf = decode_maybe_buckwalter_unvocalized(raw_surf);
+                if surf.is_empty() {
+                    continue;
+                }
+                let cid = cat_b.intern(cols[1].trim())?;
+                let lex_raw = extract_db_feat(fstr, "lex").unwrap_or(raw_surf);
+                let lemma_str = clean_semitic_lemma(lex_raw);
+                let lemma: Box<str> = if lemma_str.is_empty() {
+                    surf.clone().into_boxed_str()
+                } else {
+                    lemma_str.into_boxed_str()
+                };
+                let upos = extract_db_feat(fstr, "pos").and_then(map_coarse_pos_tag);
+                let lp =
+                    extract_db_feat(fstr, "lex_logprob").map_or(-99_000_000, parse_micro_logprob);
+
+                let key = (surf.into_boxed_str(), cid);
+                match stem_best.get_mut(&key) {
+                    None => {
+                        stem_best.insert(key, (lp, lemma, upos));
+                    }
+                    Some(existing) => {
+                        if lp > existing.0 || (lp == existing.0 && lemma < existing.1) {
+                            *existing = (lp, lemma, upos);
+                        }
+                    }
+                }
+            }
+            AlmorgeanaSection::Suffixes => {
+                let cols: Vec<&str> = line.split('\t').collect();
+                if cols.len() != 3 {
+                    return Err(SpacyError::InvalidInput(format!(
+                        "ALMORGEANA ###SUFFIXES### line {} expected 3 tab-separated columns",
+                        line_idx + 1
+                    )));
+                }
+                entry_counter += 1;
+                limits.validate_entry_count(entry_counter)?;
+
+                let raw_surf = cols[0].trim();
+                if raw_surf.contains('\u{0640}') {
+                    continue;
+                }
+                let fstr = cols[2];
+                if fstr.contains("source:backoff") {
+                    continue;
+                }
+                let surf = decode_maybe_buckwalter_unvocalized(raw_surf);
+                let cid = cat_c.intern(cols[1].trim())?;
+                let bw_val = extract_db_feat(fstr, "bw");
+                let pieces = decompose_suffix_from_bw(&surf, bw_val);
+                suffixes.push(CliticSuffixEntry::new(surf, cid, "DB_SUFFIX").with_pieces(pieces));
+            }
+            AlmorgeanaSection::TableAb
+            | AlmorgeanaSection::TableBc
+            | AlmorgeanaSection::TableAc => {
+                let mut parts = trimmed.split_whitespace();
+                let (Some(left), Some(right), None) = (parts.next(), parts.next(), parts.next())
+                else {
+                    return Err(SpacyError::InvalidInput(format!(
+                        "ALMORGEANA compatibility table line {} expected 2 columns, found '{trimmed}'",
+                        line_idx + 1
+                    )));
+                };
+                entry_counter += 1;
+                limits.validate_entry_count(entry_counter)?;
+                let pair = (Box::from(left), Box::from(right));
+                match section {
+                    AlmorgeanaSection::TableAb => raw_ab.push(pair),
+                    AlmorgeanaSection::TableBc => raw_bc.push(pair),
+                    AlmorgeanaSection::TableAc => raw_ac.push(pair),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    if !saw_any_db_section {
+        return Err(SpacyError::InvalidInput(String::from(
+            "ALMORGEANA .db input contained no recognized ###PREFIXES### / ###STEMS### / ###SUFFIXES### sections",
+        )));
+    }
+
+    let mut stems = Vec::with_capacity(stem_best.len());
+    for ((surf, cid), (_, lemma, upos)) in stem_best {
+        let mut entry = CliticStemEntry::new(surf, cid, lemma, "DB_STEM");
+        if let Some(pos) = upos {
+            entry = entry.with_upos(pos);
+        }
+        stems.push(entry);
+    }
+
+    let table_ab: Vec<(u16, u16)> = raw_ab
+        .into_iter()
+        .filter_map(|(a, b)| Some((cat_a.lookup(&a)?, cat_b.lookup(&b)?)))
+        .collect();
+    let table_bc: Vec<(u16, u16)> = raw_bc
+        .into_iter()
+        .filter_map(|(b, c)| Some((cat_b.lookup(&b)?, cat_c.lookup(&c)?)))
+        .collect();
+    let table_ac: Vec<(u16, u16)> = raw_ac
+        .into_iter()
+        .filter_map(|(a, c)| Some((cat_a.lookup(&a)?, cat_c.lookup(&c)?)))
+        .collect();
+
+    let mut spec = CliticEngineSpec::new(lang_code);
+    spec.cat_a_names = cat_a.names;
+    spec.cat_b_names = cat_b.names;
+    spec.cat_c_names = cat_c.names;
+    spec.prefixes = prefixes;
+    spec.stems = stems;
+    spec.suffixes = suffixes;
+    spec.table_ab = table_ab;
+    spec.table_bc = table_bc;
+    spec.table_ac = table_ac;
+    CliticCompatibilityEngine::from_spec(spec)
+}
+
+fn extract_db_feat<'a>(feat_str: &'a str, key: &str) -> Option<&'a str> {
+    for tok in feat_str.split_whitespace() {
+        if let Some((k, v)) = tok.split_once(':')
+            && k == key
+        {
+            return Some(v);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -2408,6 +4648,388 @@ mod tests {
         let mut bad_builder = MonotonicEditBuilder::new("کردیا");
         assert!(matches!(
             bad_builder.push_replace("کردیا".len(), "کر دیا"),
+            Err(SpacyError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn word_punct_scanner_preserves_hebrew_gershayim_and_geresh_without_breaking_quotes() {
+        // Default scanner keeps `preserve_hebrew_gershayim_geresh == false` for non-Hebrew packs.
+        let default_scanner = WordPunctScanner::new();
+        let default_slices: Vec<&str> = default_scanner
+            .scan_line("צה\"ל")
+            .into_iter()
+            .map(|t| &"צה\"ל"[t.span])
+            .collect();
+        assert_eq!(default_slices, vec!["צה", "\"", "ל"]);
+
+        let he_scanner = WordPunctScanner::with_config(
+            WordPunctScannerConfig::new().with_preserve_hebrew_gershayim_geresh(true),
+        );
+        let line = "\"שלום\" \"\" 'שלום' '' צה\"ל צה״ל רה\"מ בצה\"ל צ'ופצ'יק צ׳ופצ׳יק ג׳ אוג׳.";
+        let tokens = he_scanner.scan_line(line);
+        let pairs: Vec<(&str, ScannedTokenKind)> = tokens
+            .iter()
+            .map(|t| (&line[t.span.clone()], t.kind))
+            .collect();
+
+        assert_eq!(
+            pairs,
+            vec![
+                ("\"", ScannedTokenKind::Punct),
+                ("שלום", ScannedTokenKind::Word),
+                ("\"", ScannedTokenKind::Punct),
+                ("\"\"", ScannedTokenKind::Punct),
+                ("'", ScannedTokenKind::Punct),
+                ("שלום", ScannedTokenKind::Word),
+                ("'", ScannedTokenKind::Punct),
+                ("''", ScannedTokenKind::Punct),
+                ("צה\"ל", ScannedTokenKind::Word),
+                ("צה״ל", ScannedTokenKind::Word),
+                ("רה\"מ", ScannedTokenKind::Word),
+                ("בצה\"ל", ScannedTokenKind::Word),
+                ("צ'ופצ'יק", ScannedTokenKind::Word),
+                ("צ׳ופצ׳יק", ScannedTokenKind::Word),
+                ("ג׳", ScannedTokenKind::Word),
+                ("אוג׳", ScannedTokenKind::Word),
+                (".", ScannedTokenKind::Punct),
+            ]
+        );
+    }
+
+    #[test]
+    fn clitic_compatibility_engine_enforces_three_way_tables_tie_breaks_and_fused_projections() {
+        // 1. Legacy 4-argument constructor remains backward-compatible.
+        let mut proc_map: BTreeMap<Box<str>, BTreeSet<Box<str>>> = BTreeMap::new();
+        proc_map.insert(Box::from("Pref-Wa"), BTreeSet::from([Box::from("N")]));
+        let mut enc_map: BTreeMap<Box<str>, BTreeSet<Box<str>>> = BTreeMap::new();
+        enc_map.insert(Box::from("N"), BTreeSet::from([Box::from("Suff-Poss")]));
+        let legacy = CliticCompatibilityEngine::new("ar", proc_map, enc_map, FstRuntime::empty());
+        assert_eq!(legacy.lang_code(), "ar");
+        assert!(legacy.is_proclitic_compatible("Pref-Wa", "N"));
+        assert!(!legacy.is_proclitic_compatible("Pref-Wa", "V"));
+        assert!(legacy.is_enclitic_compatible("N", "Suff-Poss"));
+        assert_eq!(legacy.fst().state_count(), 1);
+
+        // 2. Build 3-slot Semitic specification testing TableAC filtering, i64 tie-break order,
+        //    candidate caps, definite-article toggles, and `ل + ال -> لل` norm composition.
+        //    Categories:
+        //      cat_A: 0 = Pref-0, 1 = Pref-Wa, 2 = Pref-Al, 3 = Pref-Lil, 4 = Pref-Ka
+        //      cat_B: 0 = N, 1 = V
+        //      cat_C: 0 = Suff-0, 1 = Suff-Poss
+        let mut spec = CliticEngineSpec::new("ar");
+        spec.cat_a_names = vec![
+            Box::from("Pref-0"),
+            Box::from("Pref-Wa"),
+            Box::from("Pref-Al"),
+            Box::from("Pref-Lil"),
+            Box::from("Pref-Ka"),
+        ];
+        spec.cat_b_names = vec![Box::from("N"), Box::from("V")];
+        spec.cat_c_names = vec![Box::from("Suff-0"), Box::from("Suff-Poss")];
+
+        spec.prefixes = vec![
+            CliticPrefixEntry::new("", 0, "PREF_0"),
+            CliticPrefixEntry::new("و", 1, "PREF_WA"),
+            CliticPrefixEntry::new("ال", 2, "PREF_AL").with_pieces(vec![
+                CliticSubPiece::new(2, MorphemeRole::Prefix)
+                    .with_lemma("ال")
+                    .with_definite_article(true),
+            ]),
+            CliticPrefixEntry::new("لل", 3, "PREF_LIL").with_pieces(vec![
+                CliticSubPiece::new(1, MorphemeRole::Proclitic).with_lemma("ل"),
+                CliticSubPiece::new(1, MorphemeRole::Prefix)
+                    .with_lemma("ال")
+                    .with_norm_form("ال")
+                    .with_definite_article(true),
+            ]),
+            CliticPrefixEntry::new("ك", 4, "PREF_KA"),
+        ];
+        spec.stems = vec![
+            CliticStemEntry::new("كتاب", 0, "كتاب", "STEM_KITAB").with_upos(Pos::Noun),
+            CliticStemEntry::new("كتب", 1, "كتب", "STEM_KATABA").with_upos(Pos::Verb),
+            CliticStemEntry::new("تب", 0, "تبة", "STEM_TAB").with_upos(Pos::Noun),
+            // Homograph stem with identical length to verify lexicographic lemma tie-break:
+            CliticStemEntry::new("علم", 0, "عالم", "STEM_ALIM").with_upos(Pos::Noun),
+            CliticStemEntry::new("علم", 0, "علم", "STEM_ILM").with_upos(Pos::Noun),
+        ];
+        spec.suffixes = vec![
+            CliticSuffixEntry::new("", 0, "SUFF_0"),
+            CliticSuffixEntry::new("هم", 1, "SUFF_HUM"),
+        ];
+
+        spec.table_ab = vec![(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (3, 0), (4, 0)];
+        spec.table_bc = vec![(0, 0), (0, 1), (1, 0)];
+        // TableAC forbids definite article (`cat_A = 2` or `3`) with possessive enclitic (`cat_C = 1`).
+        spec.table_ac = vec![
+            (0, 0),
+            (0, 1),
+            (1, 0),
+            (1, 1),
+            (2, 0),
+            (3, 0),
+            (4, 0),
+            (4, 1),
+        ];
+
+        let engine = CliticCompatibilityEngine::from_spec(spec).unwrap();
+        assert!(engine.is_proclitic_compatible("Pref-Al", "N"));
+        assert!(engine.is_enclitic_compatible("N", "Suff-Poss"));
+        assert!(!engine.is_proclitic_enclitic_compatible("Pref-Al", "Suff-Poss"));
+
+        // `*الكتابهم` passes TableAB and TableBC individually, yet TableAC blocks it!
+        assert!(engine.analyze_candidates("الكتابهم").is_empty());
+        // `وكتابهم` passes all three tables (`Pref-Wa`, `N`, `Suff-Poss`).
+        let wakitabuhum = engine
+            .analyze_word("وكتابهم", 0.."وكتابهم".len())
+            .unwrap()
+            .unwrap();
+        let cs_spans = project_analyzed_word(
+            "وكتابهم",
+            &wakitabuhum,
+            SegmentationGranularity::CliticSplit,
+        )
+        .unwrap();
+        let cs_orth: Vec<&str> = cs_spans
+            .iter()
+            .map(|s| &"وكتابهم"[s.orig_span.clone()])
+            .collect();
+        assert_eq!(cs_orth, vec!["و", "كتاب", "هم"]);
+        assert_eq!(cs_spans[1].lemma.as_deref(), Some("كتاب"));
+
+        // Tie-break 1: Direct unsplit stem `"كتب"` (`Pref-0` + `"كتب"` + `Suff-0`) beats `"ك"` + `"تب"`.
+        let kataba_cands = engine.analyze_candidates("كتب");
+        assert_eq!(kataba_cands.len(), 2);
+        assert!(kataba_cands[0].is_direct_stem);
+        assert_eq!(kataba_cands[0].lemma.as_ref(), "كتب");
+
+        // Tie-break 4: Equal score homographs (`"عالم"` vs `"علم"`) sort lexicographically by lemma.
+        let ilm_cands = engine.analyze_candidates("علم");
+        assert_eq!(ilm_cands.len(), 2);
+        assert_eq!(ilm_cands[0].lemma.as_ref(), "عالم");
+        assert_eq!(ilm_cands[1].lemma.as_ref(), "علم");
+
+        // Candidate cap (`max_candidates = 1`) bounds evaluation deterministically.
+        let capped = engine.clone().with_max_candidates(1);
+        assert_eq!(capped.analyze_candidates("كتب").len(), 1);
+        assert_eq!(capped.analyze_candidates("كتب")[0].lemma.as_ref(), "كتب");
+
+        // Fused `للكتاب`:
+        // - Default `split_definite_article = false` (`UD_Arabic-PADT`): `"ل"` + `"لكتاب"` (`norm_form = "الكتاب"`).
+        let lilkitab = engine
+            .analyze_word("للكتاب", 0.."للكتاب".len())
+            .unwrap()
+            .unwrap();
+        let padt_spans =
+            project_analyzed_word("للكتاب", &lilkitab, SegmentationGranularity::CliticSplit)
+                .unwrap();
+        assert_eq!(padt_spans.len(), 2);
+        assert_eq!(&"للكتاب"[padt_spans[0].orig_span.clone()], "ل");
+        assert_eq!(&"للكتاب"[padt_spans[1].orig_span.clone()], "لكتاب");
+        assert_eq!(padt_spans[1].norm_form.as_deref(), Some("الكتاب"));
+        assert_eq!(padt_spans[1].lemma.as_deref(), Some("كتاب"));
+        assert_eq!(
+            padt_spans[1].feats.get("Definite").map(Box::as_ref),
+            Some("Def")
+        );
+
+        // - With `split_definite_article = true`: `"ل"` + `"ل"` (`norm_form = "ال"`) + `"كتاب"`.
+        let split_def_engine = engine.with_split_definite_article(true);
+        let lilkitab_d3 = split_def_engine
+            .analyze_word("للكتاب", 0.."للكتاب".len())
+            .unwrap()
+            .unwrap();
+        let d3_spans =
+            project_analyzed_word("للكتاب", &lilkitab_d3, SegmentationGranularity::CliticSplit)
+                .unwrap();
+        assert_eq!(d3_spans.len(), 3);
+        assert_eq!(&"للكتاب"[d3_spans[0].orig_span.clone()], "ل");
+        assert_eq!(&"للكتاب"[d3_spans[1].orig_span.clone()], "ل");
+        assert_eq!(d3_spans[1].norm_form.as_deref(), Some("ال"));
+        assert_eq!(&"للكتاب"[d3_spans[2].orig_span.clone()], "كتاب");
+    }
+
+    #[test]
+    fn clitic_compatibility_engine_loads_bama_files_and_almorgeana_db_under_bounded_limits() {
+        assert_eq!(decode_buckwalter_to_arabic("ktAb"), "كتاب");
+        assert_eq!(decode_buckwalter_to_arabic("<imokAn"), "إِمْكان");
+        assert_eq!(decode_buckwalter_to_arabic("mktbp"), "مكتبة");
+        assert_eq!(decode_buckwalter_to_arabic("makotabap"), "مَكْتَبَة");
+
+        // 1. Synthetic BAMA 6-file directory in Buckwalter ASCII transliteration.
+        let tmp_dir =
+            std::env::temp_dir().join(format!("spacy_segmenters_bama_test_{}", std::process::id()));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+
+        let dict_prefixes = "; BAMA synthetic prefixes\n\
+\t\tPref-0\t\n\
+w\twa\tPref-Wa\tand <pos>wa/CONJ+</pos>\n\
+wb\twabi\tNPref-WaBi\tand+with <pos>wa/CONJ+bi/PREP+</pos>\n\
+Al\tAl\tNPref-Al\tthe <pos>Al/DET+</pos>\n\
+ll\tlil\tNPref-Lil\tfor+the <pos>li/PREP+Al/DET+</pos>\n";
+
+        let dict_stems = ";; kitAb_1\n\
+ktAb\tkitAb\tN\tbook <pos>kitAb/NOUN</pos>\n\
+;; makotabap_1\n\
+mktb\tmakotab\tN-ap\tlibrary <pos>makotab/NOUN</pos>\n";
+
+        let dict_suffixes = "\t\tSuff-0\t\n\
+h\thu\tNSuff-Poss\this <pos>+hu/POSS_PRON_3MS</pos>\n\
+p\tap\tNSuff-Fem\tfem.sg <pos>+ap/NSUFF_FEM_SG</pos>\n\
+th\tahu\tNSuff-FemPoss\this <pos>+at/NSUFF_FEM_SG+hu/POSS_PRON_3MS</pos>\n";
+
+        let table_ab = "Pref-0 N\nPref-0 N-ap\nPref-Wa N\nNPref-WaBi N\nNPref-Al N\nNPref-Al N-ap\nNPref-Lil N\n";
+        let table_bc = "N Suff-0\nN NSuff-Poss\nN-ap NSuff-Fem\nN-ap NSuff-FemPoss\n";
+        let table_ac = "Pref-0 Suff-0\nPref-0 NSuff-Poss\nPref-0 NSuff-Fem\nPref-0 NSuff-FemPoss\n\
+Pref-Wa Suff-0\nPref-Wa NSuff-Poss\nNPref-WaBi Suff-0\nNPref-WaBi NSuff-Poss\n\
+NPref-Al Suff-0\nNPref-Al NSuff-Fem\nNPref-Lil Suff-0\n";
+
+        std::fs::write(tmp_dir.join("dictPrefixes"), dict_prefixes).unwrap();
+        std::fs::write(tmp_dir.join("dictStems"), dict_stems).unwrap();
+        std::fs::write(tmp_dir.join("dictSuffixes"), dict_suffixes).unwrap();
+        std::fs::write(tmp_dir.join("tableAB"), table_ab).unwrap();
+        std::fs::write(tmp_dir.join("tableBC"), table_bc).unwrap();
+        std::fs::write(tmp_dir.join("tableAC"), table_ac).unwrap();
+
+        let bama_engine =
+            CliticCompatibilityEngine::from_bama_dir("ar", &tmp_dir, SegmenterLimits::default())
+                .unwrap();
+
+        // Vocalized input with Tashkeel projects back to exact original UTF-8 slices.
+        let normalizer = RtlCharNormalizer::new(
+            ['\u{064E}', '\u{064F}', '\u{0650}', '\u{0651}', '\u{0652}'],
+            Vec::<(char, &str)>::new(),
+            Vec::<((char, char), &str)>::new(),
+            true,
+        )
+        .unwrap();
+        let vocalized = "وَبِكِتَابِهِ";
+        let view = normalizer.normalize(vocalized).unwrap();
+        let analyzed = bama_engine
+            .analyze_word_in_view(&view, 0..view.as_str().len())
+            .unwrap()
+            .unwrap();
+        let projected =
+            project_analyzed_word(vocalized, &analyzed, SegmentationGranularity::CliticSplit)
+                .unwrap();
+        let orig_pieces: Vec<&str> = projected
+            .iter()
+            .map(|s| &vocalized[s.orig_span.clone()])
+            .collect();
+        assert_eq!(orig_pieces, vec!["وَ", "بِ", "كِتَابِ", "هِ"]);
+        assert_eq!(projected[2].lemma.as_deref(), Some("كتاب"));
+
+        // Bound feminine suffix `ة` stays attached in CliticSplit while `تها` splits as `...ت` + `ها`/`ه`.
+        let maktaba = "المكتبة";
+        let mak_word = bama_engine
+            .analyze_word(maktaba, 0..maktaba.len())
+            .unwrap()
+            .unwrap();
+        let mak_cs =
+            project_analyzed_word(maktaba, &mak_word, SegmentationGranularity::CliticSplit)
+                .unwrap();
+        assert_eq!(mak_cs.len(), 1);
+        assert_eq!(&maktaba[mak_cs[0].orig_span.clone()], "المكتبة");
+        assert_eq!(mak_cs[0].lemma.as_deref(), Some("مكتبة"));
+
+        // Enforce SegmenterLimits entry and byte caps on BAMA loader.
+        let tight_entries = SegmenterLimits::new().with_max_lexicon_entries(5);
+        assert!(matches!(
+            CliticCompatibilityEngine::from_bama_dir("ar", &tmp_dir, tight_entries),
+            Err(SpacyError::InvalidInput(_))
+        ));
+        let tight_bytes = SegmenterLimits::new().with_max_resource_bytes(16);
+        assert!(matches!(
+            CliticCompatibilityEngine::from_bama_dir("ar", &tmp_dir, tight_bytes),
+            Err(SpacyError::InvalidInput(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        // 2. Synthetic single-file ALMORGEANA / Camel Morph `.db` loader.
+        let sample_db = "\
+###DEFINES###
+DEFINE pos pos:noun pos:verb
+###ORDER###
+ORDER diac lex bw pos prc0 enc0 lex_logprob source
+###PREFIXES###
+\tP000\tdiac: bw: prc0:0 source:lex
+ب\tP001\tdiac:بِ bw:بِ/PREP prc0:0 source:lex
+بال\tP002\tdiac:بِٱل# bw:بِ/PREP+ال/DET prc0:Al_det source:lex
+ماـنا\tP999\tdiac:مَاـنَأْ bw:ما/NEG_PART+ن/IV1P prc0:mA_neg source:lex
+###STEMS###
+امكان\tX001\tdiac:إِمْكَان lex:إِمْكَان_1 bw:إِمْكَان/NOUN pos:noun lex_logprob:-8.500000 source:lex
+جامع\tX002\tdiac:جَامِع lex:جَامِعَة_1 bw:جَامِع/NOUN pos:noun lex_logprob:-7.200000 source:lex
+NOAN\tX999\tdiac:NOAN lex:NOAN bw:NOAN/NOUN pos:noun source:backoff
+###SUFFIXES###
+\tS000\tdiac: bw: enc0:0 source:lex
+ه\tS001\tdiac:َة bw:َة/NSUFF_FEM_SG enc0:0 source:lex
+تها\tS002\tdiac:َتُهَا bw:َت/NSUFF_FEM_SG+ها/POSS_PRON_3FS enc0:3fs_poss source:lex
+###TABLE AB###
+P000 X001
+P000 X002
+P001 X001
+P002 X001
+P002 X002
+###TABLE BC###
+X001 S000
+X002 S001
+X002 S002
+###TABLE AC###
+P000 S000
+P000 S001
+P000 S002
+P001 S000
+P002 S000
+P002 S001
+";
+
+        let db_engine = CliticCompatibilityEngine::from_almorgeana_db_reader(
+            "ar",
+            sample_db.as_bytes(),
+            SegmenterLimits::default(),
+        )
+        .unwrap();
+
+        // Orthographic `1 -> 1` lookup folding matches `"بالإمكان"` against `"بال"` + `"امكان"` with lemma `"إمكان"`.
+        let bil_imkan = "بالإمكان";
+        let imkan_word = db_engine
+            .analyze_word(bil_imkan, 0..bil_imkan.len())
+            .unwrap()
+            .unwrap();
+        let imkan_cs =
+            project_analyzed_word(bil_imkan, &imkan_word, SegmentationGranularity::CliticSplit)
+                .unwrap();
+        let imkan_orth: Vec<&str> = imkan_cs
+            .iter()
+            .map(|s| &bil_imkan[s.orig_span.clone()])
+            .collect();
+        assert_eq!(imkan_orth, vec!["ب", "الإمكان"]);
+        assert_eq!(imkan_cs[1].lemma.as_deref(), Some("إمكان"));
+
+        // `"جامعتها"` -> `"جامعت"` (`lemma = "جامعة"`) + `"ها"` in CliticSplit.
+        let jamiatuha = "جامعتها";
+        let jam_word = db_engine
+            .analyze_word(jamiatuha, 0..jamiatuha.len())
+            .unwrap()
+            .unwrap();
+        let jam_cs =
+            project_analyzed_word(jamiatuha, &jam_word, SegmentationGranularity::CliticSplit)
+                .unwrap();
+        let jam_orth: Vec<&str> = jam_cs
+            .iter()
+            .map(|s| &jamiatuha[s.orig_span.clone()])
+            .collect();
+        assert_eq!(jam_orth, vec!["جامعت", "ها"]);
+        assert_eq!(jam_cs[0].lemma.as_deref(), Some("جامعة"));
+
+        // Enforce SegmenterLimits on `.db` reader as well.
+        assert!(matches!(
+            CliticCompatibilityEngine::from_almorgeana_db_reader(
+                "ar",
+                sample_db.as_bytes(),
+                SegmenterLimits::new().with_max_lexicon_entries(4),
+            ),
             Err(SpacyError::InvalidInput(_))
         ));
     }
