@@ -29,7 +29,7 @@
     {
       "id": "DQ-4",
       "title": "카피레프트·비상업 참조 언어의 클린룸 구현 및 외부 로더 격리 전략",
-      "statement": "히브리어(he), 아랍어(ar), 핀란드어(fi), 헝가리어(hu)의 AGPL·GPL·비상업(CC BY-NC-SA) 자산과 베트남어(vi)의 VLSP 2013·GPL 파생 모델·어휘(Model.RDR, VnVocab)처럼 GPL 계열 카피레프트 또는 비상업 제약이 걸린 자산은 원본 코드와 데이터를 내장하지 않는다. 대신 공개 논문과 언어학적 문법 규격 및 허용 라이선스 코드에 기반한 순수 Rust 알고리즘과 런타임 외부 리소스 로더(BoundedResourceLoader)로 분리하며, 비압축 2 MiB 이하의 순수 CC BY-SA 4.0 어휘 데이터는 DQ-5·DQ-37에 따라 내장을 허용한다.",
+      "statement": "히브리어(he), 아랍어(ar), 핀란드어(fi), 헝가리어(hu)의 AGPL·GPL·비상업(CC BY-NC-SA) 자산과 베트남어(vi)의 VLSP 2013·GPL 파생 모델·어휘(Model.RDR, VnVocab)처럼 GPL 계열 카피레프트 또는 비상업 제약이 걸린 자산은 원본 코드와 데이터를 내장하지 않는다. 대신 공개 논문과 언어학적 문법 규격 및 허용 라이선스 코드에 기반한 순수 Rust 알고리즘과 런타임 외부 리소스 로더(BoundedResourceLoader)로 분리하며, 비압축 2 MiB 이하의 순수 CC BY 4.0 및 CC BY-SA 4.0 어휘 데이터는 DQ-5·DQ-37·DQ-48에 따라 내장을 허용한다.",
       "basis": "F-1 라이선스 불변식을 지키면서도 39개 언어 전체의 기능 범위와 확장성을 손실 없이 제공하기 위함이다.",
       "source": "0-1 (2026-12-27)",
       "status": "active"
@@ -37,7 +37,7 @@
     {
       "id": "DQ-5",
       "title": "기본 내장 사전(bundled-dicts) 언어당 비압축 2 MiB 용량 상한",
-      "statement": "bundled-dicts 피처로 크레이트에 기본 내장하는 사전은 허용 라이선스(Apache-2.0, MIT, BSD, CC0-1.0, CC BY-SA 4.0)를 충족하면서 언어당 비압축 크기가 2 MiB 이하인 핵심 어휘 사전으로 제한한다. 2 MiB를 초과하는 대형 사전(Okt 위키 표제어, Hazm words.dat, PyThaiNLP 위키백과·Volubilis 코퍼스, Jieba dict.txt/dict.txt.big, JUMAN 본사전·Wikipedia.dic, 외부 pymorphy3·SudachiDict·mecab-ko-dic 등)은 크레이트에 내장하지 않고 런타임 외부 로더로 주입한다.",
+      "statement": "bundled-dicts 피처로 크레이트에 기본 내장하는 사전은 허용 라이선스(Apache-2.0, MIT, BSD, CC0-1.0, CC BY 4.0, CC BY-SA 4.0)를 충족하면서 언어당 비압축 크기가 2 MiB 이하인 핵심 어휘 사전으로 제한한다. 2 MiB를 초과하는 대형 사전(Okt 위키 표제어, Hazm words.dat 전체 원본, PyThaiNLP 위키백과·Volubilis 코퍼스, Jieba dict.txt/dict.txt.big, JUMAN 본사전·Wikipedia.dic, 외부 pymorphy3·SudachiDict·mecab-ko-dic 등)은 크레이트에 내장하지 않고 런타임 외부 로더로 주입한다.",
       "basis": "crates.io 패키지 크기 제한과 컴파일·바이너리 풋프린트를 안정적으로 제어하면서도 기본 설치만으로 핵심 분절 기능이 동작하게 하기 위함이다.",
       "source": "0-1 (2026-12-27)",
       "status": "active"
@@ -360,6 +360,70 @@
       "statement": "DQ-8, DQ-9, DQ-41, DQ-42, DQ-43, DQ-44의 세부 구현 경계를 다음과 같이 확정한다. 첫째, ScrdrNode의 형제 분기 필드를 else_sibling(else_child 보조 접근자 병기)으로 정렬하고 사전 컴파일된 원자 조건절 슬라이스를 ScrdrTree에 보관하여 무할당 평가를 수행한다. .RDR 파서와 실행기는 깊이 0 루트 줄(\"NN\")의 무변경 통과, \"cc:\" 코너스톤 주석 건너뛰기, depth > current_depth + 1 들여쓰기 점프 오류 거부, FWObject 10개 슬롯의 소문자 음절 비교 및 빈 문자열 리터럴의 \"<W>\"·\"<T>\" 센티널 매핑, 좌->우 순회 시 초기 태그 배열을 덮어쓰지 않는 비-제자리(non-in-place) 평가를 원본 RDRsegmenter.java와 동일하게 적용한다. 둘째, L1 -> L5 역참조 없이 L1 src/span.rs에 RawSubMorpheme와 RawMorphemeSpan::sub_morphemes(단일 토큰 시 빈 Vec으로 힙 할당 0)를 두고, run_segmentation_pipeline에서 청크 base_offset을 하위 음절 바이트 범위에도 가산하며, L5 build_lossless_doc에서 다중 MorphemeRecord 배열로 Token._.morphemes에 투영한다. 셋째, resources/vi_words.zlib는 로컬 kaikki 두 원천 합집합에서 proverb·phrase 전용 표제어 및 순수 관용구를 제외한 2..=5 음절 베트남어·라틴 알파벳 복합어에 구식·신식 성조 표기 16쌍(Utils.NORMALIZER) 정칙화 병합을 적용하여 고유 어휘 41,723개(비압축 533,470B, zlib 레벨 9 압축 166,224B)로 구축하되, 성조 정칙화는 조회·비교용 임시 소문자 버퍼에만 비파괴로 적용하여 방출 토큰의 orig_span과 norm_form 원문 표기를 보존한다. 아울러 Tokenizer.java 이식 시 UTF-8 BOM 오타(\"BT.\")와 모지바케 구두점을 정식 유니코드로 정정하고, Rdr 모드 초기 태깅의 대소문자 고유명사 결합에는 문두·구두점 직후 MIT STOP_WORDS 제외 가드를 적용한다. 넷째, spacy/lang/vi/stop_words.py의 유효 불용어 1,942개(빈 문자열 제외)와 다음절 밑줄 불용어 1,571개의 공백 치환형을 합친 총 3,513개 불용어와 23개 _num_words 기반 vi_like_num을 바인딩한다.",
       "basis": "2-2 STOP-0 및 STOP-2에서 실측한 RDRsegmenter 규칙 평가 규약, kaikki Wiktionary 베트남어 표제어 분포, spaCy v3.8.21 베트남어 어휘 속성과 크레이트의 비순환 계층(DQ-9)·비파괴 오프셋 불변식(F-3)이 코드와 원장에서 빈틈없이 일치하도록 고정하기 위함이다.",
       "source": "2-2 (2026-12-27)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-46",
+      "title": "이연 O-3 발화 및 아키타입 B 3단계(3-1~3-3) 수직 페이즈 활성화 경계",
+      "statement": "Arc 3 개막과 함께 결정 원장의 이연 항목 O-3 상태를 살아 있음에서 발화로 전환하고, 아키타입 B 9개 언어군(10개 ISO 피처)을 라이선스 경계와 서브엔진 구조에 따라 3단계 수직 페이즈로 분할한다. 3-1 페이즈에서는 아키타입 B 공통 파이프라인(개행 청킹, WordPunctScanner, AnalyzedWord 및 3단 SegmentationGranularity 바이트 투영기, 서브엔진 B1 AffixRuleMachine 확장, RTL 단조 NormalizedView 및 무공백 경계 분절기)과 말레이·인도네시아어(id, ms), 타갈로그어(tl), 페르시아어(fa), 우르두어(ur) 4개 언어군(5개 ISO 코드)을 우선 구현하여 활성화한다. 후속 3-2 페이즈 대상 셈어군(he, ar)과 3-3 페이즈 대상 우랄·튀르크 FST 언어군(tr, fi, hu) 총 5개 언어는 3-1 완료 시점까지 무음 공백 폴백 없이 기존과 동일하게 Err(SpacyError::Unimplemented { deferred_id: \"O-3\" })를 반환한다.",
+      "basis": "공통 접사 박리·중접·후접어·RTL 단조 정규화 엔진을 MIT 및 Wiktionary(CC BY-SA 4.0) 기반 4개 언어군에서 먼저 수직 검증한 뒤, 3단 호환성 행렬 셈어군(3-2)과 .hfstol 바이너리 FST 런타임 우랄·튀르크 언어군(3-3)을 단계별로 격리하여 구현 안정성을 확보하기 위함이다.",
+      "source": "3-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-47",
+      "title": "아키타입 B 공통 개행 청킹, WordPunctScanner, 단조 정규화 및 3단 입도 바이트 투영 계약",
+      "statement": "아키타입 B의 모든 RawSegmenter는 어절 내부의 ZWNJ(\\u{200C}), 아포스트로피, 하이픈 중첩어, 숫자·통화기호, 영문·RTL 무공백 접합이 Stage 0 ScriptChunker에 의해 조기 절단되지 않도록 chunk_ranges에서 개행(\\r\\n, \\n) 경계 청킹을 사용하고 줄 내부에서 공통 WordPunctScanner로 분석 단위를 추출한다. Stage 1 NormalizedView는 발음부호·Tatweel 삭제, 이체자·표현형 1:1 치환, ZWNJ 단조 치환만 수행하며 원문에 없는 공백 삽입 편집을 금지하여 역투영 단조성을 보존한다(무공백 접합 분리는 Stage 2 연속 비공백 스팬 방출로 처리한다). 모든 서브엔진은 어절 분석 결과를 AnalyzedWord 중간 표현으로 산출하고 Stage 3 투영기가 SegmentationGranularity(WordWithMorph, 기본값 CliticSplit, MorphemeSplit)에 따라 RawMorphemeSpan으로 변환하되, 독립 토큰 분할은 원문 UTF-8 연속·비공백 슬라이스(길이 1바이트 이상)에만 허용하며 비연속 중접사나 영길이 융합 형태소는 빈 토큰 에러(E031)를 유발하지 않도록 어간 또는 인접 스팬을 유지한 채 lemma, feats, RawMorphemeSpan::sub_morphemes(Token._.morphemes)에 기록한다.",
+      "basis": "복합 문장부호·RTL 반공백·비연속 중접사가 출현하는 모든 교착어·셈어 입력과 3단 입도 전환에서도 빈 토큰 오류 없이 F-3(Doc::text() == input) 무손실 원문 복원 불변식을 일관되게 보장하기 위함이다.",
+      "source": "3-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-48",
+      "title": "아키타입 B 카피레프트·신경망 자산 방화벽, 내장 사전 CC BY 4.0 허용 확장 및 이중 모드 사전 조달 규격",
+      "statement": "아키타입 B 참조 자산 중 HebMorph 코드 및 hspell 어휘 데이터(AGPL-3.0), Omorfi 코드·사전(GPL-3.0), emMorph 코드(GPL-3.0)·어휘 DB(CC BY-NC-SA 4.0), PyArabic·AraMorph·calima-msa-r13(GPL), UrduHack의 SentencePiece 기반 word_tokenizer(wtk.py), Zemberek의 통계·퍼셉트론·신경망 모듈은 코드 포팅과 사전 내장 양면에서 영구 배제한다(F-1, F-2). bundled-dicts에 내장하는 독립 어휘 사전 데이터에 한해 비압축 2 MiB 이하(DQ-5) 조건 아래 CC BY 4.0을 CC BY-SA 4.0과 나란히 허용하도록 F-1, DQ-4, DQ-5를 개정한다. 허가형 정본 자산이 확인된 id/ms(Sastrawi MIT), fa(Hazm MIT 규칙부 및 2 MiB 이하 정제 사전), ur(UrduHack MIT 문자 정규화 및 WORDS_SPACE 결합어 테이블), tr(Zemberek Apache-2.0 규칙 형태배열 및 어근 사전)은 해당 자산을 정제·zlib 압축해 내장하고, 공개 허가형 정본 스템 사전이 부재하거나 카피레프트로 격리된 언어는 클린룸 규칙 엔진과 함께 tl(3-1)·he(3-2)·hu(3-3)(및 선택적 ur 보강 어휘)에 Wiktionary(kaikki.org, CC BY-SA 4.0) 추출 표제어 사전을, ar(3-2)에 NYUAD Camel Morph MSA v1.0(CC BY 4.0) 정제 사전을, fi(3-3)에 Kotus Nykysuomen sanalista(CC BY 4.0) 정제 사전을 언어당 비압축 2 MiB 이하로 기본 내장한다(is_serializable() == true; Cargo.toml SPDX 식의 CC-BY-4.0 병기는 실제 CC BY 4.0 리소스가 처음 내장되는 3-2에서 DQ-1·NOTICE·README.md와 함께 갱신한다). 외부 대형 사전·BAMA 6종 파일·.hfstol 바이너리는 BoundedResourceLoader 런타임 주입(is_serializable() == false)으로 지원한다.",
+      "basis": "F-1 라이선스 무결성과 F-2 비-ML 결정론 불변식을 유지하면서도 수 기가바이트 규모의 Wiktionary 후처리 덤프나 GPL 사전에 의존하지 않고 경량 공식 CC BY 4.0·CC BY-SA 4.0 어휘 데이터로 전 언어 기본 분절 품질과 외부 사전 확장성을 동시에 확보하기 위함이다.",
+      "source": "3-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-49",
+      "title": "말레이·인도네시아어(id, ms) Sastrawi ECS 어근 박리 엔진 공유 및 언어별 어휘 속성 바인딩 규격",
+      "statement": "Sastrawi(MIT)의 Enhanced Confix Stripping 알고리즘(PrecedenceAdjustmentSpecification 우선순위 역전, 불변화사 -lah|-kah|-tah|-pun·소유 후접어 -ku|-mu|-nya·파생 접미사 -i|-kan|-an 박리, DisambiguatorPrefixRule1a~42 비음동화·중접사·전접어 ku-|kau- 규칙, InvalidAffixPairSpecification 금지 접사 쌍 검사, LoopPengembalianAkhiran 접미 복원 루프, 하이픈 중첩어 어근 검증)과 kata-dasar.txt 기반 압축 사전(resources/id_words.zlib, 비압축 2 MiB 이하)을 AffixRuleMachine 기반 순수 Rust MalayIndonesianSegmenter(MalayIndonesianOptions, 어절당 최대 박리 깊이·후보 분기 상한 적용) 단일 구현으로 구축하여 lang-id와 lang-ms 피처가 공유한다. 기본 CliticSplit 입도에서는 어근 검증된 인칭 전접어(ku-, kau-)·소유 후접어(-ku, -mu, -nya)·불변화사(-lah, -kah, -tah, -pun)만 독립 토큰으로 분할하고 파생 접사·하이픈 중첩어는 단일 토큰(lemma 기록)으로 유지하며, spaCy v3.8.21(MIT)의 id 및 ms별 고유 STOP_WORDS, like_num, is_currency, 약어·예외 규칙을 각각의 ISO 코드에 분리 바인딩한다.",
+      "basis": "동일한 형태소 박리 체계를 공유하는 인도네시아어와 말레이어의 엔진·사전 중복을 제거하면서 각 언어의 표준 불용어·수사·약어 차이를 정확히 보존하기 위함이다.",
+      "source": "3-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-50",
+      "title": "타갈로그어(tl) 클린룸 초점·상 접사·중접·중첩 분절기 및 Wiktionary(CC BY-SA 4.0) 어근 사전 규격",
+      "statement": "타갈로그어(tl)는 표준 오스트로네시아 접사 문법에 기반한 클린룸 TagalogAffixSegmenter(TagalogAffixOptions)로 구현하여 초점·상 접두사(pinag-, pina-, ipag-, ipa-, ika-, pag-, mag-, nag-, maN-/naN-/paN- 비음동화 자음 복원, ma-, na-, pa-, ka-, i-, um-, in-), 제1음절 CV 부분 중첩 및 하이픈 중첩어 복원, 비연속 중접사(-um-, -in-), 접미사(-han/-an, -hin/-in 및 d/r·u/o 음운 복원)를 어근 트라이 검증 아래 수행한다. 기본 내장 사전(resources/tl_words.zlib)은 Wiktionary(kaikki.org, CC BY-SA 4.0) 타갈로그어 표제어 데이터에서 구·문장·접사 항목을 제외한 단일어 어근을 비압축 2 MiB 이하로 정제·정렬·zlib 압축해 내장하고 NOTICE·README.md에 CC BY-SA 4.0 귀속을 명시한다. 기본 CliticSplit 입도에서는 spaCy spacy/lang/tl(MIT)의 아포스트로피 축약 접어(tayo'y, sa'yo, ano'ng 등, NORM 보존)만 독립 토큰으로 분할하고 초점·상 접사·중접사·중첩어는 단일 토큰(lemma 및 sub_morphemes 기록, MorphemeSplit에서도 비연속 중접사는 어간 스팬 유지)으로 처리하며 STOP_WORDS와 like_num을 바인딩한다.",
+      "basis": "카피레프트 오염 없이 타갈로그어의 생산적인 접두·중접·접미·중첩 결합에서 정확한 어근 복원(lemma)과 비파괴 바이트 스팬 정합성을 동시에 제공하기 위함이다.",
+      "source": "3-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-51",
+      "title": "페르시아어(fa) Hazm 기반 단조 RTL 정규화, 동사·후접어 분절 및 2 MiB 이하 핵심 사전 규격",
+      "statement": "페르시아어(fa)는 Hazm(MIT)의 규칙 모듈(normalizer.py, word_tokenizer.py, stemmer.py, lemmatizer.py)과 spaCy spacy/lang/fa(MIT, RTL writing_system)를 결합한 순수 Rust PersianHazmSegmenter(PersianHazmOptions)로 구현하며 통계·신경망 태거·파서는 배제한다. Stage 1 NormalizedView는 발음부호·Tatweel 제거와 아랍형 문자·표현형(ك/ي -> ک/ی)·접사 앞 공백의 ZWNJ 단조 치환만 수행하고 Hazm의 파괴적 밑줄 동사 병합(join_verb_parts)이나 다중 단어 확장 치환은 원문 스팬을 변조하지 않도록 배제한다. hazm/data/words.dat 전체 고유 어휘(약 2.33 MiB)가 DQ-5 2 MiB 상한을 초과하므로, verbs.dat(과거#현재 동사 어간 쌍) 전량과 words.dat의 결정론적 빈도 상위 핵심 어휘 서브셋(합산 비압축 1.8 MiB 이하)만 정렬·zlib 압축하여 resources/fa_words.zlib로 기본 내장하고 전체 words.dat는 BoundedResourceLoader 외부 주입으로 지원한다. 기본 CliticSplit 입도에서는 어간이 검증된 결합 인칭 대명사 후접어 및 계사 후접어만 독립 토큰으로 분할하고 ZWNJ 결합 복수(-ها)·미완료(می‌-)·비교급(-تر/-ترین)은 단일 토큰(lemma 기록)으로 유지한다.",
+      "basis": "DQ-5의 2 MiB 내장 사전 상한과 F-3 무손실 원문 복원을 준수하면서도 페르시아어 ZWNJ 형태소 경계, 동사 어간 레마, 결합 대명사 후접어를 결정론적으로 분석하기 위함이다.",
+      "source": "3-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-52",
+      "title": "우르두어(ur) 단조 문자 정규화 및 비연결자·결합어 무공백 경계 복원 분절기 규격",
+      "statement": "우르두어(ur)는 F-2 비-ML 불변식에 따라 UrduHack의 SentencePiece 기반 word_tokenizer(wtk.py)를 영구 배제하고, UrduHack(MIT)의 문자·발음부호 단조 정규화 매핑(normalization/character.py), 무공백 결합어 분할 사전(tokenization/words.py WORDS_SPACE, 3,391행), 불용어 및 spaCy spacy/lang/ur(MIT, RTL writing_system, STOP_WORDS, like_num)를 결합한 순수 Rust UrduSegmenter(UrduOptions)로 구현한다(로컬 kaikki 우르두어 CC BY-SA 4.0 표제어 원천 실존 시 비압축 2 MiB 이하로 정제 병합하여 resources/ur_words.zlib를 구축하고, 부재 시 MIT 결합어·기능어·불용어 추출 코어 어휘 트라이를 내장하며 외부 어휘 로더를 지원한다). Stage 1에 공백을 삽입하지 않고 Stage 2에서 숫자·영문·구두점 무공백 접합(20فیصد -> 20 + فیصد, Aliyaنے -> Aliya + نے), WORDS_SPACE 등록 결합어(کردیا -> کر + دیا), 우르두 비연결 문자(ا, آ, د, ڈ, ذ, ر, ڑ, ز, ژ, و, ے) 직후 공백이 누락된 후치사·조동사·접속사(نے, کو, سے, میں, پر, کا, کے, کی, ہے, ہیں, تھا, تھے, تھی, گا, گے, گی, اور, کہ)를 어간 검증 아래 연속 비공백 RawMorphemeSpan으로 방출하여 Doc::text() == input(F-3)을 보존한다.",
+      "basis": "신경망·SentencePiece 런타임 의존성과 파괴적 공백 삽입을 모두 배제하면서 우르두어 나스탈리크 전자 텍스트 특유의 비연결자 뒤 공백 누락 어절을 무손실로 정확히 분리하기 위함이다.",
+      "source": "3-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-53",
+      "title": "아키타입 B(3-1) L5 BlankOptions 통합, 무사전 에러 계약 및 5개 ISO 피처 오프라인 골든 Parity 검증 기준",
+      "statement": "L5 브리지(SegmenterLanguageSpec::defaults, register_segmenter_languages, blank, blank_with_options)는 활성화된 3-1 대상 5개 ISO 코드(id, ms, tl, fa, ur)를 SegmenterDocTokenizer 파이프라인에 연결하여 각 언어의 STOP_WORDS, like_num(및 id·ms의 is_currency, fa·ur의 RTL writing_system)을 바인딩하고, BlankOptions에 언어별 옵션 슬롯(malay_indonesian_options, tagalog_options, persian_options, urdu_options) 직접 장착 경로를 제공한다. bundled-dicts 피처가 비활성화된 빌드에서 커스텀·외부 사전을 주입하지 않고 사전 필수 아키타입 B 분절기를 초기화할 때는 무음 폴백 없이 명시적 SpacyError::Config를 반환하며 외부 파일 주입 인스턴스는 is_serializable() == false를 반환한다. 오프라인 골든 Parity 픽스처(tests/fixtures/parity/{id,ms,tl,fa,ur}.jsonl, 각 25건 이상)는 MIT 참조 테스트와 클린룸 자체 작성 문장만으로 구축하여 기본 CliticSplit 입도 기준 expected_tokens·expected_spaces·expected_lemmas 3종 동시 일치, 3단 입도 전환 시 Doc::text() == input 및 Token._.morphemes 무결성, Sentencizer·Matcher·DocBin 라운드트립, 미착수 5개 언어(he, ar, tr, fi, hu)의 O-3 에러 유지를 통합 검증한다.",
+      "basis": "기존 아키타입 A·C와 동일한 명시적 레지스트리·직렬화·무오염 오프라인 검증 계약을 아키타입 B 5개 신규 활성 언어 코드에 일관되게 강제하기 위함이다.",
+      "source": "3-1 (2026-12-28)",
       "status": "active"
     }
   ]

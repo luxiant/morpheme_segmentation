@@ -5,6 +5,7 @@
 //! without silent whitespace fallback.
 
 pub mod a;
+pub mod b;
 pub mod c;
 
 use std::sync::Arc;
@@ -20,6 +21,7 @@ use crate::engines::{EngineArchetype, RawSegmenter};
 // DD:DQ-26 — Activate all 25 Archetype A languages in LANGUAGE_CATALOG while preserving O-2..O-4 on Archetypes B..D.
 // DD:DQ-32 — Activate Thai (th) and Chinese (zh) in LANGUAGE_CATALOG under Archetype C.
 // DD:DQ-40 — Activate Vietnamese (vi) in LANGUAGE_CATALOG so all 3 Archetype C languages are implemented and O-2 closes.
+// DD:DQ-46 — Activate Indonesian (id), Malay (ms), Tagalog (tl), Persian (fa), and Urdu (ur) under Archetype B while preserving O-3 on ar, fi, he, hu, and tr.
 
 /// Static catalog descriptor for a single target ISO language code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,12 +58,11 @@ impl LanguageCatalogEntry {
                     "language '{}' uses Archetype A native rule-pack tokenization via LanguageSpec/blank rather than RawSegmenter",
                     self.lang_code
                 ))),
+                EngineArchetype::ArchetypeB => b::create_archetype_b_segmenter(self.lang_code),
                 EngineArchetype::ArchetypeC => c::create_archetype_c_segmenter(self.lang_code),
-                EngineArchetype::ArchetypeB | EngineArchetype::ArchetypeD => {
-                    Err(SpacyError::Unimplemented {
-                        deferred_id: self.deferred_id,
-                    })
-                }
+                EngineArchetype::ArchetypeD => Err(SpacyError::Unimplemented {
+                    deferred_id: self.deferred_id,
+                }),
             };
         }
         Err(SpacyError::Unimplemented {
@@ -186,7 +187,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-3",
         feature_name: "lang-fa",
         is_feature_enabled: cfg!(feature = "lang-fa"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "fi",
@@ -240,7 +241,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-3",
         feature_name: "lang-id",
         is_feature_enabled: cfg!(feature = "lang-id"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "it",
@@ -303,7 +304,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-3",
         feature_name: "lang-ms",
         is_feature_enabled: cfg!(feature = "lang-ms"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "nb",
@@ -402,7 +403,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-3",
         feature_name: "lang-tl",
         is_feature_enabled: cfg!(feature = "lang-tl"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "tr",
@@ -429,7 +430,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-3",
         feature_name: "lang-ur",
         is_feature_enabled: cfg!(feature = "lang-ur"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "vi",

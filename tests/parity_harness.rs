@@ -25,6 +25,11 @@ use spacy_segmenters::SegmenterDocTokenizer;
 // DD:DQ-36 — Verify Chinese blank("zh") pipeline against offline Jieba 0.42.1 dict.txt.small non-HMM JSONL parity fixtures.
 // DD:DQ-38 — Validate >= 25 clean-room JSONL parity cases, Doc::text() == input, Sentencizer, and DocBin round-trips for th and zh.
 // DD:DQ-44 — Verify Vietnamese blank("vi") pipeline (tokens, spaces, norm_, Sentencizer, DocBin) against >= 25 clean-room JSONL parity fixtures.
+// DD:DQ-49 — Verify Indonesian ("id") and Malay ("ms") blank pipelines against >= 25 Sastrawi ECS + spaCy v3.8.21 JSONL parity fixtures.
+// DD:DQ-50 — Verify Tagalog ("tl") blank pipeline against >= 25 clean-room Wiktionary + spaCy v3.8.21 JSONL parity fixtures.
+// DD:DQ-51 — Verify Persian ("fa") blank pipeline against >= 25 Hazm + spaCy v3.8.21 RTL JSONL parity fixtures.
+// DD:DQ-52 — Verify Urdu ("ur") blank pipeline against >= 25 UrduHack + Wiktionary + spaCy v3.8.21 RTL JSONL parity fixtures.
+// DD:DQ-53 — Verify simultaneous expected_tokens, expected_spaces, and expected_lemmas parity across all 5 active Archetype B ISO codes.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParityFixture {
@@ -475,4 +480,34 @@ fn parity_zh_matches_upstream_jieba_no_hmm_fixtures() {
 #[test]
 fn parity_vi_matches_clean_room_wiktionary_bimm_fixtures() {
     run_language_parity_suite_with_upstream("vi", 25, "wiktionary-cc-by-sa-4.0-bimm-v1");
+}
+
+#[cfg(all(feature = "lang-id", feature = "bundled-dicts"))]
+#[test]
+fn parity_id_matches_sastrawi_spacy_clitic_fixtures() {
+    run_language_parity_suite_with_upstream("id", 25, "sastrawi-1.2.0-spacy-3.8.21-clitic-v1");
+}
+
+#[cfg(all(feature = "lang-ms", feature = "bundled-dicts"))]
+#[test]
+fn parity_ms_matches_sastrawi_spacy_clitic_fixtures() {
+    run_language_parity_suite_with_upstream("ms", 25, "sastrawi-1.2.0-spacy-3.8.21-clitic-v1");
+}
+
+#[cfg(all(feature = "lang-tl", feature = "bundled-dicts"))]
+#[test]
+fn parity_tl_matches_clean_room_wiktionary_spacy_fixtures() {
+    run_language_parity_suite_with_upstream("tl", 25, "cleanroom-tl-spacy-3.8.21-clitic-v1");
+}
+
+#[cfg(all(feature = "lang-fa", feature = "bundled-dicts"))]
+#[test]
+fn parity_fa_matches_hazm_spacy_clitic_fixtures() {
+    run_language_parity_suite_with_upstream("fa", 25, "hazm-0.10-spacy-3.8.21-clitic-v1");
+}
+
+#[cfg(all(feature = "lang-ur", feature = "bundled-dicts"))]
+#[test]
+fn parity_ur_matches_urduhack_kaikki_spacy_fixtures() {
+    run_language_parity_suite_with_upstream("ur", 25, "urduhack-1.1.1-kaikki-spacy-3.8.21-v1");
 }

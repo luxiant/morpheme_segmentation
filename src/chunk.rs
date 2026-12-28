@@ -1,12 +1,106 @@
-//! Linear-time paragraph and Unicode script-transition chunker (`ScriptChunker`).
+//! Linear-time paragraph, newline, and Unicode script-transition chunking (`ScriptChunker` and
+//! [`line_chunk_ranges`]).
 //!
-//! Splits input strings into contiguous, non-empty byte ranges at newline boundaries
-//! and major script transitions while keeping combining marks, joiners (ZWNJ/ZWJ),
+//! Splits input strings into contiguous, non-empty byte ranges either strictly at `\r\n` and `\n`
+//! line breaks ([`iter_nonempty_lines`], [`line_chunk_ranges`]) or at paragraph breaks and major
+//! script transitions ([`ScriptChunker`]) while keeping combining marks, joiners (ZWNJ/ZWJ),
 //! numbers, and inline punctuation attached to their surrounding context.
 
 use std::ops::Range;
 
 // DD:DQ-10 — Pre-segment input linearly at paragraph breaks and heterogeneous script transitions.
+// DD:DQ-33 — Provide newline-only line_chunk_ranges chunking preserving inline mixed-script runs.
+// DD:DQ-47 — Share newline-only Stage 0 chunking across Archetype B and Archetype C segmenters.
+
+/// Iterator yielding non-empty line slices `(line_start_byte, line_slice)` split strictly at
+/// `\r\n` and `\n` boundaries.
+#[derive(Debug, Clone)]
+pub struct NonEmptyLines<'a> {
+    text: &'a str,
+    cursor: usize,
+}
+
+impl<'a> Iterator for NonEmptyLines<'a> {
+    type Item = (usize, &'a str);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let bytes = self.text.as_bytes();
+        let len = bytes.len();
+
+        while self.cursor < len {
+            let start = self.cursor;
+            let mut nl_offset = None;
+            for (idx, &b) in bytes[start..].iter().enumerate() {
+                if b == b'\n' {
+                    nl_offset = Some(start + idx);
+                    break;
+                }
+            }
+
+            let line_end = match nl_offset {
+                Some(nl_pos) => {
+                    self.cursor = nl_pos + 1;
+                    if nl_pos > start && bytes[nl_pos - 1] == b'\r' {
+                        nl_pos - 1
+                    } else {
+                        nl_pos
+                    }
+                }
+                None => {
+                    self.cursor = len;
+                    len
+                }
+            };
+
+            if start < line_end {
+                return Some((start, &self.text[start..line_end]));
+            }
+        }
+
+        None
+    }
+}
+
+impl std::iter::FusedIterator for NonEmptyLines<'_> {}
+
+/// Splits `text` strictly on `\r\n` and `\n` delimiters, yielding `(line_start_byte, line_slice)`
+/// pairs for every non-empty line in ascending byte order.
+///
+/// Inline script transitions, spaces, tabs, and standalone `\r` characters not followed by `\n`
+/// remain inside the yielded line slice.
+///
+/// # Examples
+///
+/// ```rust
+/// use spacy_segmenters::chunk::iter_nonempty_lines;
+///
+/// let lines: Vec<(usize, &str)> = iter_nonempty_lines("\nB超 100%\r\n\nHelloๆ\n").collect();
+/// assert_eq!(lines, vec![(1, "B超 100%"), (13, "Helloๆ")]);
+/// ```
+#[must_use]
+pub const fn iter_nonempty_lines(text: &str) -> NonEmptyLines<'_> {
+    NonEmptyLines { text, cursor: 0 }
+}
+
+/// Collects [`iter_nonempty_lines`] into document-relative UTF-8 byte ranges suitable for
+/// overriding [`RawSegmenter::chunk_ranges`](crate::engines::RawSegmenter::chunk_ranges).
+///
+/// # Examples
+///
+/// ```rust
+/// use spacy_segmenters::chunk::line_chunk_ranges;
+///
+/// let ranges = line_chunk_ranges("buku-buku\r\n\nمی‌روم 20فیصد\n");
+/// assert_eq!(ranges.len(), 2);
+/// assert_eq!(&"buku-buku\r\n\nمی‌روم 20فیصد\n"[ranges[0].clone()], "buku-buku");
+/// assert_eq!(&"buku-buku\r\n\nمی‌روم 20فیصد\n"[ranges[1].clone()], "می‌روم 20فیصد");
+/// ```
+#[must_use]
+pub fn line_chunk_ranges(text: &str) -> Vec<Range<usize>> {
+    iter_nonempty_lines(text)
+        .map(|(start, line)| start..(start + line.len()))
+        .collect()
+}
 
 /// Coarse Unicode script family used by [`ScriptChunker`] to isolate heterogeneous runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -222,5 +316,16 @@ mod tests {
             cursor = r.end;
         }
         assert_eq!(cursor, mixed.len());
+    }
+
+    #[test]
+    fn line_chunk_ranges_preserves_inline_mixed_scripts_and_skips_blank_lines() {
+        assert!(line_chunk_ranges("").is_empty());
+        assert!(line_chunk_ranges("\n\r\n\n").is_empty());
+
+        let text = "\nAliyaنے 20فیصد\r\n\nbuku-buku\rstandalone\n";
+        let ranges = line_chunk_ranges(text);
+        let slices: Vec<&str> = ranges.iter().map(|r| &text[r.clone()]).collect();
+        assert_eq!(slices, vec!["Aliyaنے 20فیصد", "buku-buku\rstandalone"]);
     }
 }

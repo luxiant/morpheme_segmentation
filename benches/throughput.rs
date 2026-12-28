@@ -7,6 +7,10 @@
 // DD:DQ-35 — Benchmark Thai newmm segmentation throughput when lang-th and bundled-dicts are active.
 // DD:DQ-36 — Benchmark Chinese Jieba DagDp segmentation throughput when lang-zh and bundled-dicts are active.
 // DD:DQ-43 — Benchmark Vietnamese BiMM compound segmentation throughput when lang-vi and bundled-dicts are active.
+// DD:DQ-49 — Benchmark Indonesian Sastrawi ECS segmentation throughput when lang-id and bundled-dicts are active.
+// DD:DQ-50 — Benchmark Tagalog clean-room affix segmentation throughput when lang-tl and bundled-dicts are active.
+// DD:DQ-51 — Benchmark Persian Hazm RTL segmentation throughput when lang-fa and bundled-dicts are active.
+// DD:DQ-52 — Benchmark Urdu RTL boundary-restoration throughput when lang-ur and bundled-dicts are active.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -170,11 +174,63 @@ fn main() {
             "Tốc độ truyền dữ liệu mạng 5G đạt 1.250,5 Mbps vào ngày 27/12/2026 tại https://vnu.edu.vn.",
         ],
     );
+
+    #[cfg(all(feature = "lang-id", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "id-sastrawi",
+        "id",
+        &[
+            "Perekonomian nasional mempengaruhi kesejahteraan masyarakat dan pembangunan pemberdayaan desa.",
+            "Mereka membacakannya buku-buku perpustakaan sekolah pada 15 Jan. 2026 dengan harga Rp1.500.000.",
+            "Prof. Dr. Budi Santoso, S.H., M.Kes. menyampaikan pendapatnya mengenai kinerja tim peneliti.",
+        ],
+    );
+
+    #[cfg(all(feature = "lang-tl", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "tl-affix",
+        "tl",
+        &[
+            "Tayo'y bumili ng prutas sa palengke habang naglilinis ang mga mag-aaral sa paaralan.",
+            "Siya'y nag-aral nang mabuti kaya pinag-aralan at sinulatan ang kasaysayan araw-araw.",
+            "Kailangan naming bayaran ang upa, linisin ang bakuran, at tulungan ang mga magsasaka.",
+        ],
+    );
+
+    #[cfg(all(feature = "lang-fa", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "fa-hazm",
+        "fa",
+        &[
+            "پژوهشگران دانشگاه تهران کتاب‌های علمی پدرم را بررسی می‌کنند و گزارش می‌نویسند.",
+            "در سال ۱۴۰۵ ه.ش مجموع ۱۲کتاب و ۲۵مجله با تخفیف ۱۵.۵٪ در نمایشگاه فروخته شد.",
+            "دانشجویان مقاله‌های پژوهشی خود را نوشتند و به نشانی info@daneshgah.ac.ir فرستادند.",
+        ],
+    );
+
+    #[cfg(all(feature = "lang-ur", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "ur-boundary",
+        "ur",
+        &[
+            "حکومت نے تعلیم کے بجٹ میں 20فیصد اضافہ کردیا اور منصوبہ جلد مکمل ہوگیا۔",
+            "وہ کل لاہورمیں اپنے دوست سے ملنے جارہاہے اور اردوکا نیا ناول پڑھ رہاہے۔",
+            "سائنسدانوں نے یونیورسٹی میں تحقیق اور مطالعہ کرکے بہترین نتائج پیش کیے۔",
+        ],
+    );
 }
 
 #[cfg(all(
     feature = "bundled-dicts",
-    any(feature = "lang-th", feature = "lang-zh", feature = "lang-vi")
+    any(
+        feature = "lang-th",
+        feature = "lang-zh",
+        feature = "lang-vi",
+        feature = "lang-id",
+        feature = "lang-tl",
+        feature = "lang-fa",
+        feature = "lang-ur"
+    )
 ))]
 fn bench_language_pipeline(label: &str, lang: &str, samples: &[&str]) {
     let nlp = match spacy_segmenters::blank(lang) {

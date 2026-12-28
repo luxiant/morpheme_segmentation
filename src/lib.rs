@@ -18,8 +18,8 @@
 //!   randomized `HashMap` iteration in favor of `BTreeMap` collections, zero-allocation
 //!   [`PrefixMatchIter`] searches, and pure-integer `Q40` fixed-point `i64` dynamic programming.
 //! - **Lock-free concurrency and bounded I/O:** Shares lexicons and engines through immutable
-//!   `Arc` buffers (`Send + Sync`) while enforcing explicit [`SegmenterLimits`] across input
-//!   text, external files, and zlib decompression.
+//!   reference-counted buffers (`Send + Sync`) while enforcing explicit [`SegmenterLimits`] across
+//!   input text, external files, and zlib decompression.
 //!
 //! # Feature Flags
 //!
@@ -28,7 +28,7 @@
 //! | `default` | Yes | Enables `archetype-a` and `bundled-dicts` | Core `spacy-resf-*` crates only |
 //! | `bundled-dicts` | Yes | Embeds compressed core lexicons (up to 2 MiB uncompressed per language) | None |
 //! | `archetype-a` | Yes | Enables `engines::rule_pack` compiler (`RulePackSpec`, `RulePackLanguageSpec`) | None |
-//! | `archetype-b` | No | Enables `engines::affix_fst` contracts (9 agglutinative/clitic language groups) | None |
+//! | `archetype-b` | No | Enables `engines::affix_fst` scanner, three-tier granularity projector, affix machine, and RTL normalizer | None |
 //! | `archetype-c` | No | Enables `engines::trie_dag` solvers (`DagShortestPathSolver`, `DagWeightedDpSolver`, `BiMmSolver`) and flat-arena `ScrdrTree` | None |
 //! | `archetype-d` | No | Enables `engines::morph_lattice` contracts (Korean and Japanese lattice engines) | None |
 //! | `lang-<iso>` | No | Selects an individual language (`lang-en`, `lang-fr`, `lang-th`, `lang-zh`, `lang-vi`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
@@ -37,7 +37,6 @@
 //! # Quick Start
 //!
 //! ```rust
-//! use std::sync::Arc;
 //! use spacy_infra::error::Result;
 //! use spacy_segmenters::{
 //!     BlankOptions, NormalizedView, RawMorphemeSpan, RawSegmenter, SegmentationGranularity,
@@ -77,6 +76,20 @@
 //! }
 //!
 //! # fn main() -> Result<()> {
+//! #[cfg(all(feature = "lang-id", feature = "bundled-dicts"))]
+//! {
+//!     let id_nlp = spacy_segmenters::blank("id")?;
+//!     let id_doc = id_nlp.call("Mereka membacakannya di rumah.")?;
+//!     assert_eq!(id_doc.text(), "Mereka membacakannya di rumah.");
+//! }
+//!
+//! #[cfg(all(feature = "lang-fa", feature = "bundled-dicts"))]
+//! {
+//!     let fa_nlp = spacy_segmenters::blank("fa")?;
+//!     let fa_doc = fa_nlp.call("کتاب‌های پدرم اینجاست.")?;
+//!     assert_eq!(fa_doc.text(), "کتاب‌های پدرم اینجاست.");
+//! }
+//!
 //! #[cfg(all(feature = "lang-th", feature = "bundled-dicts"))]
 //! {
 //!     let th = spacy_segmenters::blank("th")?;
@@ -112,7 +125,7 @@
 //!
 //! let nlp = language_with_segmenter(
 //!     "xx",
-//!     Arc::new(WhitespaceDemoSegmenter),
+//!     std::sync::Arc::new(WhitespaceDemoSegmenter),
 //!     BlankOptions::new().with_register_extensions(true),
 //! )?;
 //! let doc = nlp.call("Hello\u{3000}Rust!")?;
@@ -130,7 +143,7 @@
 //! | [`diag`] | Deterministic diagnostic trace types ([`ExplainStep`]) |
 //! | [`span`] | Original-byte morpheme spans ([`RawMorphemeSpan`], [`RawSubMorpheme`]) and monotonic UTF-8 boundary checks |
 //! | [`norm`] | Piecewise monotonic normalization view ([`NormalizedView`]) with reverse byte projection |
-//! | [`chunk`] | Linear-time paragraph and Unicode script-transition chunking ([`ScriptChunker`]) |
+//! | [`chunk`] | Linear-time paragraph, newline ([`line_chunk_ranges`]), and Unicode script-transition chunking ([`ScriptChunker`]) |
 //! | [`lexicon`] | Immutable [`SafeDoubleArrayTrie`], [`PrefixMatchIter`], [`FstRuntime`], and [`BoundedResourceLoader`] |
 //! | [`engines`] | [`RawSegmenter`] trait, [`SegmentationGranularity`], five-stage pipeline driver, and Archetypes A–D |
 //! | [`langs`] | Static 39-language-group (40 ISO code) catalog, active language packs, and explicit error routing |
@@ -142,22 +155,26 @@
 //!   [`LanguageRegistry`](spacy_language::LanguageRegistry) and
 //!   [`RegistryHub`](spacy_infra::registry::RegistryHub) instances, or call [`blank`] /
 //!   [`blank_with_options`] for self-contained setup.
-//! - Active language modules (28 languages total: 25 rule-pack languages `bg`, `bn`, `ca`, `cs`,
-//!   `da`, `de`, `el`, `en`, `es`, `fr`, `hr`, `it`, `la`, `lt`, `mk`, `nb`, `nl`, `pl`, `pt`,
-//!   `ro`, `ru`, `sk`, `sl`, `sv`, and `uk`, plus all 3 unspaced and syllable-combining
+//! - Active language modules (33 ISO codes across 32 language groups: 25 rule-pack languages
+//!   `bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`, `fr`, `hr`, `it`, `la`, `lt`, `mk`,
+//!   `nb`, `nl`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`, and `uk`; 5 affix, clitic, and RTL
+//!   languages `fa`, `id`, `ms`, `tl`, and `ur`; and 3 unspaced or syllable-combining
 //!   dictionary-graph languages `th`, `zh`, and `vi`) instantiate validated `spacy-resf` pipelines
 //!   directly via [`blank`], [`blank_with_options`], or [`register_segmenter_languages`] when their
 //!   corresponding `lang-<iso>` Cargo features are enabled. Embedded vocabulary files retain their
 //!   attributed upstream data licenses (`CC0-1.0` for `resources/th_words.zlib`, `MIT` for
-//!   `resources/zh_dict_small.zlib`, and `CC BY-SA 4.0` for Wiktionary headwords in
-//!   `resources/vi_words.zlib`). When `bundled-dicts` is disabled, `th`, `zh`, and `vi` require an
-//!   explicit custom dictionary through [`BlankOptions`] rather than degrading silently to
-//!   character or syllable splitting.
-//! - Deferred language packs (`12` remaining cataloged ISO codes across `11` language groups:
-//!   `ar`, `fa`, `fi`, `he`, `hu`, `id`/`ms`, `ja`, `ko`, `tl`, `tr`, and `ur`) never fall
-//!   back silently to whitespace splitting; requesting an unimplemented pack returns
-//!   [`SpacyError::Unimplemented`](spacy_infra::error::SpacyError::Unimplemented), while disabled
-//!   or unknown ISO codes return [`SpacyError::Domain`](spacy_infra::error::SpacyError::Domain) (`E048`).
+//!   `resources/zh_dict_small.zlib`, `resources/id_words.zlib`, and `resources/fa_words.zlib`,
+//!   `CC BY-SA 4.0` for Wiktionary headwords in `resources/vi_words.zlib` and
+//!   `resources/tl_words.zlib`, and composite `MIT` plus `CC BY-SA 4.0` for
+//!   `resources/ur_words.zlib`). When `bundled-dicts` is disabled, dictionary-backed segmenters
+//!   (`id`, `ms`, `tl`, `fa`, `ur`, `th`, `zh`, and `vi`) require an explicit custom or external
+//!   lexicon through [`BlankOptions`] rather than degrading silently to character or whitespace
+//!   splitting.
+//! - Deferred language packs (`7` remaining cataloged ISO codes: `ar`, `fi`, `he`, `hu`, `ja`,
+//!   `ko`, and `tr`) never fall back silently to whitespace splitting; requesting an unimplemented
+//!   pack returns [`SpacyError::Unimplemented`](spacy_infra::error::SpacyError::Unimplemented),
+//!   while disabled or unknown ISO codes return
+//!   [`SpacyError::Domain`](spacy_infra::error::SpacyError::Domain) (`E048`).
 
 #![deny(unsafe_code)]
 
@@ -189,8 +206,18 @@ pub use bridge::{
     get_token_morphemes, language_with_segmenter, register_morpheme_extensions,
     register_segmenter_languages, register_segmenter_registries, set_token_morphemes,
 };
-pub use chunk::{ScriptChunker, ScriptGroup};
+pub use chunk::{
+    NonEmptyLines, ScriptChunker, ScriptGroup, iter_nonempty_lines, line_chunk_ranges,
+};
 pub use diag::ExplainStep;
+#[cfg(feature = "archetype-b")]
+pub use engines::affix_fst::{
+    AffixKind, AffixRuleMachine, AffixStripCandidate, AffixStripRule, AnalyzedMorpheme,
+    AnalyzedWord, AppliedAffixStep, CliticCompatibilityEngine, DEFAULT_MAX_AFFIX_BRANCH_CANDIDATES,
+    DEFAULT_MAX_AFFIX_STRIP_DEPTH, MonotonicEditBuilder, MorphemeRole, RtlCharNormalizer,
+    ScannedToken, ScannedTokenKind, StaticExceptionPiece, StaticWordException, WordPunctScanner,
+    WordPunctScannerConfig, is_supported_digit, project_analyzed_word, project_analyzed_words,
+};
 #[cfg(feature = "archetype-a")]
 pub use engines::rule_pack::{
     BaseExceptionFilterFn, BasePunctuationPreset, IsCurrencyFn, LikeNumFn, MorphParadigmAnalyzer,
@@ -200,9 +227,9 @@ pub use engines::rule_pack::{
 #[cfg(feature = "archetype-c")]
 pub use engines::trie_dag::{
     BiMmSolver, BiMmTieBreak, DagShortestPathSolver, DagWeightedDpSolver, FIXED_LN_ONE,
-    FIXED_LN_SCALE_SHIFT, MAX_SCRDR_DEPTH, NonEmptyLines, SCRDR_TAG_SENTINEL, SCRDR_WORD_SENTINEL,
-    ScrdrAction, ScrdrContext, ScrdrNode, ScrdrOperator, ScrdrPredicate, ScrdrSlot, ScrdrTree,
-    TrieDagEngine, WeightedDagEdge, fixed_ln_diff, iter_nonempty_lines, line_chunk_ranges,
+    FIXED_LN_SCALE_SHIFT, MAX_SCRDR_DEPTH, SCRDR_TAG_SENTINEL, SCRDR_WORD_SENTINEL, ScrdrAction,
+    ScrdrContext, ScrdrNode, ScrdrOperator, ScrdrPredicate, ScrdrSlot, ScrdrTree, TrieDagEngine,
+    WeightedDagEdge, fixed_ln_diff,
 };
 pub use engines::{
     EngineArchetype, RawSegmenter, SegmentationGranularity, run_segmentation_pipeline,
@@ -213,6 +240,17 @@ pub use langs::a::bn::{
 };
 #[cfg(feature = "lang-la")]
 pub use langs::a::la::{LatinEncliticOptions, segment_latin_enclitic_spans, split_latin_enclitic};
+#[cfg(feature = "lang-fa")]
+pub use langs::b::fa::{FA_STOP_WORDS, PersianHazmOptions, PersianHazmSegmenter, fa_like_num};
+#[cfg(feature = "lang-id")]
+pub use langs::b::id::{
+    ID_STOP_WORDS, MS_STOP_WORDS, MalayIndonesianOptions, MalayIndonesianSegmenter, id_is_currency,
+    id_like_num, is_invalid_affix_pair, is_precedence_adjusted, ms_is_currency, ms_like_num,
+};
+#[cfg(feature = "lang-tl")]
+pub use langs::b::tl::{TL_STOP_WORDS, TagalogAffixOptions, TagalogAffixSegmenter, tl_like_num};
+#[cfg(feature = "lang-ur")]
+pub use langs::b::ur::{UR_STOP_WORDS, UrduOptions, UrduSegmenter, ur_like_num};
 #[cfg(feature = "lang-th")]
 pub use langs::c::th::{
     TH_STOP_WORDS, THAI_NEWMM_MAX_GRAPH_SIZE, THAI_SAFE_SCAN_BEGIN_CHARS, THAI_SAFE_SCAN_END_CHARS,

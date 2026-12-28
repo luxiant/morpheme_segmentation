@@ -22,10 +22,12 @@ Core Runtime Dependencies and Upstream Baseline
   Copyright (C) 2016-2025 ExplosionAI GmbH, 2016 spaCy GmbH, 2015 Matthew Honnibal
   License: MIT License
   Scope: Language-specific punctuation, tokenizer exception, stop-word,
-  LIKE_NUM, and IS_CURRENCY tables adapted from `spacy/lang/*` (including Thai
-  `spacy/lang/th`, Chinese `spacy/lang/zh`, and Vietnamese `spacy/lang/vi`
-  stop-word, `LIKE_NUM`, and example sentence tables), and offline golden
-  tokenizer parity test cases adapted from `spacy/tests/lang/*`.
+  LIKE_NUM, IS_CURRENCY, and writing-system tables adapted from `spacy/lang/*`
+  (including Indonesian `spacy/lang/id`, Malay `spacy/lang/ms`, Tagalog
+  `spacy/lang/tl`, Persian `spacy/lang/fa`, Urdu `spacy/lang/ur`, Thai
+  `spacy/lang/th`, Chinese `spacy/lang/zh`, and Vietnamese `spacy/lang/vi`),
+  and offline golden tokenizer parity test cases adapted from
+  `spacy/tests/lang/*`.
 
 ================================================================================
 Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
@@ -35,10 +37,11 @@ Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
   Source: `pythainlp/corpus/words_th.txt` from PyThaiNLP
   (https://github.com/PyThaiNLP/pythainlp)
   License: Creative Commons Zero v1.0 Universal (CC0-1.0)
-  Preparation: Deduplicated (62,106 unique entries), sorted in ascending UTF-8
-  byte order, and compressed with zlib level 9. Share-alike corpora distributed
-  separately in PyThaiNLP (such as Thai Wikipedia titles, Volubilis, and Thai
-  names lists) are excluded from this file.
+  Preparation: Deduplicated (62,106 unique entries; 1,520,230 bytes
+  uncompressed), sorted in ascending UTF-8 byte order, and compressed with zlib
+  level 9 (301,233 bytes). Share-alike corpora distributed separately in
+  PyThaiNLP (such as Thai Wikipedia titles, Volubilis, and Thai names lists)
+  are excluded from this file.
 
 - `resources/zh_dict_small.zlib` (Chinese core frequency lexicon)
   Source: `extra_dict/dict.txt.small` from Jieba
@@ -46,8 +49,8 @@ Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
   Copyright (c) 2013 Sun Junyi
   License: MIT License
   Preparation: Part-of-speech column stripped to two-column `word freq` pairs
-  (109,750 unique entries), sorted in ascending UTF-8 byte order, and
-  compressed with zlib level 9.
+  (109,750 unique entries; 1,294,008 bytes uncompressed), sorted in ascending
+  UTF-8 byte order, and compressed with zlib level 9 (584,868 bytes).
 
 - `resources/vi_words.zlib` (Vietnamese multi-syllable compound word list)
   Source: Vietnamese (`lang_code == "vi"`) headword entries from Wiktionary
@@ -63,6 +66,63 @@ Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
   entries; 533,470 bytes uncompressed), sorted in ascending UTF-8 byte order,
   and compressed with zlib level 9 (166,224 bytes). No VLSP 2013 or GPL-derived
   vocabulary data is included in this file.
+
+- `resources/id_words.zlib` (Indonesian and Malay shared root lexicon)
+  Source: `data/kata-dasar.txt` from Sastrawi
+  (https://github.com/sastrawi/sastrawi)
+  Copyright (c) 2015 Andy Librian
+  License: MIT License
+  Preparation: Lowercased, stripped of 1 malformed line (`oper "v,"`),
+  deduplicated (29,931 unique pure ASCII roots; 236,286 bytes uncompressed),
+  sorted in ascending UTF-8 byte order, and compressed with zlib level 9
+  (85,626 bytes).
+
+- `resources/tl_words.zlib` (Tagalog unaffixed root lexicon)
+  Source: Tagalog (`lang_code == "tl"`) headword entries from Wiktionary
+  (https://www.wiktionary.org/) extracted by wiktextract / kaikki.org
+  (https://kaikki.org/dictionary/Tagalog/)
+  Copyright: Wiktionary contributors and kaikki.org / Tatu Ylonen
+  License: Creative Commons Attribution-ShareAlike 4.0 International
+  (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/)
+  Preparation and modifications: Excluded non-root parts of speech (`affix`,
+  `prefix`, `suffix`, `infix`, `circumfix`, `proverb`, `phrase`), multi-word
+  phrases, `form_of` inflections, and entries marked with explicit affix or
+  reduplication etymology templates; lowercased, deduplicated (21,284 unique
+  unaffixed roots; 171,563 bytes uncompressed), sorted in ascending UTF-8 byte
+  order, and compressed with zlib level 9 (63,274 bytes).
+
+- `resources/fa_words.zlib` (Persian verb stems, abbreviations, and core words)
+  Source: `hazm/data/verbs.dat`, `hazm/data/abbreviations.dat`, and top-ranked
+  entries from `hazm/data/words.dat` in Hazm
+  (https://github.com/roshan-research/hazm)
+  Copyright (c) 2013 Alireza Nourian
+  License: MIT License
+  Preparation: Combined all 693 `past#present` verb stem pairs (`#VERBS`), 202
+  abbreviations (`#ABBRS`), and the deterministic `(-freq, word)` core subset
+  of `words.dat` normalized under monotonic Persian character rules (27,132
+  positive-frequency words in `#POS_WORDS` and 113,591 zero-frequency words in
+  `#ZERO_WORDS`; 141,618 total entries; 1,799,994 bytes uncompressed), and
+  compressed with zlib level 9 (442,417 bytes).
+
+- `resources/ur_words.zlib` (Urdu multi-word split pairs and core vocabulary)
+  Sources and Composite Licenses:
+  1. `WORDS_SPACE` joined compound mappings from UrduHack
+     (https://github.com/urduhack/urduhack, Copyright (c) 2018 Urdu Hack) and
+     Urdu lexical tables from spaCy v3.8.21 (`spacy/lang/ur`, Copyright (C)
+     2016-2025 ExplosionAI GmbH) — MIT License.
+  2. Urdu (`lang_code == "ur"`) single-word headword entries from Wiktionary
+     (https://www.wiktionary.org/) extracted by wiktextract / kaikki.org
+     (https://kaikki.org/dictionary/Urdu/, Copyright Wiktionary contributors
+     and kaikki.org / Tatu Ylonen) — Creative Commons Attribution-ShareAlike
+     4.0 International (CC BY-SA 4.0,
+     https://creativecommons.org/licenses/by-sa/4.0/).
+  Preparation and modifications: Normalized under monotonic Urdu character and
+  diacritic rules, retaining 3,343 byte-aligned `#WORDS_SPACE` split pairs
+  (excluding 6 malformed upstream entries) and 9,166 deduplicated normalized
+  single-word headwords in `#WORDS` (12,509 total entries; 198,657 bytes
+  uncompressed), sorted in ascending UTF-8 byte order, and compressed with zlib
+  level 9 (53,934 bytes). UrduHack's neural `SentencePiece` model (`wtk.py`) is
+  excluded.
 
 ================================================================================
 Permissive Reference Implementations and Eligible Upstream Sources
@@ -90,10 +150,6 @@ permissively licensed projects:
   semantics, and test sentences adapted in `src/langs/c/zh.rs` and
   `tests/fixtures/parity/zh.jsonl`.
 
-- Sudachi (https://github.com/WorksApplications/Sudachi)
-  Copyright Works Applications Co., Ltd. and Sudachi contributors
-  License: Apache License, Version 2.0 (Apache-2.0)
-
 - RDRsegmenter (https://github.com/datquocnguyen/RDRsegmenter)
   Copyright (C) 2017-2019 Dat Quoc Nguyen
   License: Apache License, Version 2.0 (Apache-2.0)
@@ -104,6 +160,34 @@ permissively licensed projects:
   `src/engines/trie_dag.rs` and `src/langs/c/vi.rs`. All VLSP 2013-derived or
   unverified upstream data files (`Model.RDR`, `VnVocab`, `Train_gold.txt`, and
   hardcoded word lists in `Vocabulary.java`) are excluded from this repository.
+
+- Sastrawi (https://github.com/sastrawi/sastrawi)
+  Copyright (c) 2015 Andy Librian
+  License: MIT License
+  Scope: Enhanced Confix Stripping (`ECS`) visitor ordering, precedence
+  adjustment and invalid affix-pair specifications, 58 prefix disambiguator
+  rules (`1a` through `42`), `LoopPengembalianAkhiran` suffix restoration,
+  plural reduplication stemming, and functional test cases adapted in
+  `src/langs/b/id.rs`.
+
+- Hazm (https://github.com/roshan-research/hazm)
+  Copyright (c) 2013 Alireza Nourian
+  License: MIT License
+  Scope: Monotonic Persian character and intra-word `ZWNJ` normalization
+  (excluding multi-word Basmala expansion and whitespace insertion/deletion),
+  `Conjugation` verb inflection reverse-mapping, and noun suffix stemming
+  adapted in `src/langs/b/fa.rs`. Statistical and neural taggers are excluded.
+
+- UrduHack (https://github.com/urduhack/urduhack)
+  Copyright (c) 2018 Urdu Hack
+  License: MIT License
+  Scope: Monotonic Urdu character, two-codepoint combining pair, and diacritic
+  folding rules (`normalization/character.py`) and `WORDS_SPACE` multi-word
+  boundary restoration adapted in `src/langs/b/ur.rs` without `SentencePiece`.
+
+- Sudachi (https://github.com/WorksApplications/Sudachi)
+  Copyright Works Applications Co., Ltd. and Sudachi contributors
+  License: Apache License, Version 2.0 (Apache-2.0)
 
 - Open Korean Text (https://github.com/open-korean-text/open-korean-text)
   Copyright Open Korean Text contributors
@@ -124,10 +208,6 @@ permissively licensed projects:
   GPL / LGPL / BSD tri-license; the L-BFGS training module and external
   dictionaries are excluded)
 
-- UrduHack (https://github.com/urduhack/urduhack)
-  Copyright (c) 2018 Urdu Hack
-  License: MIT License
-
 - CLTK — Classical Language Toolkit (https://github.com/cltk/cltk)
   Copyright (c) 2013 Kyle P. Johnson
   License: MIT License
@@ -143,14 +223,6 @@ permissively licensed projects:
   composition, poorna virama, and visarga normalization) adapted for
   piecewise monotonic reverse projection in `src/langs/a/bn.rs`.
 
-- Sastrawi (https://github.com/sastrawi/sastrawi)
-  Copyright (c) 2015 Andy Librian
-  License: MIT License
-
-- Hazm (https://github.com/roshan-research/hazm)
-  Copyright (c) 2013 Alireza Nourian
-  License: MIT License
-
 - pragmatic_segmenter (https://github.com/diasks2/pragmatic_segmenter)
   Copyright (c) 2016 Kevin Dias
   License: MIT License (Dutch abbreviation entries incorporated via
@@ -165,7 +237,7 @@ No AGPL, GPL, or LGPL source code or dictionaries, and no non-commercial
 trained models or lexicons), are bundled in this repository or published crate
 archive. Embedded `bundled-dicts` vocabulary assets are strictly limited to
 uncompressed sizes of 2 MiB or less per language under `Apache-2.0`, `MIT`,
-`BSD`, `CC0-1.0`, or attributed `CC BY-SA 4.0` terms. Languages or large
-dictionaries outside these bounds are supported exclusively through clean-room
-pure-Rust algorithms and runtime external resource loaders
+`BSD`, `CC0-1.0`, `CC BY 4.0`, or attributed `CC BY-SA 4.0` terms. Languages or
+large dictionaries outside these bounds are supported exclusively through
+clean-room pure-Rust algorithms and runtime external resource loaders
 (`BoundedResourceLoader`).

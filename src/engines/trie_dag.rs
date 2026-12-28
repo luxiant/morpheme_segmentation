@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use spacy_infra::error::{Result, SpacyError};
 
+pub use crate::chunk::{NonEmptyLines, iter_nonempty_lines, line_chunk_ranges};
 use crate::lexicon::{BoundedResourceLoader, SafeDoubleArrayTrie};
 use crate::limits::SegmenterLimits;
 
@@ -36,85 +37,6 @@ pub const FIXED_LN_ONE: i64 = 1_i64 << FIXED_LN_SCALE_SHIFT;
 
 const INTERNAL_LN_SHIFT: u32 = 56;
 const LN2_Q56: u128 = atanh_series_two_q56(1, 3);
-
-/// Iterator yielding non-empty line slices `(line_start_byte, line_slice)` split strictly at
-/// `\r\n` and `\n` boundaries.
-#[derive(Debug, Clone)]
-pub struct NonEmptyLines<'a> {
-    text: &'a str,
-    cursor: usize,
-}
-
-impl<'a> Iterator for NonEmptyLines<'a> {
-    type Item = (usize, &'a str);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let bytes = self.text.as_bytes();
-        let len = bytes.len();
-
-        while self.cursor < len {
-            let start = self.cursor;
-            let mut nl_offset = None;
-            for (idx, &b) in bytes[start..].iter().enumerate() {
-                if b == b'\n' {
-                    nl_offset = Some(start + idx);
-                    break;
-                }
-            }
-
-            let line_end = match nl_offset {
-                Some(nl_pos) => {
-                    self.cursor = nl_pos + 1;
-                    if nl_pos > start && bytes[nl_pos - 1] == b'\r' {
-                        nl_pos - 1
-                    } else {
-                        nl_pos
-                    }
-                }
-                None => {
-                    self.cursor = len;
-                    len
-                }
-            };
-
-            if start < line_end {
-                return Some((start, &self.text[start..line_end]));
-            }
-        }
-
-        None
-    }
-}
-
-impl std::iter::FusedIterator for NonEmptyLines<'_> {}
-
-/// Splits `text` strictly on `\r\n` and `\n` delimiters, yielding `(line_start_byte, line_slice)`
-/// pairs for every non-empty line in ascending byte order.
-///
-/// Inline script transitions, spaces, tabs, and standalone `\r` characters not followed by `\n`
-/// remain inside the yielded line slice.
-///
-/// # Examples
-///
-/// ```rust
-/// use spacy_segmenters::engines::trie_dag::iter_nonempty_lines;
-///
-/// let lines: Vec<(usize, &str)> = iter_nonempty_lines("\nB超 100%\r\n\nHelloๆ\n").collect();
-/// assert_eq!(lines, vec![(1, "B超 100%"), (13, "Helloๆ")]);
-/// ```
-#[must_use]
-pub const fn iter_nonempty_lines(text: &str) -> NonEmptyLines<'_> {
-    NonEmptyLines { text, cursor: 0 }
-}
-
-/// Collects [`iter_nonempty_lines`] into document-relative UTF-8 byte ranges suitable for
-/// overriding [`RawSegmenter::chunk_ranges`](crate::engines::RawSegmenter::chunk_ranges).
-#[must_use]
-pub fn line_chunk_ranges(text: &str) -> Vec<Range<usize>> {
-    iter_nonempty_lines(text)
-        .map(|(start, line)| start..(start + line.len()))
-        .collect()
-}
 
 /// Computes the `Q40` (`1_i64 << 40`) fixed-point natural logarithm difference
 /// `round((ln(max(freq, 1)) - ln(max(total, 1))) * 2^40)` using pure integer arithmetic.

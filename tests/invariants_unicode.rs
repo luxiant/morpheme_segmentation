@@ -25,6 +25,11 @@ use spacy_segmenters::{
 // DD:DQ-35 — Verify Thai combining marks and char-indexed safe_mode long texts reconstruct original UTF-8 text without panics.
 // DD:DQ-36 — Verify Chinese mixed Han-Latin-emoji-fullwidth-space texts reconstruct original UTF-8 text in DagDp and BiMm modes.
 // DD:DQ-43 — Verify Vietnamese stacked diacritics, intra-compound single spaces, and non-ASCII spaces preserve lossless Doc::text() == input.
+// DD:DQ-47 — Verify all 3 SegmentationGranularity tiers preserve Doc::text() == input and emit zero empty tokens across Archetype B.
+// DD:DQ-49 — Verify Indonesian and Malay clitics, infixes, hyphenated reduplications, and apostrophes reconstruct losslessly.
+// DD:DQ-50 — Verify Tagalog contractions and discontinuous -um-/-in- infixes reconstruct losslessly across all 3 granularities.
+// DD:DQ-51 — Verify Persian monotonic RTL normalization, ZWNJ edits, and clitics reconstruct original UTF-8 text losslessly.
+// DD:DQ-52 — Verify Urdu monotonic RTL normalization, WORDS_SPACE joins, and post-non-joiner splits reconstruct original text losslessly.
 
 #[test]
 fn empty_and_whitespace_only_inputs_preserve_exact_text() {
@@ -140,7 +145,11 @@ fn enabled_archetype_a_languages_preserve_lossless_unicode_text_and_non_empty_to
 
     for entry in LANGUAGE_CATALOG {
         if entry.is_feature_enabled && entry.is_implemented {
-            if entry.archetype == EngineArchetype::ArchetypeC && !cfg!(feature = "bundled-dicts") {
+            if matches!(
+                entry.archetype,
+                EngineArchetype::ArchetypeB | EngineArchetype::ArchetypeC
+            ) && !cfg!(feature = "bundled-dicts")
+            {
                 assert!(blank(entry.lang_code).is_err());
                 continue;
             }
@@ -471,6 +480,240 @@ fn vietnamese_stacked_diacritics_compounds_and_whitespace_preserve_lossless_text
         let bundled_nlp = blank("vi").unwrap();
         for &input in &cases {
             let doc = bundled_nlp.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+    }
+}
+
+#[cfg(feature = "lang-id")]
+#[test]
+fn malay_indonesian_three_granularities_preserve_lossless_text_without_empty_tokens() {
+    use spacy_segmenters::{BlankOptions, MalayIndonesianOptions, blank_with_options};
+
+    let custom_roots = [
+        "baca", "buku", "pukul", "ambil", "laku", "langgan", "kerja", "rata", "malaikat", "nikmat",
+        "untung", "baik",
+    ];
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  Kupukul bukumukah? Mereka membacakannya di rumah! 👨‍👩‍👧‍👦🦀\r\n\tMalaikat-malaikat-Nya & nikmat-Ku  ",
+        "(Ma'arif?) berkata kepada S.Kom. tentang buku-buku, sayur-mayur, dan Jokowi-Ahok...dia--pergi.",
+        "Kinerja rerata pelangganmukah Rp1.500.000 (12,5%) pada 15 Jan. dan 20 Jul. 2026.",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        let id_nlp = blank_with_options(
+            "id",
+            BlankOptions::new()
+                .with_granularity(gran)
+                .with_register_extensions(true)
+                .with_malay_indonesian_options(
+                    MalayIndonesianOptions::new().with_replace_roots(custom_roots),
+                ),
+        )
+        .unwrap();
+
+        for &input in &cases {
+            let doc = id_nlp.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+
+        #[cfg(feature = "lang-ms")]
+        {
+            let ms_nlp = blank_with_options(
+                "ms",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_register_extensions(true)
+                    .with_malay_indonesian_options(
+                        MalayIndonesianOptions::new_malay().with_replace_roots(custom_roots),
+                    ),
+            )
+            .unwrap();
+            for &input in &cases {
+                let doc = ms_nlp.call(input).unwrap();
+                assert_eq!(doc.text(), input);
+                for tok in doc.iter() {
+                    assert!(!tok.text().is_empty());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "lang-tl")]
+#[test]
+fn tagalog_discontinuous_infixes_and_contractions_preserve_lossless_text_across_all_granularities()
+{
+    use spacy_segmenters::{BlankOptions, TagalogAffixOptions, blank_with_options};
+
+    let custom_roots = [
+        "bili", "sulat", "basa", "kain", "aral", "linis", "tanong", "bayad", "tulong", "kahoy",
+        "puno", "araw", "ibig", "nood",
+    ];
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  Tayo'y bumili at bumibili sa'yo! Ano'ng sinulat at sinulatan niya? 👨‍👩‍👧‍👦🦀\r\n\tPapa'no 'di mag-aaral  ",
+        "Isa'y naglilinis, baya'y mangahoy, siya'y mamumuno, at nawa'y araw-araw bayaran ang tulungan.",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        let nlp = blank_with_options(
+            "tl",
+            BlankOptions::new()
+                .with_granularity(gran)
+                .with_register_extensions(true)
+                .with_tagalog_options(TagalogAffixOptions::new().with_replace_roots(custom_roots)),
+        )
+        .unwrap();
+
+        for &input in &cases {
+            let doc = nlp.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+
+        // Discontinuous infix `-um-` (`bumili`) never shatters into empty or inverted spans even in MorphemeSplit.
+        let inf_doc = nlp.call("bumili sinulatan").unwrap();
+        assert_eq!(inf_doc.text(), "bumili sinulatan");
+        assert_eq!(inf_doc.get(0).unwrap().text(), "bumili");
+        if gran == SegmentationGranularity::MorphemeSplit {
+            assert_eq!(inf_doc.get(1).unwrap().text(), "sinulat");
+            assert_eq!(inf_doc.get(2).unwrap().text(), "an");
+        }
+    }
+}
+
+#[cfg(feature = "lang-fa")]
+#[test]
+fn persian_rtl_monotonic_edits_zwnj_and_clitics_preserve_lossless_text_across_all_granularities() {
+    use spacy_segmenters::{
+        BlankOptions, PersianHazmOptions, PersianHazmSegmenter, blank_with_options,
+    };
+
+    let seg = PersianHazmSegmenter::with_options(
+        PersianHazmOptions::new()
+            .with_replace_words(["کتاب", "پدر", "خانه", "جدید", "بزرگ", "اینجا", "خوب"])
+            .with_replace_verbs(["رفت#رو", "دید#بین", "نوشت#نویس"]),
+    )
+    .unwrap();
+
+    // Clean Persian text with already-canonical ZWNJ takes the zero-copy Cow::Borrowed fast path.
+    let clean = "کتاب\u{200C}های پدرم روی میز است.";
+    let clean_view = seg.normalize(clean).unwrap();
+    assert!(!clean_view.is_modified());
+
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  من به دانشگاه می\u{200C}روم و میروم! او كِتَابٌ جَدِيدٌ و ۱۲کتاب خرید. 👨‍👩‍👧‍👦🦀\r\n\tکتابهای پدرم و خانه\u{200C}ام خوبست؟  ",
+        "«پردازش زبان طبیعی» — در سال ۱۴۰۵ ه.ش و ۵۰۰ ق.م و قرن پنجم .ق بررسی شد.",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        let nlp = blank_with_options(
+            "fa",
+            BlankOptions::new()
+                .with_granularity(gran)
+                .with_register_extensions(true)
+                .with_persian_options(
+                    PersianHazmOptions::new()
+                        .with_replace_words([
+                            "کتاب",
+                            "پدر",
+                            "خانه",
+                            "جدید",
+                            "بزرگ",
+                            "اینجا",
+                            "خوب",
+                            "دانشگاه",
+                        ])
+                        .with_replace_verbs(["رفت#رو", "دید#بین", "خرید#خر"]),
+                ),
+        )
+        .unwrap();
+
+        for &input in &cases {
+            let doc = nlp.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+    }
+}
+
+#[cfg(feature = "lang-ur")]
+#[test]
+fn urdu_rtl_monotonic_edits_and_unspaced_joins_preserve_lossless_text_across_all_granularities() {
+    use spacy_segmenters::{BlankOptions, UrduOptions, UrduSegmenter, blank_with_options};
+
+    let opts = UrduOptions::new()
+        .with_replace_words([
+            "پاکستان",
+            "فیصد",
+            "لاہور",
+            "اردو",
+            "خدا",
+            "کتاب",
+            "آزاد",
+            "ہونے",
+            "ہونا",
+            "کھانا",
+        ])
+        .with_words_space_entry("کردیا", ["کر", "دیا"])
+        .with_words_space_entry("جارہاہے", ["جا", "رہا", "ہے"]);
+
+    let seg = UrduSegmenter::with_options(opts.clone()).unwrap();
+    let clean = "میرا پاکستان خوبصورت ہے۔";
+    let clean_view = seg.normalize(clean).unwrap();
+    assert!(!clean_view.is_modified());
+
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  پَاکِسْتَان میں 20فیصد اضافہ كِرديا! Aliyaنے اردوکا مطالعہ کیا۔ 👨‍👩‍👧‍👦🦀\r\n\tوہ لاہورمیں جارہاہے؟  ",
+        "خدانے انسان کو علم دیا، کھانے اور ہونے کے بعد ملک آزادہے۔",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        let nlp = blank_with_options(
+            "ur",
+            BlankOptions::new()
+                .with_granularity(gran)
+                .with_register_extensions(true)
+                .with_urdu_options(opts.clone()),
+        )
+        .unwrap();
+
+        for &input in &cases {
+            let doc = nlp.call(input).unwrap();
             assert_eq!(doc.text(), input);
             for tok in doc.iter() {
                 assert!(!tok.text().is_empty());

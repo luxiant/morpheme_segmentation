@@ -31,6 +31,14 @@ use crate::bridge::tokenizer::SegmenterDocTokenizer;
 #[cfg(feature = "archetype-a")]
 use crate::engines::rule_pack::MorphParadigmAnalyzer;
 use crate::engines::{EngineArchetype, RawSegmenter, SegmentationGranularity};
+#[cfg(feature = "lang-fa")]
+use crate::langs::b::fa::{PersianHazmOptions, PersianHazmSegmenter};
+#[cfg(feature = "lang-id")]
+use crate::langs::b::id::{MalayIndonesianOptions, MalayIndonesianSegmenter};
+#[cfg(feature = "lang-tl")]
+use crate::langs::b::tl::{TagalogAffixOptions, TagalogAffixSegmenter};
+#[cfg(feature = "lang-ur")]
+use crate::langs::b::ur::{UrduOptions, UrduSegmenter};
 #[cfg(feature = "lang-th")]
 use crate::langs::c::th::{ThaiNewmmOptions, ThaiNewmmSegmenter};
 #[cfg(feature = "lang-vi")]
@@ -54,6 +62,8 @@ use crate::limits::SegmenterLimits;
 // DD:DQ-40 — Route all 3 active Archetype C languages (th, zh, vi) through SegmenterLanguageSpec and BlankOptions.
 // DD:DQ-43 — Bind VietnameseOptions custom dictionary and .RDR rule-tree overrides directly in blank_with_options.
 // DD:DQ-44 — Bind Vietnamese STOP_WORDS and LIKE_NUM on SegmenterLanguageSpec and direct BlankOptions pipelines.
+// DD:DQ-46 — Route active Archetype B languages (id, ms, tl, fa, ur) through SegmenterLanguageSpec and BlankOptions.
+// DD:DQ-53 — Bind Archetype B defaults (STOP_WORDS, LIKE_NUM, IS_CURRENCY, RTL WritingSystem) and custom BlankOptions overrides.
 
 /// Canonical `@tokenizers` factory identifier registered in [`RegistryHub`].
 pub const SEGMENTER_TOKENIZER_FACTORY: &str = "spacy_segmenters.SegmenterTokenizer.v1";
@@ -93,6 +103,7 @@ impl LanguageSpec for SegmenterLanguageSpec {
             nlp_sec.insert("tokenizer", ConfigValue::Section(tok_sec));
         }
 
+        crate::langs::b::configure_archetype_b_defaults(self.lang_code, &mut defaults);
         crate::langs::c::configure_archetype_c_defaults(self.lang_code, &mut defaults);
 
         defaults
@@ -212,6 +223,18 @@ pub struct BlankOptions<'a> {
     /// Optional Vietnamese (`vi`) `BiMM` / `SCRDR` configuration, lexicon, and `.RDR` rule overrides.
     #[cfg(feature = "lang-vi")]
     pub vietnamese_options: Option<VietnameseOptions>,
+    /// Optional Indonesian (`id`) and Malay (`ms`) `Sastrawi` ECS configuration and lexicon overrides.
+    #[cfg(feature = "lang-id")]
+    pub malay_indonesian_options: Option<MalayIndonesianOptions>,
+    /// Optional Tagalog (`tl`) affix-stripping configuration and root lexicon overrides.
+    #[cfg(feature = "lang-tl")]
+    pub tagalog_options: Option<TagalogAffixOptions>,
+    /// Optional Persian (`fa`) `Hazm` configuration, word lexicon, and verb table overrides.
+    #[cfg(feature = "lang-fa")]
+    pub persian_options: Option<PersianHazmOptions>,
+    /// Optional Urdu (`ur`) configuration and `WORDS_SPACE` / word lexicon overrides.
+    #[cfg(feature = "lang-ur")]
+    pub urdu_options: Option<UrduOptions>,
     /// Optional caller-managed [`LanguageRegistry`].
     pub lang_registry: Option<&'a LanguageRegistry>,
     /// Optional caller-managed [`FactoryRegistry`] (defaults to `spacy-rules` built-in factories).
@@ -245,6 +268,22 @@ impl fmt::Debug for BlankOptions<'_> {
         #[cfg(feature = "lang-vi")]
         {
             s.field("vietnamese_options", &self.vietnamese_options);
+        }
+        #[cfg(feature = "lang-id")]
+        {
+            s.field("malay_indonesian_options", &self.malay_indonesian_options);
+        }
+        #[cfg(feature = "lang-tl")]
+        {
+            s.field("tagalog_options", &self.tagalog_options);
+        }
+        #[cfg(feature = "lang-fa")]
+        {
+            s.field("persian_options", &self.persian_options);
+        }
+        #[cfg(feature = "lang-ur")]
+        {
+            s.field("urdu_options", &self.urdu_options);
         }
         s.field("lang_registry", &self.lang_registry)
             .field("factory_registry", &self.factory_registry)
@@ -311,6 +350,41 @@ impl<'a> BlankOptions<'a> {
     #[must_use]
     pub fn with_vietnamese_options(mut self, vietnamese_options: VietnameseOptions) -> Self {
         self.vietnamese_options = Some(vietnamese_options);
+        self
+    }
+
+    /// Configures Indonesian (`id`) or Malay (`ms`) `Sastrawi` ECS segmentation options and root lexicons.
+    #[cfg(feature = "lang-id")]
+    #[must_use]
+    pub fn with_malay_indonesian_options(
+        mut self,
+        malay_indonesian_options: MalayIndonesianOptions,
+    ) -> Self {
+        self.malay_indonesian_options = Some(malay_indonesian_options);
+        self
+    }
+
+    /// Configures Tagalog (`tl`) affix-stripping options and root lexicons.
+    #[cfg(feature = "lang-tl")]
+    #[must_use]
+    pub fn with_tagalog_options(mut self, tagalog_options: TagalogAffixOptions) -> Self {
+        self.tagalog_options = Some(tagalog_options);
+        self
+    }
+
+    /// Configures Persian (`fa`) `Hazm` lemmatizer/clitic options and external/custom lexicons.
+    #[cfg(feature = "lang-fa")]
+    #[must_use]
+    pub fn with_persian_options(mut self, persian_options: PersianHazmOptions) -> Self {
+        self.persian_options = Some(persian_options);
+        self
+    }
+
+    /// Configures Urdu (`ur`) unspaced boundary-restoration options and lexicons.
+    #[cfg(feature = "lang-ur")]
+    #[must_use]
+    pub fn with_urdu_options(mut self, urdu_options: UrduOptions) -> Self {
+        self.urdu_options = Some(urdu_options);
         self
     }
 }
@@ -539,7 +613,15 @@ fn attach_paradigm_analyzer_pipe(
 
 type DirectSegmenterTriple = (&'static str, Arc<dyn RawSegmenter>, bool);
 
-#[cfg(any(feature = "lang-th", feature = "lang-zh", feature = "lang-vi"))]
+#[cfg(any(
+    feature = "lang-th",
+    feature = "lang-zh",
+    feature = "lang-vi",
+    feature = "lang-id",
+    feature = "lang-tl",
+    feature = "lang-fa",
+    feature = "lang-ur"
+))]
 fn extract_custom_direct_segmenter(
     lang: &str,
     canonical_target: &str,
@@ -587,10 +669,74 @@ fn extract_custom_direct_segmenter(
             out = Some(("vi", Arc::new(seg), serializable));
         }
     }
+    #[cfg(feature = "lang-id")]
+    if let Some(id_opts) = options.malay_indonesian_options.take() {
+        let static_canon = match canonical_target {
+            "id" => "id",
+            "ms" => "ms",
+            _ => {
+                return Err(SpacyError::InvalidInput(format!(
+                    "BlankOptions::malay_indonesian_options is only valid for Indonesian ('id') or Malay ('ms'), found '{lang}'"
+                )));
+            }
+        };
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !id_opts.uses_external_resources();
+            let seg = MalayIndonesianSegmenter::with_options_for_lang(static_canon, id_opts)?;
+            out = Some((static_canon, Arc::new(seg), serializable));
+        }
+    }
+    #[cfg(feature = "lang-tl")]
+    if let Some(tl_opts) = options.tagalog_options.take() {
+        if canonical_target != "tl" {
+            return Err(SpacyError::InvalidInput(format!(
+                "BlankOptions::tagalog_options is only valid for Tagalog ('tl'), found '{lang}'"
+            )));
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !tl_opts.uses_external_resources();
+            let seg = TagalogAffixSegmenter::with_options(tl_opts)?;
+            out = Some(("tl", Arc::new(seg), serializable));
+        }
+    }
+    #[cfg(feature = "lang-fa")]
+    if let Some(fa_opts) = options.persian_options.take() {
+        if canonical_target != "fa" {
+            return Err(SpacyError::InvalidInput(format!(
+                "BlankOptions::persian_options is only valid for Persian ('fa'), found '{lang}'"
+            )));
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !fa_opts.uses_external_resources();
+            let seg = PersianHazmSegmenter::with_options(fa_opts)?;
+            out = Some(("fa", Arc::new(seg), serializable));
+        }
+    }
+    #[cfg(feature = "lang-ur")]
+    if let Some(ur_opts) = options.urdu_options.take() {
+        if canonical_target != "ur" {
+            return Err(SpacyError::InvalidInput(format!(
+                "BlankOptions::urdu_options is only valid for Urdu ('ur'), found '{lang}'"
+            )));
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !ur_opts.uses_external_resources();
+            let seg = UrduSegmenter::with_options(ur_opts)?;
+            out = Some(("ur", Arc::new(seg), serializable));
+        }
+    }
     Ok(out)
 }
 
-#[cfg(not(any(feature = "lang-th", feature = "lang-zh", feature = "lang-vi")))]
+#[cfg(not(any(
+    feature = "lang-th",
+    feature = "lang-zh",
+    feature = "lang-vi",
+    feature = "lang-id",
+    feature = "lang-tl",
+    feature = "lang-fa",
+    feature = "lang-ur"
+)))]
 const fn extract_custom_direct_segmenter(
     _lang: &str,
     _canonical_target: &str,
