@@ -16,6 +16,8 @@ use spacy_infra::error::{Result, SpacyError};
 // DD:DQ-9 — Keep Layer 1 span types decoupled from Layer 5 bridge extension types.
 // DD:DQ-10 — Represent Stage 2/3 segmentation outputs as original-byte RawMorphemeSpan records.
 // DD:DQ-43 — Record constituent Vietnamese compound syllables on RawMorphemeSpan::sub_morphemes.
+// DD:DQ-69 — Carry fine-grained morphological tag metadata on RawMorphemeSpan for lattice segmenters.
+// DD:DQ-73 — Propagate fine-grained language POS tags from RawMorphemeSpan to Doc tokens.
 
 /// Fine-grained constituent sub-morpheme or syllable anchored to byte offsets inside a parent [`RawMorphemeSpan`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +28,8 @@ pub struct RawSubMorpheme {
     pub lemma: Option<Box<str>>,
     /// Optional coarse Universal Dependencies part-of-speech tag.
     pub upos: Option<Pos>,
+    /// Optional fine-grained language-specific part-of-speech tag (`TAG`).
+    pub tag: Option<Box<str>>,
     /// Deterministically sorted morphological feature key-value pairs.
     pub feats: BTreeMap<Box<str>, Box<str>>,
     /// Static identifier of the rule or lexicon path that produced this sub-morpheme.
@@ -40,6 +44,7 @@ impl RawSubMorpheme {
             orig_span,
             lemma: None,
             upos: None,
+            tag: None,
             feats: BTreeMap::new(),
             rule_tag,
         }
@@ -78,6 +83,8 @@ pub struct RawMorphemeSpan {
     pub lemma: Option<Box<str>>,
     /// Optional coarse Universal Dependencies part-of-speech tag.
     pub upos: Option<Pos>,
+    /// Optional fine-grained language-specific part-of-speech tag (`TAG`).
+    pub tag: Option<Box<str>>,
     /// Deterministically sorted morphological feature key-value pairs.
     pub feats: BTreeMap<Box<str>, Box<str>>,
     /// Static identifier of the rule or lexicon path that produced this span.
@@ -96,6 +103,7 @@ impl RawMorphemeSpan {
             norm_form: None,
             lemma: None,
             upos: None,
+            tag: None,
             feats: BTreeMap::new(),
             rule_tag,
             sub_morphemes: Vec::new(),
@@ -120,6 +128,13 @@ impl RawMorphemeSpan {
     #[must_use]
     pub const fn with_upos(mut self, upos: Pos) -> Self {
         self.upos = Some(upos);
+        self
+    }
+
+    /// Sets the fine-grained language-specific part-of-speech tag (`TAG`).
+    #[must_use]
+    pub fn with_tag(mut self, tag: impl Into<Box<str>>) -> Self {
+        self.tag = Some(tag.into());
         self
     }
 

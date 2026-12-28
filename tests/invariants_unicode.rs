@@ -147,7 +147,9 @@ fn enabled_archetype_a_languages_preserve_lossless_unicode_text_and_non_empty_to
         if entry.is_feature_enabled && entry.is_implemented {
             if matches!(
                 entry.archetype,
-                EngineArchetype::ArchetypeB | EngineArchetype::ArchetypeC
+                EngineArchetype::ArchetypeB
+                    | EngineArchetype::ArchetypeC
+                    | EngineArchetype::ArchetypeD
             ) && !cfg!(feature = "bundled-dicts")
             {
                 assert!(blank(entry.lang_code).is_err());
@@ -986,6 +988,64 @@ fn hungarian_lengthening_assimilation_e_clitic_and_degrees_preserve_lossless_tex
 
             for &input in &cases {
                 let doc = nlp.call(input).unwrap();
+                assert_eq!(doc.text(), input);
+                for tok in doc.iter() {
+                    assert!(!tok.text().is_empty());
+                }
+            }
+        }
+    }
+}
+
+// DD:DQ-69 — Verify atomic UTF-8 reverse projection on single-codepoint colloquial Korean fusions without empty tokens.
+// DD:DQ-70 — Verify lossless Doc::text() == input across all 3 granularities on Korean colloquial text, Hanja, fullwidth spaces, and emojis.
+#[cfg(feature = "lang-ko")]
+#[test]
+fn korean_colloquial_fusions_and_mixed_scripts_preserve_lossless_text_across_all_granularities() {
+    use spacy_segmenters::{BlankOptions, KoreanOptions, blank_with_options};
+
+    let custom_opts = KoreanOptions::new().with_extra_nouns(["뇬뇨", "츄쵸", "서울", "타워"]);
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  입니닼ㅋㅋㅋㅋ 오노딘가 땡큐우우우우우! 👨‍👩‍👧‍👦🦀\r\n\t부(富)는 1982~1983\u{3000}서울  ",
+        "안됔ㅋㅋㅋㅋ 무의식중에 손들어버려섴ㅋㅋㅋㅋ 머구뮤ㅠㅠ 가쟝 용기있는 사람이 머굼 되는거즤?",
+        "『9시 반의 당구』, 사과·배·복숭아… mechanickim@openkoreantext.org @nlpenguin #이쁜자전거 $twtr",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        let nlp = blank_with_options(
+            "ko",
+            BlankOptions::new()
+                .with_granularity(gran)
+                .with_register_extensions(true)
+                .with_korean_options(custom_opts.clone()),
+        )
+        .unwrap();
+
+        for &input in &cases {
+            let doc = nlp.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+
+        #[cfg(feature = "bundled-dicts")]
+        {
+            let bundled_nlp = blank_with_options(
+                "ko",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_register_extensions(true),
+            )
+            .unwrap();
+            for &input in &cases {
+                let doc = bundled_nlp.call(input).unwrap();
                 assert_eq!(doc.text(), input);
                 for tok in doc.iter() {
                     assert!(!tok.text().is_empty());

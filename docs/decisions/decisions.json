@@ -537,6 +537,54 @@
       "basis": "3-3 STOP-0·STOP-1·STOP-2에서 실측한 HFST-OL 바이너리 포맷 규격과 Zemberek·Kotus 2024·Wiktionary 헝가리어·spaCy v3.8.21 원천 데이터의 어휘 수 및 직렬화 바이트 크기가 실제 내장 리소스 및 코드와 일치하도록 고정하기 위함이다.",
       "source": "3-3 (2026-12-28)",
       "status": "active"
+    },
+    {
+      "id": "DQ-68",
+      "title": "이연 O-4 발화 및 아키타입 D 2단계(4-1/4-2) 순차 활성화 경계",
+      "statement": "Arc 4 개막과 함께 결정 원장의 이연 항목 O-4 상태를 살아 있음에서 발화로 전환한다. 4-1 페이즈에서는 L3 MorphLatticeEngine 듀얼 결정론적 i64 스코어러(HeuristicProfileScorer 및 StaticMatrixScorer)와 외부 MeCab·mecab-ko 호환 정적 사전 로더, 그리고 한국어(ko) 형태소 분절기(KoreanSegmenter)와 내장 사전(resources/ko_words.zlib)을 우선 구현하여 누적 활성 범위를 38개 언어군(39개 ISO 코드)으로 확장한다. 차기 4-2 페이즈로 분할된 일본어(ja)는 4-1 완료 시점까지 무음 공백 폴백 없이 기존과 동일하게 Err(SpacyError::Unimplemented { deferred_id: \"O-4\" })를 반환한다.",
+      "basis": "아키타입 D의 공통 유계 격자 생성기, 듀얼 정수 스코어러, 외부 정적 사전 로더, 원자적 코드포인트 역투영 계약을 한국어(ko)에서 먼저 완성하고 검증한 뒤, 문자 카테고리 OOV와 경로 재작성 플러그인이 결합되는 일본어(ja)로 안전하게 확장하기 위함이다.",
+      "source": "4-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-69",
+      "title": "아키타입 D 공통 개행 청킹·공백 스킵 격자·원자적 역투영 및 듀얼 i64 스코어러 규격",
+      "statement": "아키타입 D에 속하는 모든 RawSegmenter는 혼합 스크립트 어휘와 문장 단위 연접 및 좌측 공백 페널티 문맥을 보존하도록 chunk_ranges를 L1 crate::chunk::line_chunk_ranges 개행(\\r\\n, \\n) 경계로 오버라이드하며, 단일 초장문 줄이 SegmenterLimits::max_lattice_edges_per_chunk(기본 65,536) 상한에 근접할 때만 문장부호·공백 경계에서 결정론적 보조 분할을 수행한다. 격자 내부에서 반각 공백은 노드로 삽입하지 않고 건너뛰되 직후 시작 후보에 preceded_by_space 플래그를 기록해 직전 비공백 노드와 직접 연접시키고 비공백 단조 스팬만 방출하여 L5 build_lossless_doc(DQ-10)가 공백 복원을 전담하게 한다. 단일 원문 UTF-8 코드포인트 내부에서 형태소가 융합·축약되거나 괄호 읽기가 마스킹될 때는 빈 토큰(E031) 방출과 코드포인트 중간 절단을 금지하고 해당 원문 바이트 전체를 선행 어간·어절 스팬에 원자적으로 귀속시킨 뒤 세부 형태소 열을 norm_form, lemma, RawMorphemeSpan::sub_morphemes(Token._.morphemes)에 기록한다. L0~L3 비순환 경계(DQ-9)와 #![deny(unsafe_code)] 안에서 배율 10,000 고정소수점 i64 기반 HeuristicProfileScorer와 단일 가중 비터비 점화식(w_conn * C_conn + w_morph * C_word + I[space] * P_space) 기반 StaticMatrixScorer를 구현하고, 동점 시 (누적 비용 오름차순 -> 경로 토큰 수 오름차순 -> 직전 노드 시작 바이트 오름차순 -> 정칙 품사·어휘 ID 오름차순) 전순서 규칙으로 승자를 고정하며 CRF 학습기(lbfgs.cpp, learner*.cpp)와 mmap.h는 영구 배제한다.",
+      "basis": "한·일 형태소 분석에서 문장 단위 비터비 문맥과 비파괴 원문 복원 불변식(F-3)을 동시에 충족하고, 부동소수점 반올림 차이나 잠금 경합이 없는 결정론적 다중 스레드 추론(F-2, F-4)을 보장하기 위함이다.",
+      "source": "4-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-70",
+      "title": "한국어(ko) Okt 기반 분절기, 순수 Apache-2.0 내장 사전 및 3단 분절 입도 규격",
+      "statement": "한국어(ko) 기본 분절기 KoreanSegmenter(KoreanOptions)는 Open Korean Text(Apache-2.0)의 한글 음절·자모 분해 및 조합, 구어체 종성·반복자·오타·종성 ㄴ 서술격 조사 단조 정규화, 문자종 청커, 규칙·불규칙 용언 활용 전개 및 기본형 어간 복원, 품사 전이 DP 토크나이저 및 1음절 명사 병합을 순수 안전 Rust로 구현하며 어구 추출기와 QA 도구는 제외한다. 기본 내장 사전(resources/ko_words.zlib)은 DQ-5 제외 대상인 wikipedia_title_nouns.txt를 배제하고 순수 Apache-2.0 코어 33개 사전과 entity-freq.txt.gz의 고빈도 엔트리를 결합하여 비압축 1,800,000 B 이하로 구축한다. 3단계 분절 입도(DQ-8)는 기본값 MorphemeSplit에서 체언+조사·접두사·파생접미사뿐 아니라 음절 경계가 분리되는 용언 어간과 선어말·어말어미까지 분할하되 단일 음절 내부 축약 융합형은 비어 있지 않은 실존 음절 경계로 스냅한 뒤 lemma와 sub_morphemes에 세부 형태소를 기록하며, CliticSplit에서는 체언+조사를 분리하고 용언 활용형 전체는 단일 토큰으로 유지하며, WordWithMorph에서는 공백·구두점 기준 어절을 유지한다.",
+      "basis": "루트 Cargo.toml의 SPDX 라이선스 변경과 2 MiB 용량 초과 없이 자급자족 가능한 한국어 형태소 분절기를 내장하면서도, 기본 MorphemeSplit 입도의 최소 형태소 일관성과 Okt 원본 용언 결합 호환성(CliticSplit)을 모두 제공하기 위함이다.",
+      "source": "4-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-71",
+      "title": "일본어(ja, 4-2 대상) JUMAN 7.0 + Sudachi 하이브리드 내장 아키텍처 및 SplitMode 매핑 선제 고정",
+      "statement": "4-1에서 구축하는 L3 MorphLatticeEngine과 StaticMatrixScorer가 차기 4-2 일본어(ja) 분절기를 재설계 없이 수용하도록 내장 아키텍처 경계를 선제 고정한다. 연접행렬과 표면형 전개 CSV만으로 2 MiB 상한을 초과하는 mecab-ipadic(구 ICOT 조항 동반)과 mecab-jumandic은 크레이트 내장에서 배제한다. 대신 4-2 기본 내장 일본어 엔진은 JUMAN 7.0(BSD-3-Clause)의 미활용 어간 사전·JUMAN.katuyou 활용 패러다임·연접 비용(w_conn=4, w_morph=1) 위에 Sudachi(Apache-2.0)의 입력 정규화(rewrite.def, 소문자화, 보호 집합 제외 NFKC, 장음 축약, 요미가나 무시)·char.def 및 unk.def 문자 카테고리 OOV·경로 재작성(JoinNumeric, JoinKatakanaOov)을 결합한 하이브리드 구조로 구축한다. resources/ja_words.zlib는 Wikipedia.dic을 배제한 핵심 어간·폐쇄류·문법 정제본과 Sudachi 문법 설정 5종을 비압축 1,800,000 B 이하로 수록하며, 3단 입도는 MorphemeSplit = SplitMode::A(단단위, 기본값), CliticSplit = SplitMode::B(중단위), WordWithMorph = SplitMode::C(장단위 복합명사 유지)로 1:1 매핑한다.",
+      "basis": "표면 활용형 전개로 인한 사전 용량 폭증을 미활용 어간과 런타임 활용 패러다임 결합으로 해결하여 DQ-5 상한과 허가형 라이선스 경계(F-1)를 지키고, 4-1 코어 엔진의 문자 카테고리 OOV와 가중치 파라미터가 4-2와 직결되도록 보장하기 위함이다.",
+      "source": "4-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-72",
+      "title": "아키타입 D 외부 MeCab·mecab-ko 호환 정적 사전 로더 규격 및 64 MiB 기본 상한 유지",
+      "statement": "외부 mecab-ko-dic 및 일본어 Sudachi·MeCab 정적 사전 주입을 위한 공통 인터페이스는 BoundedResourceLoader 기반 MeCab·mecab-ko 호환 정적 사전 번들 로더(*.csv 어휘표, matrix.def 또는 리틀엔디언 i16 matrix.bin, char.def, unk.def, left-space-penalty-factor 파싱을 포함한 dicrc)와 인메모리·평문 사용자 사전 추가 API로 구성하며, 외부 파일 경로 주입 시 DocTokenizer::is_serializable() == false 계약을 강제한다. SegmenterLimits::max_resource_bytes의 전역 기본값(64 MiB, DQ-11)은 그대로 유지하되, 비압축 총량이 64 MiB를 초과하는 대형 외부 사전을 적재할 때는 호출자가 BlankOptions 또는 언어별 옵션의 limits를 명시적으로 상향하여 주입하도록 규정한다.",
+      "basis": "기본 메모리 방어 상한(DQ-11)과 #![deny(unsafe_code)] 안전성을 약화시키지 않으면서도 은전한닢(mecab-ko-dic) 및 표준 MeCab 계열 대형 외부 사전을 결정론적 StaticMatrixScorer로 수용하기 위함이다.",
+      "source": "4-1 (2026-12-28)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-73",
+      "title": "한국어(ko) L5 BlankOptions 통합, spaCy ko 어휘 속성·TAG_MAP 바인딩 및 오프라인 골든 Parity 기준",
+      "statement": "BlankOptions에 korean_options: Option<KoreanOptions> 직접 장착 슬롯을 추가하고, bundled-dicts 피처가 비활성화된 빌드에서 외부 사전을 주입하지 않고 기본 초기화를 호출하면 조용한 단자어·공백 폴백 없이 SpacyError::Config를 반환한다. L5 SegmenterLanguageSpec::defaults에는 spaCy ko(MIT)의 STOP_WORDS, TAG_MAP(세종·은전한닢 품사 태그 및 Okt KoreanPos에서 Pos UPOS로의 매핑), 한글·한자 수사를 포함한 ko_like_num을 바인딩한다. 아울러 Okt(Apache-2.0)·spaCy(MIT) 공식 테스트와 클린룸 문장만으로 구성된 tests/fixtures/parity/ko.jsonl(28건 이상) 및 순수 Rust 합성 mecab-ko 미니 사전 번들 테스트를 구축하여 기본 MorphemeSplit 기준 토큰·공백·lemma 일치, 3단 입도 전환과 구어체 종성 융합·이모지 혼합문 Doc::text() == input 무손실 복원, 좌측 공백 페널티 및 is_serializable() == false 계약, 미착수 ja의 O-4 에러 유지를 검증한다.",
+      "basis": "외부 런타임 없이 순수 오프라인 Rust 테스트 환경에서 한국어 형태소 분절의 정확성, 무사전·외부 사전 피처 조합 계약, spacy-resf 파이프라인 호환성을 일괄 보증하기 위함이다.",
+      "source": "4-1 (2026-12-28)",
+      "status": "active"
     }
   ]
 }

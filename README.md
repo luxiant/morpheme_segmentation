@@ -6,13 +6,13 @@
 [![MSRV](https://img.shields.io/badge/MSRV-1.95-blue?style=flat)](#installation)
 [![License](https://img.shields.io/crates/l/spacy-resf-segmenters.svg?style=flat)](LICENSE)
 
-`spacy-resf-segmenters` (`spacy_segmenters`) provides pure-Rust rule-based, affix/clitic, finite-state transducer (`FST`), and dictionary-graph word and morpheme segmentation targeting 39 language groups (40 ISO codes) for [`spacy-resf`](https://crates.io/crates/spacy-resf) v1.0 pipelines (aligned with Python `spaCy` v3 conventions, `Zemberek-NLP` and `TRmorph` Turkish morphotactics, Kotus `Nykysuomen sanalista` Finnish gradation classes, `NYUAD Camel Morph` MSA compatibility matrices, `Sastrawi` Enhanced Confix Stripping, `Hazm` Persian lemmatization, `UrduHack` deterministic boundary rules, `PyThaiNLP` 5.x `newmm`, `Jieba` 0.42 non-statistical DAG rules, and `RDRsegmenter` `SCRDR` rule evaluation). Distributed under the `Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0` SPDX expression (`Apache-2.0` for all Rust source code, with individual `bundled-dicts` vocabulary files retaining their upstream data licenses), the crate maintains unidirectional dependencies on the MIT `spacy-resf` core crates without neural runtimes, C/C++ bindings, or GPL-family assets.
+`spacy-resf-segmenters` (`spacy_segmenters`) provides pure-Rust rule-based, affix/clitic, finite-state transducer (`FST`), dictionary-graph, and morphological lattice word and morpheme segmentation targeting 39 language groups (40 ISO codes) for [`spacy-resf`](https://crates.io/crates/spacy-resf) v1.0 pipelines (aligned with Python `spaCy` v3 conventions, `Open Korean Text` Korean morphological analysis, `MeCab` and `mecab-ko` connection-matrix Viterbi scoring, `Zemberek-NLP` and `TRmorph` Turkish morphotactics, Kotus `Nykysuomen sanalista` Finnish gradation classes, `NYUAD Camel Morph` MSA compatibility matrices, `Sastrawi` Enhanced Confix Stripping, `Hazm` Persian lemmatization, `UrduHack` deterministic boundary rules, `PyThaiNLP` 5.x `newmm`, `Jieba` 0.42 non-statistical DAG rules, and `RDRsegmenter` `SCRDR` rule evaluation). Distributed under the `Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0` SPDX expression (`Apache-2.0` for all Rust source code, with individual `bundled-dicts` vocabulary files retaining their upstream data licenses), the crate maintains unidirectional dependencies on the MIT `spacy-resf` core crates without neural runtimes, C/C++ bindings, or GPL-family assets.
 
 ## Design Guarantees
 
 - `#![deny(unsafe_code)]` enforced across all library, benchmark, and workspace automation targets.
-- Lossless character and byte reconstruction (`Doc::text() == input`) across normalization edits, right-to-left (`RTL`) scripts, and unspaced scripts through piecewise monotonic [`NormalizedView`] reverse projection and Stage 4 whitespace restoration.
-- Non-ML deterministic execution backed exclusively by `BTreeMap` collections, zero-allocation [`PrefixMatchIter`] searches over immutable [`SafeDoubleArrayTrie`] tables, bounded [`AffixRuleMachine`], three-slot [`CliticCompatibilityEngine`] matrices, binary `.hfstol` [`FstRuntime`] transducers with all six Flag Diacritic operators, [`MorphotacticFstEngine`] slot analyzers, and pure-integer `Q40` fixed-point `i64` dynamic programming.
+- Lossless character and byte reconstruction (`Doc::text() == input`) across normalization edits, colloquial syllable contractions, right-to-left (`RTL`) scripts, and unspaced scripts through piecewise monotonic [`NormalizedView`] reverse projection, atomic UTF-8 codepoint snapping, and Stage 4 whitespace restoration.
+- Non-ML deterministic execution backed exclusively by `BTreeMap` collections, zero-allocation [`PrefixMatchIter`] searches over immutable [`SafeDoubleArrayTrie`] tables, bounded [`AffixRuleMachine`], three-slot [`CliticCompatibilityEngine`] matrices, binary `.hfstol` [`FstRuntime`] transducers with all six Flag Diacritic operators, [`MorphotacticFstEngine`] slot analyzers, `10,000`-scaled fixed-point `i64` [`HeuristicProfileScorer`] and weighted [`StaticMatrixScorer`] lattice Viterbi solvers, and pure-integer `Q40` fixed-point `i64` dynamic programming.
 - Lock-free `Send + Sync` concurrency via reference-counted immutable lexicons and explicit registry injection (`LanguageRegistry` and `RegistryHub`) with zero global mutable state.
 - Defensive execution bounds (`SegmenterLimits` and `BoundedResourceLoader`) capping input text bytes, external lexicon sizes, entry counts, lattice edge expansions, and `zlib` decompression output.
 
@@ -28,7 +28,7 @@ Or declare the dependency in `Cargo.toml`:
 
 ```toml
 [dependencies]
-spacy-resf-segmenters = { version = "0.1", features = ["lang-en", "lang-tr", "lang-fi", "lang-hu", "lang-ar", "lang-he", "lang-id", "lang-fa", "lang-th", "lang-zh", "lang-vi"] }
+spacy-resf-segmenters = { version = "0.1", features = ["lang-en", "lang-ko", "lang-tr", "lang-fi", "lang-hu", "lang-ar", "lang-he", "lang-id", "lang-fa", "lang-th", "lang-zh", "lang-vi"] }
 ```
 
 ### Feature Flags
@@ -42,8 +42,8 @@ The default build compiles pure-Rust core infrastructure alongside the Archetype
 | `archetype-a` | Yes | Whitespace, regex affix, and exception rule-pack compiler (`RulePackSpec`, `RulePackLanguageSpec`, `MorphParadigmAnalyzer`) across 25 languages | None |
 | `archetype-b` | No | `WordPunctScanner`, `AnalyzedWord` three-tier granularity projector, bounded `AffixRuleMachine`, three-slot `CliticCompatibilityEngine` (with external BAMA and ALMORGEANA `.db` loaders), `MorphotacticFstEngine` (with pure-Rust `.hfstol` `FstRuntime` and `TRmorph`/`Omorfi`/`emMorph` tag adapters), and monotonic `RtlCharNormalizer` across all 9 language groups (10 ISO codes) | None |
 | `archetype-c` | No | Line-chunked `TrieDagEngine` solvers (`DagShortestPathSolver`, `Q40` `DagWeightedDpSolver`, single-trie `BiMmSolver`) and flat-arena `ScrdrTree` parser/evaluator across `th`, `zh`, and `vi` | None |
-| `archetype-d` | No | Candidate morpheme lattice and `i64` heuristic/matrix Viterbi scorer contracts (`ko`, `ja`) | None |
-| `lang-<iso>` | No | Enables an individual ISO language pack (`lang-en`, `lang-tr`, `lang-fi`, `lang-hu`, `lang-ar`, `lang-he`, `lang-id`, `lang-ms` -> `lang-id`, `lang-tl`, `lang-fa`, `lang-ur`, `lang-th`, `lang-zh`, `lang-vi`, etc.) | Enables matching `archetype-*` |
+| `archetype-d` | No | Bounded `MorphLattice`, dual `i64` scorers (`HeuristicProfileScorer`, `StaticMatrixScorer` with `left-space-penalty-factor`), `CharCategoryOovProvider` (`char.def`/`unk.def`), and external MeCab/`mecab-ko` static dictionary loader (`StaticLatticeDictionary`) | None |
+| `lang-<iso>` | No | Enables an individual ISO language pack (`lang-en`, `lang-ko`, `lang-tr`, `lang-fi`, `lang-hu`, `lang-ar`, `lang-he`, `lang-id`, `lang-ms` -> `lang-id`, `lang-tl`, `lang-fa`, `lang-ur`, `lang-th`, `lang-zh`, `lang-vi`, etc.) | Enables matching `archetype-*` |
 | `all-languages` | No | Enables all 40 `lang-*` flags across all 39 language groups | Core `spacy-resf-*` crates only |
 
 ## Quick Start
@@ -60,6 +60,13 @@ fn main() -> Result<()> {
         let fr = blank("fr")?;
         let doc = fr.call("Qu'est-ce que l'avion d'aujourd'hui?")?;
         assert_eq!(doc.text(), "Qu'est-ce que l'avion d'aujourd'hui?");
+    }
+
+    #[cfg(all(feature = "lang-ko", feature = "bundled-dicts"))]
+    {
+        let ko = blank("ko")?;
+        let doc = ko.call("서울 타워 근처에 살고 있습니다.")?;
+        assert_eq!(doc.text(), "서울 타워 근처에 살고 있습니다.");
     }
 
     #[cfg(all(feature = "lang-tr", feature = "bundled-dicts"))]
@@ -172,7 +179,7 @@ The workspace enforces a unidirectional acyclic hierarchy across two Cargo crate
 ```text
 spacy-resf-segmenters (src/lib.rs, resources/*.zlib)
   └── L5 bridge (doc_builder, tokenizer, extensions, registry)
-        └── L4 langs (40 ISO catalog, active packs in langs/a/*, langs/b/{ar,fa,fi,he,hu,id,tl,tr,ur} & langs/c/{th,zh,vi})
+        └── L4 langs (40 ISO catalog, active packs in langs/a/*, langs/b/{ar,fa,fi,he,hu,id,tl,tr,ur}, langs/c/{th,zh,vi} & langs/d/ko)
               └── L3 engines (RawSegmenter, rule_pack, affix_fst, trie_dag, morph_lattice)
                     └── L2 lexicon (SafeDoubleArrayTrie, PrefixMatchIter, FstRuntime [.hfstol], BoundedResourceLoader)
                           └── L1 span, norm, chunk
@@ -181,27 +188,27 @@ spacy-resf-segmenters (src/lib.rs, resources/*.zlib)
 
 | Crate | Layer / Role | Publishable |
 | --- | --- | --- |
-| `spacy-resf-segmenters` | Six-layer lossless segmentation pipeline, static rule packs, affix/clitic/FST/RTL analyzers, Trie-DAG solvers, and `spacy-resf` bridge | Yes |
+| `spacy-resf-segmenters` | Six-layer lossless segmentation pipeline, static rule packs, affix/clitic/FST/RTL analyzers, Trie-DAG solvers, morphological lattice engines, and `spacy-resf` bridge | Yes |
 | `xtask` | Dependency-free pure-Rust decision ledger validator and six-stage CI runner | No |
 
 ## Scope, Limitations, and Local Verification
 
 | Category | Items |
 | --- | --- |
-| Supported | 38 active ISO language codes (37 language groups) via `blank("<iso>")`, `blank_with_options`, and `LanguageRegistry`: 25 whitespace, affix, and exception rule-pack languages (`bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`, `fr`, `hr`, `it`, `la`, `lt`, `mk`, `nb`, `nl`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`, `uk`); all 10 agglutinative, clitic, RTL, and FST language codes across 9 language groups — Turkish (`tr`: `MorphotacticFstEngine`, Turkish dotted/dotless `İ`/`ı` casing, two-way and four-way vowel harmony, stop voicing, vowel drop, gemination, `CompoundP3sgRoot`, apostrophe case protection, external `.dict` and `.hfstol` loaders, `Apache-2.0` `Zemberek-NLP` `tr_words.zlib`, `TurkishOptions`), Finnish (`fi`: clean-room Kotus 2024 gradation `*`/`*A`–`*M`, 15 nominal cases, possessive suffixes, 140 negative contractions, stem-verified `-kin/-kaan/-ko/-han/-pa` enclitic splitting, bounded 2-part compounds, colon inflections `VTT:ssa`/`14:s`, external `.hfstol` loader, `CC BY 4.0` Kotus `fi_words.zlib`, `FinnishOptions`), Hungarian (`hu`: clean-room three-way vowel harmony, `á->a`/`é->e` vowel-lengthening restoration, digraph-aware `-val/-vel` and `-vá/-vé` total consonant assimilation, `#OBLIQUE`/`#FORMS` lookup, `-e` interrogative clitic splitting, degree/temperature/date hyphen protection `100°C-ben`/`2026-ban`, external `.hfstol` loader, `CC BY-SA 4.0` Wiktionary `hu_words.zlib`, `HungarianOptions`), Arabic (`ar`: three-slot `CliticCompatibilityEngine`, `UD_Arabic-PADT` `CliticSplit`, lossless `ل+ال` `"ل"`+`"لكتاب"` projection, `14كم` digit-unit split, 16 safe abbreviations, external BAMA 6-file and ALMORGEANA `.db` loaders, `CC BY 4.0` Camel Morph MSA v1.0 `ar_words.zlib`, `ArabicOptions`), Hebrew (`he`: clean-room `מש״ה וכל״ב` proclitic slots, fused definite articles, `Gershayim`/`Geresh` preservation, two-tier `CC BY-SA 4.0` Wiktionary `he_words.zlib`, `HebrewOptions`), Indonesian and Malay (`id`, `ms`: `Sastrawi` 58-rule ECS disambiguator, separated `id`/`ms` lexical tables, `MIT` `id_words.zlib`, `MalayIndonesianOptions`), Tagalog (`tl`: clean-room focus/aspect prefixes, nasal assimilation, reduplication, discontinuous `-um-/-in-` infixes, `CC BY-SA 4.0` `tl_words.zlib`, `TagalogAffixOptions`), Persian (`fa`: monotonic `RTL` normalizer, `Hazm` `Conjugation` verb lemmatizer, enclitic split, `MIT` `fa_words.zlib`, `PersianHazmOptions`), and Urdu (`ur`: monotonic `RTL` normalizer, `WORDS_SPACE` and post-non-joiner splitters, composite `MIT` + `CC BY-SA 4.0` `ur_words.zlib`, `UrduOptions`); and 3 unspaced or syllable-combining dictionary-graph languages — Thai (`th`: 29-rule `tcc_p`, `newmm`, `CC0-1.0` `th_words.zlib`), Chinese (`zh`: `Jieba` non-HMM `Q40` `DagDp` and `BiMm`, `MIT` `zh_dict_small.zlib`), and Vietnamese (`vi`: `BiMm` and flat-arena `ScrdrTree` `Rdr` modes, `CC BY-SA 4.0` `vi_words.zlib`); plus three-tier `SegmentationGranularity` (`WordWithMorph`, `CliticSplit`, `MorphemeSplit`), pure-Rust `.hfstol` `FstRuntime`, `Token._.morphemes`, `MorphParadigmAnalyzer`, `LatinEncliticOptions`, `bn_normalize_view`, and explicit `SpacyError::Config` errors when `bundled-dicts` is disabled without custom lexicons |
-| Unimplemented | 2 remaining language groups (2 cataloged ISO codes: `ja`, `ko`) covering Korean and Japanese morphological lattice engines, returning `SpacyError::Unimplemented` when feature-enabled or domain error `E048` when feature-disabled without silent whitespace fallback |
+| Supported | 39 active ISO language codes (38 language groups) via `blank("<iso>")`, `blank_with_options`, and `LanguageRegistry`: 25 whitespace, affix, and exception rule-pack languages (`bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`, `fr`, `hr`, `it`, `la`, `lt`, `mk`, `nb`, `nl`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`, `uk`); all 10 agglutinative, clitic, RTL, and FST language codes across 9 language groups: Turkish (`tr`: `MorphotacticFstEngine`, Turkish dotted/dotless `İ`/`ı` casing, two-way and four-way vowel harmony, stop voicing, vowel drop, gemination, `CompoundP3sgRoot`, apostrophe case protection, external `.dict` and `.hfstol` loaders, `Apache-2.0` `Zemberek-NLP` `tr_words.zlib`, `TurkishOptions`), Finnish (`fi`: clean-room Kotus 2024 gradation `*`/`*A`–`*M`, 15 nominal cases, possessive suffixes, 140 negative contractions, stem-verified `-kin/-kaan/-ko/-han/-pa` enclitic splitting, bounded 2-part compounds, colon inflections `VTT:ssa`/`14:s`, external `.hfstol` loader, `CC BY 4.0` Kotus `fi_words.zlib`, `FinnishOptions`), Hungarian (`hu`: clean-room three-way vowel harmony, `á->a`/`é->e` vowel-lengthening restoration, digraph-aware `-val/-vel` and `-vá/-vé` total consonant assimilation, `#OBLIQUE`/`#FORMS` lookup, `-e` interrogative clitic splitting, degree/temperature/date hyphen protection `100°C-ben`/`2026-ban`, external `.hfstol` loader, `CC BY-SA 4.0` Wiktionary `hu_words.zlib`, `HungarianOptions`), Arabic (`ar`: three-slot `CliticCompatibilityEngine`, `UD_Arabic-PADT` `CliticSplit`, lossless `ل+ال` `"ل"`+`"لكتاب"` projection, `14كم` digit-unit split, 16 safe abbreviations, external BAMA 6-file and ALMORGEANA `.db` loaders, `CC BY 4.0` Camel Morph MSA v1.0 `ar_words.zlib`, `ArabicOptions`), Hebrew (`he`: clean-room `מש״ה וכל״ב` proclitic slots, fused definite articles, `Gershayim`/`Geresh` preservation, two-tier `CC BY-SA 4.0` Wiktionary `he_words.zlib`, `HebrewOptions`), Indonesian and Malay (`id`, `ms`: `Sastrawi` 58-rule ECS disambiguator, separated `id`/`ms` lexical tables, `MIT` `id_words.zlib`, `MalayIndonesianOptions`), Tagalog (`tl`: clean-room focus/aspect prefixes, nasal assimilation, reduplication, discontinuous `-um-/-in-` infixes, `CC BY-SA 4.0` `tl_words.zlib`, `TagalogAffixOptions`), Persian (`fa`: monotonic `RTL` normalizer, `Hazm` `Conjugation` verb lemmatizer, enclitic split, `MIT` `fa_words.zlib`, `PersianHazmOptions`), and Urdu (`ur`: monotonic `RTL` normalizer, `WORDS_SPACE` and post-non-joiner splitters, composite `MIT` + `CC BY-SA 4.0` `ur_words.zlib`, `UrduOptions`); 3 unspaced or syllable-combining dictionary-graph languages: Thai (`th`: 29-rule `tcc_p`, `newmm`, `CC0-1.0` `th_words.zlib`), Chinese (`zh`: `Jieba` non-HMM `Q40` `DagDp` and `BiMm`, `MIT` `zh_dict_small.zlib`), and Vietnamese (`vi`: `BiMm` and flat-arena `ScrdrTree` `Rdr` modes, `CC BY-SA 4.0` `vi_words.zlib`); and Korean morphological lattice segmentation (`ko`: dual-backend `KoreanSegmenter` with `Open Korean Text` Hangul Jamo codec, monotonic colloquial/typo/coda-`ㄴ` normalizer, 21-branch plus `-르` irregular predicate conjugation and lemmatization, fixed-point `i64` `HeuristicProfileScorer`, three-tier `MorphemeSplit`/`CliticSplit`/`WordWithMorph` granularity, `spaCy` Korean `STOP_WORDS`, `TAG_MAP`, and `ko_like_num`, external `mecab-ko` static dictionary loader with `left-space-penalty-factor`, `Apache-2.0` `ko_words.zlib`, `KoreanOptions`); plus pure-Rust `.hfstol` `FstRuntime`, `Token._.morphemes`, `MorphParadigmAnalyzer`, `LatinEncliticOptions`, `bn_normalize_view`, and explicit `SpacyError::Config` errors when `bundled-dicts` is disabled without custom lexicons |
+| Unimplemented | 1 remaining language group (1 cataloged ISO code: `ja`) covering Japanese morphological lattice segmentation, returning `SpacyError::Unimplemented` when feature-enabled or domain error `E048` when feature-disabled without silent whitespace fallback |
 | Not Supported | Neural network tokenizers (including `SentencePiece`), statistical disambiguation models (`model_15k_v25.bin`), runtime parameter training (`L-BFGS`), `unsafe` memory-mapped (`mmap`) resource loaders, and bundled `AGPL`/`GPL`/`LGPL` code or non-commercial/proprietary treebank derivatives (`Omorfi`, `emMorph`, `HebMorph`, `PyArabic`, `CC BY-NC-*`, `VLSP 2013`) |
 
 Run the canonical six-stage workspace verification suite, single-language feature profiles, and throughput benchmark locally:
 
 ```bash
 cargo xtask ci
+cargo test --no-default-features --features "lang-ko,bundled-dicts"
+cargo test --no-default-features --features "lang-ko"
+cargo test --no-default-features --features "archetype-d"
 cargo test --no-default-features --features "lang-tr,bundled-dicts"
 cargo test --no-default-features --features "lang-fi,bundled-dicts"
 cargo test --no-default-features --features "lang-hu,bundled-dicts"
-cargo test --no-default-features --features "lang-tr,lang-fi,lang-hu"
-cargo test --no-default-features --features "lang-he,bundled-dicts"
-cargo test --no-default-features --features "lang-ar,bundled-dicts"
 cargo bench --bench throughput --all-features
 ```
 
@@ -223,5 +230,6 @@ Package SPDX license expression: `Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0`.
   - `resources/tr_words.zlib`: `Apache-2.0` (`Zemberek-NLP` Turkish `.dict` lexicons and root attributes).
   - `resources/fi_words.zlib`: `CC BY 4.0` (Institute for the Languages of Finland / Kotus `Nykysuomen sanalista 2024` Finnish headwords and gradation paradigms).
   - `resources/hu_words.zlib`: `CC BY-SA 4.0` (`Wiktionary` / `kaikki.org` Hungarian base lemmas, oblique stems, and inflected forms).
+  - `resources/ko_words.zlib`: `Apache-2.0` (`Open Korean Text` core 33 Korean dictionaries and `entity-freq` scores, excluding `wikipedia_title_nouns.txt`).
 
-Detailed copyright notices and upstream attributions for `spacy-resf`, Python `spaCy`, `Zemberek-NLP`, `TRmorph`, Kotus (`Nykysuomen sanalista`), `NYUAD CAMeL Lab` (`Camel Morph`), `Sastrawi`, `Hazm`, `UrduHack`, `PyThaiNLP`, `Jieba`, `Wiktionary` / `kaikki.org`, `RDRsegmenter`, and other reference implementations are recorded in [NOTICE](NOTICE).
+Detailed copyright notices and upstream attributions for `spacy-resf`, Python `spaCy`, `Open Korean Text`, `MeCab` and `mecab-ko`, `Zemberek-NLP`, `TRmorph`, Kotus (`Nykysuomen sanalista`), `NYUAD CAMeL Lab` (`Camel Morph`), `Sastrawi`, `Hazm`, `UrduHack`, `PyThaiNLP`, `Jieba`, `Wiktionary` / `kaikki.org`, `RDRsegmenter`, and other reference implementations are recorded in [NOTICE](NOTICE).

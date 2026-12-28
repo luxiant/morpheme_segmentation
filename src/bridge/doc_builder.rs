@@ -21,6 +21,7 @@ use crate::span::{RawMorphemeSpan, validate_monotonic_spans};
 // DD:DQ-8 — Project RawMorphemeSpan::sub_morphemes onto Token._.morphemes when registered on Vocab.
 // DD:DQ-10 — Absorb single inter-token ASCII spaces and emit non-trivial whitespace gaps as Pos::Space tokens.
 // DD:DQ-43 — Emit constituent Vietnamese compound syllables as multi-element MorphemeRecord arrays.
+// DD:DQ-73 — Assign fine-grained Token::tag_ annotations from RawMorphemeSpan::tag during lossless Doc assembly.
 
 enum PieceOrigin<'a> {
     WhitespaceGap,
@@ -145,6 +146,9 @@ pub fn build_lossless_doc(vocab: Arc<Vocab>, text: &str, spans: &[RawMorphemeSpa
                     if let Some(pos) = span.upos {
                         tok.set_pos(pos);
                     }
+                    if let Some(ref tag) = span.tag {
+                        tok.set_tag_str(tag)?;
+                    }
                     if let Some(ref lemma) = span.lemma {
                         tok.set_lemma_str(lemma)?;
                     }
@@ -228,6 +232,7 @@ mod tests {
                 .with_lemma("hello")
                 .with_norm_form("hello")
                 .with_upos(Pos::Intj)
+                .with_tag("UH")
                 .with_feat("Number", "Sing"),
             RawMorphemeSpan::new(8..13, "WORD").with_upos(Pos::Noun),
             RawMorphemeSpan::new(16..20, "WORD").with_upos(Pos::Propn),
@@ -237,6 +242,7 @@ mod tests {
         assert_eq!(doc.get(0).unwrap().pos(), Pos::Space);
         assert_eq!(doc.get(1).unwrap().text(), "Hello");
         assert_eq!(doc.get(1).unwrap().whitespace_(), " ");
+        assert_eq!(doc.get(1).unwrap().tag_().unwrap().as_ref(), "UH");
         assert_eq!(doc.get(1).unwrap().lemma_().unwrap().as_ref(), "hello");
         assert_eq!(doc.get(2).unwrap().text(), "world");
         assert_eq!(doc.get(3).unwrap().pos(), Pos::Space);

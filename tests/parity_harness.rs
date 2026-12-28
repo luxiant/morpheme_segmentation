@@ -37,6 +37,8 @@ use spacy_segmenters::SegmenterDocTokenizer;
 // DD:DQ-64 — Verify Finnish ("fi") blank pipeline against >= 25 clean-room Kotus 2024 + spaCy v3.8.21 JSONL parity fixtures.
 // DD:DQ-65 — Verify Hungarian ("hu") blank pipeline against >= 25 clean-room Wiktionary + spaCy v3.8.21 JSONL parity fixtures.
 // DD:DQ-66 — Verify simultaneous expected_tokens, expected_spaces, expected_lemmas, Sentencizer, and DocBin round-trips across tr, fi, and hu.
+// DD:DQ-70 — Verify Korean ("ko") blank pipeline default MorphemeSplit segmentation, irregular predicate lemmas, and colloquial norms.
+// DD:DQ-73 — Verify >= 28 Korean offline golden JSONL parity fixtures, Sentencizer, and DocBin round-trips.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParityFixture {
@@ -562,4 +564,10 @@ fn parity_hu_matches_wiktionary_spacy_clitic_fixtures() {
         25,
         "wiktionary-cc-by-sa-4.0-spacy-3.8.21-clitic-v1",
     );
+}
+
+#[cfg(all(feature = "lang-ko", feature = "bundled-dicts"))]
+#[test]
+fn parity_ko_matches_okt_spacy_morpheme_fixtures() {
+    run_language_parity_suite_with_upstream("ko", 28, "okt-2.3.1-spacy-3.8.21-morpheme-v1");
 }

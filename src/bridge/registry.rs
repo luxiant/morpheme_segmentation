@@ -55,6 +55,8 @@ use crate::langs::c::th::{ThaiNewmmOptions, ThaiNewmmSegmenter};
 use crate::langs::c::vi::{VietnameseOptions, VietnameseSegmenter};
 #[cfg(feature = "lang-zh")]
 use crate::langs::c::zh::{ChineseJiebaOptions, ChineseJiebaSegmenter};
+#[cfg(feature = "lang-ko")]
+use crate::langs::d::ko::{KoreanOptions, KoreanSegmenter};
 use crate::langs::{
     LANGUAGE_CATALOG, create_language_spec, create_raw_segmenter, lookup_catalog_entry,
 };
@@ -78,6 +80,9 @@ use crate::limits::SegmenterLimits;
 // DD:DQ-59 — Bind HebrewOptions and ArabicOptions direct injection slots and propagate external resource serializability.
 // DD:DQ-61 — Route all 10 active Archetype B languages (including tr, fi, hu) through SegmenterLanguageSpec and BlankOptions.
 // DD:DQ-66 — Bind TurkishOptions, FinnishOptions, and HungarianOptions direct injection slots and external .hfstol serializability.
+// DD:DQ-68 — Route active Korean (ko) under Archetype D while propagating O-4 Unimplemented on Japanese (ja).
+// DD:DQ-72 — Propagate is_serializable() == false when KoreanOptions references external mecab-ko or user lexicon files.
+// DD:DQ-73 — Bind Korean STOP_WORDS, WritingSystem, LIKE_NUM, and BlankOptions::korean_options direct injection.
 
 /// Canonical `@tokenizers` factory identifier registered in [`RegistryHub`].
 pub const SEGMENTER_TOKENIZER_FACTORY: &str = "spacy_segmenters.SegmenterTokenizer.v1";
@@ -119,6 +124,7 @@ impl LanguageSpec for SegmenterLanguageSpec {
 
         crate::langs::b::configure_archetype_b_defaults(self.lang_code, &mut defaults);
         crate::langs::c::configure_archetype_c_defaults(self.lang_code, &mut defaults);
+        crate::langs::d::configure_archetype_d_defaults(self.lang_code, &mut defaults);
 
         defaults
     }
@@ -264,6 +270,9 @@ pub struct BlankOptions<'a> {
     /// Optional Hungarian (`hu`) Wiktionary / external `.hfstol` configuration and lexicon overrides.
     #[cfg(feature = "lang-hu")]
     pub hungarian_options: Option<HungarianOptions>,
+    /// Optional Korean (`ko`) `Open Korean Text` / external `mecab-ko` configuration and lexicon overrides.
+    #[cfg(feature = "lang-ko")]
+    pub korean_options: Option<KoreanOptions>,
     /// Optional caller-managed [`LanguageRegistry`].
     pub lang_registry: Option<&'a LanguageRegistry>,
     /// Optional caller-managed [`FactoryRegistry`] (defaults to `spacy-rules` built-in factories).
@@ -333,6 +342,10 @@ impl fmt::Debug for BlankOptions<'_> {
         #[cfg(feature = "lang-hu")]
         {
             s.field("hungarian_options", &self.hungarian_options);
+        }
+        #[cfg(feature = "lang-ko")]
+        {
+            s.field("korean_options", &self.korean_options);
         }
         s.field("lang_registry", &self.lang_registry)
             .field("factory_registry", &self.factory_registry)
@@ -474,6 +487,14 @@ impl<'a> BlankOptions<'a> {
     #[must_use]
     pub fn with_hungarian_options(mut self, hungarian_options: HungarianOptions) -> Self {
         self.hungarian_options = Some(hungarian_options);
+        self
+    }
+
+    /// Configures Korean (`ko`) `Open Korean Text` or external `mecab-ko` dictionary options.
+    #[cfg(feature = "lang-ko")]
+    #[must_use]
+    pub fn with_korean_options(mut self, korean_options: KoreanOptions) -> Self {
+        self.korean_options = Some(korean_options);
         self
     }
 }
@@ -714,7 +735,8 @@ type DirectSegmenterTriple = (&'static str, Arc<dyn RawSegmenter>, bool);
     feature = "lang-ar",
     feature = "lang-tr",
     feature = "lang-fi",
-    feature = "lang-hu"
+    feature = "lang-hu",
+    feature = "lang-ko"
 ))]
 fn extract_custom_direct_segmenter(
     lang: &str,
@@ -884,6 +906,19 @@ fn extract_custom_direct_segmenter(
             out = Some(("hu", Arc::new(seg), serializable));
         }
     }
+    #[cfg(feature = "lang-ko")]
+    if let Some(ko_opts) = options.korean_options.take() {
+        if canonical_target != "ko" {
+            return Err(SpacyError::InvalidInput(format!(
+                "BlankOptions::korean_options is only valid for Korean ('ko'), found '{lang}'"
+            )));
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !ko_opts.uses_external_resources();
+            let seg = KoreanSegmenter::with_options(ko_opts)?;
+            out = Some(("ko", Arc::new(seg), serializable));
+        }
+    }
     Ok(out)
 }
 
@@ -899,7 +934,8 @@ fn extract_custom_direct_segmenter(
     feature = "lang-ar",
     feature = "lang-tr",
     feature = "lang-fi",
-    feature = "lang-hu"
+    feature = "lang-hu",
+    feature = "lang-ko"
 )))]
 const fn extract_custom_direct_segmenter(
     _lang: &str,

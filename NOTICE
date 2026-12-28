@@ -27,7 +27,8 @@ Core Runtime Dependencies and Upstream Baseline
   `spacy/lang/tl`, Persian `spacy/lang/fa`, Urdu `spacy/lang/ur`, Hebrew
   `spacy/lang/he`, Arabic `spacy/lang/ar`, Turkish `spacy/lang/tr`, Finnish
   `spacy/lang/fi`, Hungarian `spacy/lang/hu`, Thai `spacy/lang/th`, Chinese
-  `spacy/lang/zh`, and Vietnamese `spacy/lang/vi`), and offline golden
+  `spacy/lang/zh`, Vietnamese `spacy/lang/vi`, and Korean `spacy/lang/ko`),
+  including `TAG_MAP` Sejong part-of-speech mappings, and offline golden
   tokenizer parity test cases adapted from `spacy/tests/lang/*`.
 
 ================================================================================
@@ -213,6 +214,23 @@ Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
   No GPL-3.0 or `CC BY-NC-SA 4.0` `emMorph` source code or lexicon files are
   included in this file.
 
+- `resources/ko_words.zlib` (Korean core part-of-speech, typo, and entity
+  frequency lexicon)
+  Source: `src/main/resources/org/openkoreantext/processor/util/` (33 core
+  plain-text dictionaries across `noun/`, `verb/`, `adjective/`, `adverb/`,
+  `josa/`, `auxiliary/`, `substantives/`, and `typos/`, plus
+  `freq/entity-freq.txt.gz`) from Open Korean Text
+  (https://github.com/open-korean-text/open-korean-text)
+  Copyright 2014-2015 Twitter, Inc. and Open Korean Text contributors
+  License: Apache License, Version 2.0 (Apache-2.0)
+  Preparation and modifications: Excluded `noun/wikipedia_title_nouns.txt`
+  (1,971,964 bytes), retained 100% of all 33 core plain-text dictionaries
+  (56,701 entries) and 100% of unique `entity-freq.txt.gz` vocabulary scores
+  quantized to `10,000`-scale integer basis points (61,643 entries; 118,344
+  total entries; 1,408,527 bytes uncompressed), sorted deterministically by
+  section and UTF-8 byte order, and compressed with zlib level 9 (510,602
+  bytes).
+
 ================================================================================
 Permissive Reference Implementations and Eligible Upstream Sources
 ================================================================================
@@ -287,8 +305,15 @@ permissively licensed projects:
   License: Apache License, Version 2.0 (Apache-2.0)
 
 - Open Korean Text (https://github.com/open-korean-text/open-korean-text)
-  Copyright Open Korean Text contributors
+  Copyright 2014-2015 Twitter, Inc. and Open Korean Text contributors
   License: Apache License, Version 2.0 (Apache-2.0)
+  Scope: Hangul syllable and double-coda Jamo decomposition/composition,
+  monotonic colloquial ending/repetition/coda-`ㄴ`/typo normalization, priority
+  script/entity chunking, 21-branch plus `-르` irregular predicate conjugation
+  and stem recovery, `KoreanPos` sequence automaton, `collapseNouns`, and
+  15-feature fixed-point `i64` profile dynamic programming adapted in
+  `src/engines/morph_lattice.rs` and `src/langs/d/ko*.rs` (phrase extraction
+  and QA utilities are excluded).
 
 - Zemberek-NLP (https://github.com/ahmetaa/zemberek-nlp)
   Copyright 2018 Ahmet A. Akin, Mehmet D. Akin
@@ -322,9 +347,15 @@ permissively licensed projects:
 - MeCab and mecab-ko (https://bitbucket.org/eunjeon/mecab-ko)
   Copyright (c) 2001-2008 Taku Kudo
   Copyright (c) 2004-2008 Nippon Telegraph and Telephone Corporation
+  Copyright eunjeon project contributors
   License: 3-Clause BSD License (BSD-3-Clause selected under the upstream
-  GPL / LGPL / BSD tri-license; the L-BFGS training module and external
-  dictionaries are excluded)
+  GPL / LGPL / BSD tri-license; the L-BFGS CRF training modules `lbfgs.cpp` /
+  `learner*.cpp`, `mmap.h`, and external dictionaries are excluded)
+  Scope: Reference for `matrix.def`/`matrix.bin` `(lsize, rsize)` connection
+  cost indexing, `char.def`/`unk.def` Unicode character-category OOV candidate
+  generation, `dicrc` `left-space-penalty-factor` spaced-transition penalty
+  scoring, and 12-column `mecab-ko-dic` CSV `expression` morpheme decomposition
+  implemented clean-room in `src/engines/morph_lattice.rs`.
 
 - CLTK — Classical Language Toolkit (https://github.com/cltk/cltk)
   Copyright (c) 2013 Kyle P. Johnson

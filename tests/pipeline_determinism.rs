@@ -63,6 +63,11 @@ use spacy_segmenters::{
 // DD:DQ-64 — Validate Finnish Kotus gradation, enclitic particle splitting, negative contractions, colon inflections, STOP_WORDS/LIKE_NUM, and external dict/.hfstol.
 // DD:DQ-65 — Validate Hungarian vowel lengthening, digraph assimilation, -e interrogative clitic, temperature/date hyphens, STOP_WORDS/LIKE_NUM, and external dict/.hfstol.
 // DD:DQ-66 — Validate BlankOptions (turkish_options, finnish_options, hungarian_options), SpacyError::Config without bundled-dicts, and multithreaded DocBin determinism.
+// DD:DQ-68 — Confirm ko is active under Archetype D while only ja preserves SpacyError::Unimplemented { deferred_id: "O-4" }.
+// DD:DQ-69 — Validate atomic UTF-8 reverse projection, dual i64 lattice scorers, and multithreaded Korean DocBin determinism.
+// DD:DQ-70 — Validate Korean 3-tier SegmentationGranularity, Okt irregular predicate lemmas, and colloquial normalization.
+// DD:DQ-72 — Validate external mecab-ko static dictionary directory loading, left-space-penalty-factor switching, and is_serializable() == false.
+// DD:DQ-73 — Validate Korean BlankOptions, STOP_WORDS (58), TAG_MAP (43 + OktPos), precision ko_like_num, and no-dict SpacyError::Config.
 
 #[test]
 fn pipeline_integrates_sentencizer_matcher_docbin_and_explain() {
@@ -287,26 +292,28 @@ fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
         assert!(!err2.to_string().contains("DD:"));
     }
 
-    // Verify remaining O-4 (Archetype D: ja, ko) deferred errors directly on catalog entries.
-    for (iso, expected_deferred) in [("ja", "O-4"), ("ko", "O-4")] {
-        let entry = lookup_catalog_entry(iso).unwrap();
-        assert!(!entry.is_implemented);
-        assert_eq!(entry.deferred_id, expected_deferred);
-        let err = match entry.instantiate_enabled() {
-            Ok(_) => panic!("expected deferred error for {iso}"),
-            Err(e) => e,
-        };
-        assert!(
-            matches!(err, SpacyError::Unimplemented { deferred_id } if deferred_id == expected_deferred),
-            "expected Unimplemented({expected_deferred}), got {err:?}"
-        );
-        assert!(!err.to_string().contains("DD:"));
-    }
+    // Verify Korean (`ko`) is active while Japanese (`ja`) remains deferred under `O-4`.
+    let ko_entry = lookup_catalog_entry("ko").unwrap();
+    assert!(ko_entry.is_implemented);
+    assert_eq!(ko_entry.deferred_id, "O-4");
+
+    let ja_entry = lookup_catalog_entry("ja").unwrap();
+    assert!(!ja_entry.is_implemented);
+    assert_eq!(ja_entry.deferred_id, "O-4");
+    let ja_err = match ja_entry.instantiate_enabled() {
+        Ok(_) => panic!("expected deferred error for ja"),
+        Err(e) => e,
+    };
+    assert!(
+        matches!(ja_err, SpacyError::Unimplemented { deferred_id } if deferred_id == "O-4"),
+        "expected Unimplemented(O-4), got {ja_err:?}"
+    );
+    assert!(!ja_err.to_string().contains("DD:"));
 
     // Across the full 40-entry catalog:
     // - Disabled languages return Domain(E048).
     // - Enabled and implemented languages construct a working Language pipeline via blank()
-    //   (or return explicit SpacyError::Config for Archetype C when bundled-dicts is disabled).
+    //   (or return explicit SpacyError::Config for Archetypes B/C/D when bundled-dicts is disabled).
     // - Enabled and still-deferred languages return Unimplemented(deferred_id).
     for entry in LANGUAGE_CATALOG {
         if entry.is_feature_enabled {
@@ -314,7 +321,9 @@ fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
             if entry.is_implemented {
                 if matches!(
                     entry.archetype,
-                    EngineArchetype::ArchetypeB | EngineArchetype::ArchetypeC
+                    EngineArchetype::ArchetypeB
+                        | EngineArchetype::ArchetypeC
+                        | EngineArchetype::ArchetypeD
                 ) && !cfg!(feature = "bundled-dicts")
                 {
                     let blank_err = blank(entry.lang_code).unwrap_err();
@@ -1335,13 +1344,13 @@ fn all_10_archetype_b_languages_eliminate_o3_unimplemented_errors() {
         }
     }
 
-    // Only Archetype D (`ja`, `ko` under `O-4`) remains unimplemented across the entire 40-entry catalog.
+    // Only Japanese (`ja` under `O-4`) remains unimplemented across the entire 40-entry catalog.
     let unimplemented: Vec<&str> = LANGUAGE_CATALOG
         .iter()
         .filter(|e| !e.is_implemented)
         .map(|e| e.lang_code)
         .collect();
-    assert_eq!(unimplemented, vec!["ja", "ko"]);
+    assert_eq!(unimplemented, vec!["ja"]);
 }
 
 #[cfg(feature = "lang-id")]
@@ -2777,4 +2786,297 @@ fn hungarian_pipeline_covers_assimilation_e_clitic_degrees_stopwords_like_num_an
     let fst_m0 = get_token_morphemes(fst_doc.get(0).unwrap()).unwrap();
     assert_eq!(fst_m0.len(), 2);
     assert_eq!(fst_m0[0].lemma.as_deref(), Some("alma"));
+}
+
+#[cfg(feature = "lang-ko")]
+#[test]
+fn korean_pipeline_covers_granularities_tags_morphemes_stopwords_like_num_and_external_mecab_ko_dir()
+ {
+    use spacy_core::parts_of_speech::Pos;
+    use spacy_segmenters::{KoreanOptions, blank_with_options};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        let err = blank("ko").unwrap_err();
+        assert!(matches!(err, SpacyError::Config(_)));
+        assert!(!err.to_string().contains("DD:"));
+    }
+
+    // Alias "kor" -> "ko" with in-memory custom user nouns (`is_serializable() == true`).
+    let mut custom_nlp = blank_with_options(
+        "kor",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_korean_options(KoreanOptions::new().with_extra_nouns(["뇬뇨", "츄쵸", "서울"])),
+    )
+    .unwrap();
+    assert_eq!(custom_nlp.lang(), "ko");
+    assert!(custom_nlp.tokenizer().is_serializable());
+    assert!(custom_nlp.tokenizer().to_bytes(&[]).is_ok());
+
+    // Writing system (`ltr`, `has_case = false`, `has_letters = false`):
+    assert_eq!(custom_nlp.vocab().writing_system().direction, "ltr");
+    assert!(!custom_nlp.vocab().writing_system().has_case);
+    assert!(!custom_nlp.vocab().writing_system().has_letters);
+
+    // 58 unique Korean STOP_WORDS + precision ko_like_num:
+    assert!(custom_nlp.vocab().is_stop_word("그리고").unwrap());
+    assert!(custom_nlp.vocab().is_stop_word("그러나").unwrap());
+    assert!(custom_nlp.vocab().is_stop_word("있").unwrap());
+    assert!(custom_nlp.vocab().is_stop_word("되").unwrap());
+    assert!(custom_nlp.vocab().is_stop_word("않").unwrap());
+    assert!(!custom_nlp.vocab().is_stop_word("서울").unwrap());
+
+    for num_tok in [
+        "10",
+        "1/2",
+        "하나",
+        "스물다섯",
+        "삼백오십만",
+        "3억",
+        "百",
+        "二十三",
+    ] {
+        assert!(
+            custom_nlp.vocab().get_str(num_tok).unwrap().like_num(),
+            "expected like_num == true for {num_tok:?}"
+        );
+    }
+    for non_num in ["이유", "일요일", "백화점", "서울"] {
+        assert!(
+            !custom_nlp.vocab().get_str(non_num).unwrap().like_num(),
+            "expected like_num == false for {non_num:?}"
+        );
+    }
+
+    custom_nlp
+        .add_pipe("sentencizer", AddPipeOptions::default())
+        .unwrap();
+    let user_doc = custom_nlp.call("뇬뇨뇬뇨츄쵸! 서울.").unwrap();
+    assert_eq!(user_doc.text(), "뇬뇨뇬뇨츄쵸! 서울.");
+    assert_eq!(user_doc.sents().unwrap().len(), 2);
+    let user_toks: Vec<&str> = user_doc.iter().map(|t| t.text()).collect();
+    assert_eq!(user_toks, vec!["뇬뇨", "뇬뇨", "츄쵸", "!", "서울", "."]);
+
+    #[cfg(feature = "bundled-dicts")]
+    {
+        // Default MorphemeSplit, CliticSplit, and WordWithMorph + Token::tag_(), Pos, Token._.morphemes, and multithreaded DocBin.
+        let mut ko_nlp =
+            blank_with_options("ko", BlankOptions::new().with_register_extensions(true)).unwrap();
+        ko_nlp
+            .add_pipe("sentencizer", AddPipeOptions::default())
+            .unwrap();
+
+        let sample = "한국어를 먹었다!\n친구를 불러 입니닼ㅋㅋㅋㅋ.";
+        let doc = ko_nlp.call(sample).unwrap();
+        assert_eq!(doc.text(), sample);
+        assert_eq!(doc.sents().unwrap().len(), 2);
+
+        let toks: Vec<&str> = doc.iter().map(|t| t.text()).collect();
+        assert_eq!(
+            toks,
+            vec![
+                "한국어",
+                "를",
+                "먹",
+                "었",
+                "다",
+                "!",
+                "\n",
+                "친구",
+                "를",
+                "불러",
+                "입",
+                "니닼",
+                "ㅋㅋㅋㅋ",
+                "."
+            ]
+        );
+        assert_eq!(doc.get(0).unwrap().pos(), Pos::Noun);
+        assert_eq!(doc.get(0).unwrap().tag_().unwrap().as_ref(), "Noun");
+        assert_eq!(doc.get(1).unwrap().pos(), Pos::Adp);
+        assert_eq!(doc.get(1).unwrap().tag_().unwrap().as_ref(), "Josa");
+        assert_eq!(doc.get(2).unwrap().pos(), Pos::Verb);
+        assert_eq!(doc.get(2).unwrap().lemma_().unwrap().as_ref(), "먹다");
+        assert_eq!(doc.get(9).unwrap().lemma_().unwrap().as_ref(), "부르다");
+        assert_eq!(doc.get(10).unwrap().lemma_().unwrap().as_ref(), "이다");
+        assert_eq!(doc.get(11).unwrap().norm_().unwrap().as_ref(), "니다");
+        assert_eq!(doc.get(12).unwrap().norm_().unwrap().as_ref(), "ㅋㅋㅋ");
+
+        for tok in doc.iter() {
+            if !tok.is_space() {
+                let recs = get_token_morphemes(tok).unwrap();
+                assert!(!recs.is_empty());
+                for r in &recs {
+                    assert_eq!(&doc.text()[r.byte_span.clone()], r.surface);
+                }
+            }
+        }
+
+        let clitic_nlp = blank_with_options(
+            "ko",
+            BlankOptions::new()
+                .with_granularity(SegmentationGranularity::CliticSplit)
+                .with_register_extensions(true),
+        )
+        .unwrap();
+        let clitic_doc = clitic_nlp.call("한국어를 먹었다.").unwrap();
+        let clitic_toks: Vec<&str> = clitic_doc.iter().map(|t| t.text()).collect();
+        assert_eq!(clitic_toks, vec!["한국어", "를", "먹었다", "."]);
+        assert_eq!(
+            clitic_doc.get(2).unwrap().lemma_().unwrap().as_ref(),
+            "먹다"
+        );
+        assert_eq!(
+            get_token_morphemes(clitic_doc.get(2).unwrap())
+                .unwrap()
+                .len(),
+            3
+        );
+
+        let word_nlp = blank_with_options(
+            "ko",
+            BlankOptions::new()
+                .with_granularity(SegmentationGranularity::WordWithMorph)
+                .with_register_extensions(true),
+        )
+        .unwrap();
+        let word_doc = word_nlp.call("한국어를 먹었다.").unwrap();
+        let word_toks: Vec<&str> = word_doc.iter().map(|t| t.text()).collect();
+        assert_eq!(word_toks, vec!["한국어를", "먹었다", "."]);
+        assert_eq!(
+            get_token_morphemes(word_doc.get(0).unwrap()).unwrap().len(),
+            2
+        );
+
+        let mut matcher = Matcher::new(Arc::clone(ko_nlp.vocab()));
+        matcher
+            .add(
+                "EAT_PAST",
+                vec![vec![
+                    TokenPattern::new().with_lemma("먹다"),
+                    TokenPattern::new().with_orth("었"),
+                ]],
+            )
+            .unwrap();
+        assert_eq!(matcher.call(&doc).unwrap().len(), 1);
+
+        let shared = Arc::new(ko_nlp);
+        let baseline = {
+            let mut bin = DocBin::new();
+            bin.add(&shared.call(sample).unwrap()).unwrap();
+            bin.to_bytes().unwrap()
+        };
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let c = Arc::clone(&shared);
+            handles.push(thread::spawn(move || {
+                let d = c.call(sample).unwrap();
+                let mut bin = DocBin::new();
+                bin.add(&d).unwrap();
+                bin.to_bytes().unwrap()
+            }));
+        }
+        for h in handles {
+            assert_eq!(h.join().unwrap(), baseline);
+        }
+    }
+
+    // Synthetic external `mecab-ko` static dictionary bundle directory exercising:
+    // - `left-space-penalty-factor` switching between unspaced particle `JKB` and spaced noun `NNG`
+    // - 12-column `mecab-ko-dic` compound `VV+EC` (`expression` decomposition) + `TAG_MAP` UPOS
+    // - `is_serializable() == false` contract for external directory resources.
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "spacy_seg_mecab_ko_{}_{}",
+        std::process::id(),
+        stamp
+    ));
+    fs::create_dir_all(&tmp_dir).unwrap();
+    fs::write(
+        tmp_dir.join("char.def"),
+        "DEFAULT 0 1 0\nSPACE 0 1 0\nHANGUL 0 1 2\n0x0020 SPACE\n0xAC00..0xD7A3 HANGUL\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp_dir.join("unk.def"),
+        "DEFAULT,0,0,5000,SY,*,*,*,*,*,*,*\nSPACE,0,0,0,SP,*,*,*,*,*,*,*\nHANGUL,1,1,4000,NNG,*,*,*,*,*,*,*\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp_dir.join("matrix.def"),
+        concat!(
+            "4 4\n",
+            "0 0 0\n0 1 0\n0 2 0\n0 3 0\n",
+            "1 0 0\n1 1 200\n1 2 -500\n1 3 0\n",
+            "2 0 0\n2 1 0\n2 2 0\n2 3 0\n",
+            "3 0 0\n3 1 0\n3 2 0\n3 3 0\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        tmp_dir.join("pos-id.def"),
+        "NNG,* 10\nJKB,* 20\nVV+EC,* 30\nSF,* 40\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp_dir.join("dicrc"),
+        "cost-factor = 800\nleft-space-penalty-factor = 20,6000\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp_dir.join("dic.csv"),
+        concat!(
+            "화학,1,1,500,NNG,*,T,화학,*,*,*,*\n",
+            "이외,1,1,600,NNG,*,F,이외,*,*,*,*\n",
+            "이외,2,2,400,JKB,*,F,이외,*,*,*,*\n",
+            "알려,3,3,300,VV+EC,*,F,알려,Inflect,VV,EC,알리/VV/*+어/EC/*\n",
+            ".,0,0,100,SF,*,*,*,*,*,*,*\n",
+        ),
+    )
+    .unwrap();
+
+    let ext_nlp = blank_with_options(
+        "ko",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_korean_options(
+                KoreanOptions::new()
+                    .with_normalize(false)
+                    .with_external_mecab_dic_dir(&tmp_dir),
+            ),
+    )
+    .unwrap();
+    let _ = fs::remove_dir_all(&tmp_dir);
+
+    assert!(!ext_nlp.tokenizer().is_serializable());
+    assert!(matches!(
+        ext_nlp.tokenizer().to_bytes(&[]),
+        Err(SpacyError::Serialization { .. })
+    ));
+
+    // Unspaced "화학이외" prefers `JKB` (`Pos::Adp`) due to favorable `1 -> 2` transition cost (`-500`).
+    let unspaced = ext_nlp.call("화학이외.").unwrap();
+    assert_eq!(unspaced.text(), "화학이외.");
+    assert_eq!(unspaced.get(1).unwrap().text(), "이외");
+    assert_eq!(unspaced.get(1).unwrap().tag_().unwrap().as_ref(), "JKB");
+    assert_eq!(unspaced.get(1).unwrap().pos(), Pos::Adp);
+
+    // Spaced "화학 이외 알려." triggers `left-space-penalty-factor = 20,6000` on `JKB` (`pos_id = 20`),
+    // switching `"이외"` to `NNG` (`Pos::Noun`) and mapping `"알려"` (`VV+EC`) to `tag_ = "VV"`, `Pos::Verb`, `lemma_ = "알리"`.
+    let spaced = ext_nlp.call("화학 이외 알려.").unwrap();
+    assert_eq!(spaced.text(), "화학 이외 알려.");
+    assert_eq!(spaced.get(1).unwrap().text(), "이외");
+    assert_eq!(spaced.get(1).unwrap().tag_().unwrap().as_ref(), "NNG");
+    assert_eq!(spaced.get(1).unwrap().pos(), Pos::Noun);
+    assert_eq!(spaced.get(2).unwrap().text(), "알려");
+    assert_eq!(spaced.get(2).unwrap().tag_().unwrap().as_ref(), "VV");
+    assert_eq!(spaced.get(2).unwrap().pos(), Pos::Verb);
+    assert_eq!(spaced.get(2).unwrap().lemma_().unwrap().as_ref(), "알리");
+    assert_eq!(spaced.get(3).unwrap().pos(), Pos::Punct);
 }

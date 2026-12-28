@@ -16,6 +16,7 @@
 // DD:DQ-63 — Benchmark Turkish Zemberek morphotactic segmentation throughput when lang-tr and bundled-dicts are active.
 // DD:DQ-64 — Benchmark Finnish clean-room Kotus morphotactic segmentation throughput when lang-fi and bundled-dicts are active.
 // DD:DQ-65 — Benchmark Hungarian clean-room Wiktionary morphotactic segmentation throughput when lang-hu and bundled-dicts are active.
+// DD:DQ-70 — Benchmark Korean Open Korean Text fixed-point profile-DP morphological segmentation throughput when lang-ko and bundled-dicts are active.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -278,6 +279,17 @@ fn main() {
             "A munkások puszta kézzel és piros almával érkeztek a Szabolcs-Szatmár-Bereg megyei házba.",
         ],
     );
+
+    #[cfg(all(feature = "lang-ko", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "ko-okt",
+        "ko",
+        &[
+            "서울 타워 근처에 살고 있는 연구원들이 한국어 자연어 처리 파이프라인을 검증했습니다.",
+            "아름다운 강아지가 공원을 걸었다가 친구를 불러 즐겁게 노래를 불렀다.",
+            "1998년 5월 28일 가격은 43,000원과 3억3천만원이며 정말 대박입니닼ㅋㅋㅋㅋ!",
+        ],
+    );
 }
 
 #[cfg(all(
@@ -294,7 +306,8 @@ fn main() {
         feature = "lang-ar",
         feature = "lang-tr",
         feature = "lang-fi",
-        feature = "lang-hu"
+        feature = "lang-hu",
+        feature = "lang-ko"
     )
 ))]
 fn bench_language_pipeline(label: &str, lang: &str, samples: &[&str]) {

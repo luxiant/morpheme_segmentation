@@ -7,6 +7,7 @@
 pub mod a;
 pub mod b;
 pub mod c;
+pub mod d;
 
 use std::sync::Arc;
 
@@ -25,6 +26,8 @@ use crate::engines::{EngineArchetype, RawSegmenter};
 // DD:DQ-55 — Activate Hebrew (he) and Arabic (ar) under Archetype B while preserving O-3 on fi, hu, and tr.
 // DD:DQ-61 — Activate Turkish (tr), Finnish (fi), and Hungarian (hu) so all 10 Archetype B ISO codes are implemented and O-3 closes.
 // DD:DQ-66 — Route all 10 Archetype B ISO entries directly to create_archetype_b_segmenter while preserving historical deferred_id metadata.
+// DD:DQ-68 — Activate Korean (ko) under Archetype D while keeping Japanese (ja) deferred under O-4.
+// DD:O-4 — Track active Archetype D progression across Korean (ko) and remaining unimplemented Japanese (ja).
 
 /// Static catalog descriptor for a single target ISO language code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +67,9 @@ impl LanguageCatalogEntry {
             }
             EngineArchetype::ArchetypeB => b::create_archetype_b_segmenter(self.lang_code),
             EngineArchetype::ArchetypeC => c::create_archetype_c_segmenter(self.lang_code),
+            EngineArchetype::ArchetypeD if self.is_implemented => {
+                d::create_archetype_d_segmenter(self.lang_code)
+            }
             EngineArchetype::ArchetypeA | EngineArchetype::ArchetypeD => {
                 Err(SpacyError::Unimplemented {
                     deferred_id: self.deferred_id,
@@ -270,7 +276,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-4",
         feature_name: "lang-ko",
         is_feature_enabled: cfg!(feature = "lang-ko"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "la",

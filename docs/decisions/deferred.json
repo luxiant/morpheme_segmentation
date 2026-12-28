@@ -32,9 +32,9 @@
     {
       "id": "O-4",
       "title": "Arc 4 아키타입 D 한국어·일본어(ko, ja) 형태소 격자 엔진 구현",
-      "reason": "한국어 자모·불규칙 활용·Okt/mecab-ko 격자 및 일본어 Sudachi/JUMAN 격자·StaticMatrixScorer 구현은 Arc 4 범위로 분리되어 있다.",
+      "reason": "한국어 자모·불규칙 활용·Okt/mecab-ko 격자 및 일본어 Sudachi/JUMAN 격자·StaticMatrixScorer 구현은 Arc 4 범위로 분리되어 있다. (4-1에서 DQ-68에 따라 발화되어 MorphLatticeEngine 듀얼 스코어러 코어와 한국어 ko 형태소 분절기를 우선 구현한다.)",
       "reopen_trigger": "Arc 4 개막 시",
-      "state": "살아 있음",
+      "state": "발화",
       "source": "0-1 (2026-12-27)"
     }
   ]

@@ -30,8 +30,8 @@
 //! | `archetype-a` | Yes | Enables `engines::rule_pack` compiler (`RulePackSpec`, `RulePackLanguageSpec`) | None |
 //! | `archetype-b` | No | Enables `engines::affix_fst` scanner, three-tier granularity projector, affix machine, three-slot clitic matrix engine, `.hfstol` morphotactic FST engine, and RTL normalizer | None |
 //! | `archetype-c` | No | Enables `engines::trie_dag` solvers (`DagShortestPathSolver`, `DagWeightedDpSolver`, `BiMmSolver`) and flat-arena `ScrdrTree` | None |
-//! | `archetype-d` | No | Enables `engines::morph_lattice` contracts (Korean and Japanese lattice engines) | None |
-//! | `lang-<iso>` | No | Selects an individual language (`lang-en`, `lang-tr`, `lang-fi`, `lang-hu`, `lang-ar`, `lang-he`, `lang-th`, `lang-zh`, `lang-vi`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
+//! | `archetype-d` | No | Enables `engines::morph_lattice` dual `i64` scorers (`HeuristicProfileScorer`, `StaticMatrixScorer`), `CharCategoryOovProvider`, and external MeCab/`mecab-ko` static dictionary loader | None |
+//! | `lang-<iso>` | No | Selects an individual language (`lang-en`, `lang-ko`, `lang-tr`, `lang-fi`, `lang-hu`, `lang-ar`, `lang-he`, `lang-th`, `lang-zh`, `lang-vi`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
 //! | `all-languages` | No | Enables all 40 `lang-*` flags across all 39 language groups | Core `spacy-resf-*` crates only |
 //!
 //! # Quick Start
@@ -76,6 +76,13 @@
 //! }
 //!
 //! # fn main() -> Result<()> {
+//! #[cfg(all(feature = "lang-ko", feature = "bundled-dicts"))]
+//! {
+//!     let ko_nlp = spacy_segmenters::blank("ko")?;
+//!     let ko_doc = ko_nlp.call("서울 타워 근처에 살고 있습니다.")?;
+//!     assert_eq!(ko_doc.text(), "서울 타워 근처에 살고 있습니다.");
+//! }
+//!
 //! #[cfg(all(feature = "lang-tr", feature = "bundled-dicts"))]
 //! {
 //!     let tr_nlp = spacy_segmenters::blank("tr")?;
@@ -190,15 +197,17 @@
 //!   [`LanguageRegistry`](spacy_language::LanguageRegistry) and
 //!   [`RegistryHub`](spacy_infra::registry::RegistryHub) instances, or call [`blank`] /
 //!   [`blank_with_options`] for self-contained setup.
-//! - Active language modules (38 ISO codes across 37 language groups: 25 rule-pack languages
+//! - Active language modules (39 ISO codes across 38 language groups: 25 rule-pack languages
 //!   `bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`, `fr`, `hr`, `it`, `la`, `lt`, `mk`,
 //!   `nb`, `nl`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`, and `uk`; all 10 agglutinative, affix,
 //!   clitic, RTL, and FST languages `ar`, `fa`, `fi`, `he`, `hu`, `id`, `ms`, `tl`, `tr`, and
-//!   `ur`; and 3 unspaced or syllable-combining dictionary-graph languages `th`, `zh`, and `vi`)
+//!   `ur`; 3 unspaced or syllable-combining dictionary-graph languages `th`, `zh`, and `vi`; and
+//!   Korean morphological lattice segmentation `ko`)
 //!   instantiate validated `spacy-resf` pipelines directly via [`blank`], [`blank_with_options`],
 //!   or [`register_segmenter_languages`] when their corresponding `lang-<iso>` Cargo features are
 //!   enabled. Embedded vocabulary files retain their attributed upstream data licenses
-//!   (`Apache-2.0` for Zemberek-NLP tables in `resources/tr_words.zlib`, `CC0-1.0` for
+//!   (`Apache-2.0` for Zemberek-NLP tables in `resources/tr_words.zlib` and Open Korean Text core
+//!   lexicons in `resources/ko_words.zlib`, `CC0-1.0` for
 //!   `resources/th_words.zlib`, `MIT` for `resources/zh_dict_small.zlib`,
 //!   `resources/id_words.zlib`, and `resources/fa_words.zlib`, `CC BY 4.0` for NYUAD Camel Morph
 //!   MSA v1.0 tables in `resources/ar_words.zlib` and Kotus `Nykysuomen sanalista 2024` headwords
@@ -206,11 +215,12 @@
 //!   `resources/vi_words.zlib`, `resources/tl_words.zlib`, `resources/he_words.zlib`, and
 //!   `resources/hu_words.zlib`, and composite `MIT` plus `CC BY-SA 4.0` for
 //!   `resources/ur_words.zlib`). When `bundled-dicts` is disabled, dictionary-backed segmenters
-//!   (`ar`, `fa`, `fi`, `he`, `hu`, `id`, `ms`, `tl`, `tr`, `ur`, `th`, `zh`, and `vi`) require an
-//!   explicit custom or external lexicon (or external `.hfstol` transducer for `tr`, `fi`, and
+//!   (`ar`, `fa`, `fi`, `he`, `hu`, `id`, `ko`, `ms`, `tl`, `tr`, `ur`, `th`, `zh`, and `vi`) require an
+//!   explicit custom or external lexicon (such as an external `mecab-ko` static dictionary bundle
+//!   for `ko` or an external `.hfstol` transducer for `tr`, `fi`, and
 //!   `hu`) through [`BlankOptions`] rather than degrading silently to character or whitespace
 //!   splitting.
-//! - Unimplemented language packs (`2` remaining cataloged ISO codes: `ja` and `ko`) never fall
+//! - Unimplemented language packs (`1` remaining cataloged ISO code: `ja`) never fall
 //!   back silently to whitespace splitting; requesting an unimplemented pack returns
 //!   [`SpacyError::Unimplemented`](spacy_infra::error::SpacyError::Unimplemented), while disabled
 //!   or unknown ISO codes return
@@ -262,6 +272,17 @@ pub use engines::affix_fst::{
     StaticWordException, WordPunctScanner, WordPunctScannerConfig, decode_buckwalter_to_arabic,
     fold_arabic_lookup_char, is_supported_digit, parse_fst_analysis, project_analyzed_word,
     project_analyzed_words,
+};
+#[cfg(feature = "archetype-d")]
+pub use engines::morph_lattice::{
+    CharCategoryDef, CharCategoryInfo, CharCategoryOovProvider, CharCategoryTable,
+    DEFAULT_MAX_OOV_GROUPING_CHARS, DEFAULT_OVERSIZED_LINE_MAX_BYTES, DenseConnectionMatrix,
+    HeuristicProfileScorer, JUMAN_SCORER_WEIGHTS, LatticeCandidateProvider, LatticeEdgeMeta,
+    LatticeNode, LatticeScorer, LatticeSubPart, LeftSpacePenaltyTable, MECAB_SCORER_WEIGHTS,
+    MorphLattice, MorphLatticeEngine, OktPos, OovCandidate, PROFILE_SCORE_SCALE, PosIdTable,
+    PosSequenceAutomaton, ProfileCandidateToken, ProfileWeights, ProjectedPiece,
+    StaticDictionaryBundle, StaticLatticeDictionary, StaticLexiconEntry, StaticMatrixScorer,
+    UnkTemplate, has_josa_coda_mismatch, project_pieces_atomically, split_oversized_line_ranges,
 };
 #[cfg(feature = "archetype-a")]
 pub use engines::rule_pack::{
@@ -320,6 +341,12 @@ pub use langs::c::vi::{
 #[cfg(feature = "lang-zh")]
 pub use langs::c::zh::{
     ChineseJiebaOptions, ChineseJiebaSegmenter, ChineseSegmentMode, ZH_STOP_WORDS, zh_like_num,
+};
+#[cfg(feature = "lang-ko")]
+pub use langs::d::ko::{
+    ConjugatedPredicateInfo, DOUBLE_CODAS, HANGUL_CODAS, HANGUL_ONSETS, HANGUL_VOWELS, HangulChar,
+    KO_STOP_WORDS, KO_TAG_MAP, KoreanOptions, KoreanSegmenter, has_coda as ko_has_coda,
+    ko_like_num, ko_normalize_view, ko_tag_to_pos, split_double_coda as ko_split_double_coda,
 };
 pub use langs::{
     LANGUAGE_CATALOG, LanguageCatalogEntry, create_language_spec, create_raw_segmenter,
