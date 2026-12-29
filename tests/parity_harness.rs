@@ -47,6 +47,9 @@ use spacy_language::tokenizer::DocTokenizer;
 // DD:DQ-99 — Verify Malayalam ("ml") blank pipeline against >= 25 smc/mlmorph + spaCy offline golden JSONL parity fixtures.
 // DD:DQ-100 — Verify Telugu ("te") and Kannada ("kn") blank pipelines against >= 25 Dravidian sandhi/oblique offline golden JSONL parity fixtures.
 // DD:DQ-101 — Verify simultaneous expected_tokens, expected_spaces, expected_lemmas, Sentencizer, and DocBin round-trips across all 52 active ISO codes.
+// DD:DQ-105 — Verify Sindhi ("sd") and Kashmiri ("ks") dual-script RTL Perso-Arabic and Devanagari offline golden JSONL parity fixtures.
+// DD:DQ-106 — Verify Santali ("sat") Ol Chiki and Manipuri ("mni") Meetei Mayek offline golden JSONL parity fixtures.
+// DD:DQ-107 — Verify Konkani ("gom"), Maithili ("mai"), Dogri ("doi"), and Bodo ("brx") offline golden JSONL parity fixtures, completing all 60 canonical ISO parity suites.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParityFixture {
@@ -660,4 +663,52 @@ fn parity_te_matches_clean_room_kaikki_spacy_fixtures() {
 #[test]
 fn parity_kn_matches_clean_room_kaikki_spacy_fixtures() {
     run_language_parity_suite_with_upstream("kn", 25, "kaikki-cc-by-sa-4.0-spacy-3.8.14-clitic-v1");
+}
+
+#[cfg(feature = "lang-sd")]
+#[test]
+fn parity_sd_matches_clean_room_dual_script_indic_fixtures() {
+    run_language_parity_suite_with_upstream("sd", 20, "cleanroom-indic-kaikki-v1");
+}
+
+#[cfg(feature = "lang-ks")]
+#[test]
+fn parity_ks_matches_clean_room_dual_script_indic_fixtures() {
+    run_language_parity_suite_with_upstream("ks", 20, "cleanroom-indic-kaikki-v1");
+}
+
+#[cfg(feature = "lang-gom")]
+#[test]
+fn parity_gom_matches_clean_room_konkani_indic_fixtures() {
+    run_language_parity_suite_with_upstream("gom", 20, "cleanroom-indic-kaikki-v1");
+}
+
+#[cfg(feature = "lang-sat")]
+#[test]
+fn parity_sat_matches_clean_room_ol_chiki_fixtures() {
+    run_language_parity_suite_with_upstream("sat", 20, "cleanroom-indic-kaikki-v1");
+}
+
+#[cfg(feature = "lang-mni")]
+#[test]
+fn parity_mni_matches_clean_room_meetei_mayek_fixtures() {
+    run_language_parity_suite_with_upstream("mni", 20, "cleanroom-indic-kaikki-v1");
+}
+
+#[cfg(feature = "lang-mai")]
+#[test]
+fn parity_mai_matches_clean_room_maithili_fixtures() {
+    run_language_parity_suite_with_upstream("mai", 20, "cleanroom-indic-v1");
+}
+
+#[cfg(feature = "lang-doi")]
+#[test]
+fn parity_doi_matches_clean_room_dogri_fixtures() {
+    run_language_parity_suite_with_upstream("doi", 20, "cleanroom-indic-v1");
+}
+
+#[cfg(feature = "lang-brx")]
+#[test]
+fn parity_brx_matches_clean_room_bodo_fixtures() {
+    run_language_parity_suite_with_upstream("brx", 20, "cleanroom-indic-v1");
 }

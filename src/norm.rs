@@ -13,10 +13,14 @@ use std::ops::Range;
 
 use spacy_infra::error::{Result, SpacyError};
 
+use crate::chunk::{ScriptChunker, ScriptGroup};
+use crate::limits::SegmenterLimits;
+
 // DD:F-3 — Project normalized byte ranges back to valid non-empty UTF-8 ranges in original text without whitespace injection.
 // DD:DQ-10 — Provide Cow::Borrowed fast path and piecewise monotonic EditSegment reverse projection.
 // DD:DQ-91 — Implement conservative IndicScriptNormalizer defaults, Malayalam chillu ordering, and static bit-vector orthographic_syllabify.
 // DD:DQ-92 — Preserve Assamese, Meetei Mayek, Ol Chiki, Sindhi Perso-Arabic, and Kashmiri Perso-Arabic phonemic distinctions.
+// DD:DQ-105 — Provide sd_normalize_view and ks_normalize_view dynamic chunk normalizers across Perso-Arabic and Devanagari spans.
 
 /// Monotonic alignment record pairing a byte range in the original text with its normalized counterpart.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -690,6 +694,175 @@ pub fn indic_normalize_view<'a>(
     }
 
     state.finish()
+}
+
+/// Builds a piecewise monotonic [`NormalizedView`] over Sindhi (`sd`) text spanning Perso-Arabic
+/// and Devanagari chunks using default [`IndicNormOptions`].
+///
+/// Partitions `text` with [`ScriptChunker`], applying [`IndicScript::SindhiArabic`] (preserving
+/// Swash Kaf `ڪ` `U+06AA` distinct from Keheh `ک` `U+06A9`, Sindhi implosives `ٻ/ڄ/ڏ/ڳ`, and word
+/// signs `۽`/`۾`) to Perso-Arabic chunks and [`IndicScript::Devanagari`] to Devanagari chunks
+/// without injecting whitespace. Unmodified inputs take the zero-allocation `Cow::Borrowed` fast
+/// path.
+///
+/// # Errors
+///
+/// Returns [`SpacyError::InvalidInput`] if `text` exceeds `limits.max_input_bytes`.
+///
+/// # Examples
+///
+/// ```rust
+/// use morpheme_segmentation::SegmenterLimits;
+/// use morpheme_segmentation::norm::sd_normalize_view;
+///
+/// # fn main() -> spacy_infra::error::Result<()> {
+/// let limits = SegmenterLimits::new();
+/// let clean = sd_normalize_view("سنڌي ڪتاب ۽ हिन्दी पुस्तक।", &limits)?;
+/// assert!(!clean.is_modified());
+///
+/// let mixed = sd_normalize_view("كِتَـاب کير۔ हिन्दी|", &limits)?;
+/// assert_eq!(mixed.as_str(), "ڪتاب کير۔ हिन्दी।");
+/// # Ok(())
+/// # }
+/// ```
+pub fn sd_normalize_view<'a>(
+    text: &'a str,
+    limits: &SegmenterLimits,
+) -> Result<NormalizedView<'a>> {
+    sd_normalize_view_with_options(text, &IndicNormOptions::new(), limits)
+}
+
+/// Builds a piecewise monotonic [`NormalizedView`] over Sindhi (`sd`) text spanning Perso-Arabic
+/// and Devanagari chunks with explicit [`IndicNormOptions`].
+///
+/// # Errors
+///
+/// Returns [`SpacyError::InvalidInput`] if `text` exceeds `limits.max_input_bytes`.
+pub fn sd_normalize_view_with_options<'a>(
+    text: &'a str,
+    opts: &IndicNormOptions,
+    limits: &SegmenterLimits,
+) -> Result<NormalizedView<'a>> {
+    normalize_dual_rtl_devanagari_view(text, IndicScript::SindhiArabic, opts, limits)
+}
+
+/// Builds a piecewise monotonic [`NormalizedView`] over Kashmiri (`ks`) text spanning Perso-Arabic
+/// and Devanagari chunks using default [`IndicNormOptions`].
+///
+/// Partitions `text` with [`ScriptChunker`], applying [`IndicScript::KashmiriArabic`] (preserving
+/// Kashmiri Yeh `ؠ` `U+0620`, Wavy Hamza Below `ٟ` `U+065F`, and phonemic vowel diacritics) to
+/// Perso-Arabic chunks and [`IndicScript::Devanagari`] to Devanagari chunks without injecting
+/// whitespace. Unmodified inputs take the zero-allocation `Cow::Borrowed` fast path.
+///
+/// # Errors
+///
+/// Returns [`SpacyError::InvalidInput`] if `text` exceeds `limits.max_input_bytes`.
+///
+/// # Examples
+///
+/// ```rust
+/// use morpheme_segmentation::SegmenterLimits;
+/// use morpheme_segmentation::norm::ks_normalize_view;
+///
+/// # fn main() -> spacy_infra::error::Result<()> {
+/// let limits = SegmenterLimits::new();
+/// let clean = ks_normalize_view("کٲشُر کِتابؠ कॉशुर।", &limits)?;
+/// assert!(!clean.is_modified());
+///
+/// let mixed = ks_normalize_view("كٲشُر كِتـابؠ۔ कॉशुर|", &limits)?;
+/// assert_eq!(mixed.as_str(), "کٲشُر کِتابؠ۔ कॉशुर।");
+/// # Ok(())
+/// # }
+/// ```
+pub fn ks_normalize_view<'a>(
+    text: &'a str,
+    limits: &SegmenterLimits,
+) -> Result<NormalizedView<'a>> {
+    ks_normalize_view_with_options(text, &IndicNormOptions::new(), limits)
+}
+
+/// Builds a piecewise monotonic [`NormalizedView`] over Kashmiri (`ks`) text spanning Perso-Arabic
+/// and Devanagari chunks with explicit [`IndicNormOptions`].
+///
+/// # Errors
+///
+/// Returns [`SpacyError::InvalidInput`] if `text` exceeds `limits.max_input_bytes`.
+pub fn ks_normalize_view_with_options<'a>(
+    text: &'a str,
+    opts: &IndicNormOptions,
+    limits: &SegmenterLimits,
+) -> Result<NormalizedView<'a>> {
+    normalize_dual_rtl_devanagari_view(text, IndicScript::KashmiriArabic, opts, limits)
+}
+
+fn select_dual_chunk_script(chunk: &str, primary_rtl: IndicScript) -> IndicScript {
+    for ch in chunk.chars() {
+        match ScriptChunker::classify_char(ch) {
+            ScriptGroup::Devanagari => return IndicScript::Devanagari,
+            ScriptGroup::Arabic => return primary_rtl,
+            _ => {}
+        }
+    }
+    primary_rtl
+}
+
+fn normalize_dual_rtl_devanagari_view<'a>(
+    text: &'a str,
+    primary_rtl: IndicScript,
+    opts: &IndicNormOptions,
+    limits: &SegmenterLimits,
+) -> Result<NormalizedView<'a>> {
+    limits.validate_input_len(text)?;
+    if text.is_empty() {
+        return Ok(NormalizedView::identity(text));
+    }
+
+    let chunks = ScriptChunker::new().chunk(text);
+    if chunks.len() == 1 {
+        let script = select_dual_chunk_script(text, primary_rtl);
+        return Ok(indic_normalize_view(text, script, opts));
+    }
+
+    let mut sub_views: Vec<(Range<usize>, NormalizedView<'a>)> = Vec::with_capacity(chunks.len());
+    let mut any_modified = false;
+    for range in chunks {
+        let chunk_str = &text[range.clone()];
+        let script = select_dual_chunk_script(chunk_str, primary_rtl);
+        let sub = indic_normalize_view(chunk_str, script, opts);
+        if sub.is_modified() {
+            any_modified = true;
+        }
+        sub_views.push((range, sub));
+    }
+
+    if !any_modified {
+        return Ok(NormalizedView::identity(text));
+    }
+
+    let mut combined_norm = String::with_capacity(text.len());
+    let mut combined_edits = Vec::new();
+    for (range, sub) in sub_views {
+        let orig_base = range.start;
+        let norm_base = combined_norm.len();
+        if sub.is_modified() {
+            combined_norm.push_str(sub.as_str());
+            for seg in sub.edits() {
+                combined_edits.push(EditSegment::new(
+                    (orig_base + seg.orig_range.start)..(orig_base + seg.orig_range.end),
+                    (norm_base + seg.norm_range.start)..(norm_base + seg.norm_range.end),
+                ));
+            }
+        } else {
+            let chunk_str = &text[range.clone()];
+            combined_norm.push_str(chunk_str);
+            combined_edits.push(EditSegment::new(
+                range,
+                norm_base..(norm_base + chunk_str.len()),
+            ));
+        }
+    }
+
+    NormalizedView::from_edits(text, combined_norm, combined_edits)
 }
 
 struct PassOutput {
@@ -2920,6 +3093,55 @@ mod tests {
         assert!(ks.is_modified());
         assert_eq!(ks.as_str(), "کٲشُر کِتابؠ ا\u{065F} یِہ");
         assert_lossless_word_projection(&ks);
+    }
+
+    #[test]
+    fn sd_and_ks_dynamic_chunk_normalizers_preserve_fast_path_and_project_mixed_scripts() {
+        let limits = SegmenterLimits::new();
+
+        // Unmodified mixed Perso-Arabic + Devanagari text stays on the Cow::Borrowed fast path.
+        let sd_clean = "سنڌي ڪتاب ۽ٻه اسڪول ۾۔ सिन्धी पुस्तक।";
+        let sd_fast = sd_normalize_view(sd_clean, &limits).unwrap();
+        assert!(!sd_fast.is_modified());
+        assert_eq!(sd_fast.as_str(), sd_clean);
+
+        let ks_clean = "کٲشُر کِتابؠ سٟتؠ مَنٛز۔ कॉशुर किताब।";
+        let ks_fast = ks_normalize_view(ks_clean, &limits).unwrap();
+        assert!(!ks_fast.is_modified());
+        assert_eq!(ks_fast.as_str(), ks_clean);
+
+        // Mixed-script edits normalize Perso-Arabic and Devanagari chunks independently while
+        // keeping ASCII '|' untouched inside Latin chunks and mapping every word back losslessly.
+        let sd_mixed = "Hello | كِتَـاب کير ٻڄڏڳ ۽ اسكول ۾۔ \u{0958}लम:";
+        let sd_view = sd_normalize_view(sd_mixed, &limits).unwrap();
+        assert!(sd_view.is_modified());
+        assert_eq!(
+            sd_view.as_str(),
+            "Hello | ڪتاب کير ٻڄڏڳ ۽ اسڪول ۾۔ क\u{093C}लमः"
+        );
+        assert_lossless_word_projection(&sd_view);
+
+        let ks_mixed = "كٲشُر كِتـابؠ \u{0673} سٟتؠ مَنٛز۔ \u{095B}बान|";
+        let ks_view = ks_normalize_view_with_options(
+            ks_mixed,
+            &IndicNormOptions::new().with_remove_nuktas(true),
+            &limits,
+        )
+        .unwrap();
+        assert!(ks_view.is_modified());
+        assert_eq!(ks_view.as_str(), "کٲشُر کِتابؠ ا\u{065F} سٟتؠ مَنٛز۔ जबान।");
+        assert_lossless_word_projection(&ks_view);
+
+        // Input length limit violation returns SpacyError::InvalidInput.
+        let tiny = SegmenterLimits::new().with_max_input_bytes(4);
+        assert!(matches!(
+            sd_normalize_view("سنڌي", &tiny),
+            Err(SpacyError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            ks_normalize_view("کٲشُر", &tiny),
+            Err(SpacyError::InvalidInput(_))
+        ));
     }
 
     #[test]

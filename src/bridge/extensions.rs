@@ -22,6 +22,7 @@ use crate::engines::rule_pack::MorphParadigmAnalyzer;
 // DD:DQ-14 — Register Token._.morphemes on Vocab and propagate E090 when force == false collides.
 // DD:DQ-28 — Project deterministic MorphParadigmAnalyzer candidates onto Token._.morphemes.
 // DD:DQ-89 — Project top-ranked HindiMorphAnalyzer lemma and UD Morphology features onto Doc tokens alongside Token._.morphemes.
+// DD:DQ-104 — Share top-ranked lemma and UD Morphology projection across Archetype A low-resource Indic paradigm analyzers.
 
 /// Canonical `Token` custom extension attribute name (`Token._.morphemes`).
 pub const MORPHEMES_EXTENSION_NAME: &str = "morphemes";
@@ -297,7 +298,7 @@ pub fn annotate_doc_with_paradigm_analyzer(
     annotate_doc_paradigm_inner(doc, analyzer, false)
 }
 
-#[cfg(feature = "lang-hi")]
+#[cfg(feature = "archetype-a")]
 pub(crate) fn annotate_doc_with_paradigm_and_top_morph(
     doc: &mut Doc,
     analyzer: &dyn MorphParadigmAnalyzer,

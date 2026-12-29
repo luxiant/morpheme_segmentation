@@ -1,4 +1,4 @@
-//! Layer 4 catalog and router across all 59 cataloged language groups (60 ISO codes, 52 active).
+//! Layer 4 catalog and router across all 59 cataloged language groups (60 active ISO codes).
 //!
 //! Maps every target ISO language code and ISO 639-2/3 alias ([`resolve_segmenter_lang_alias`]) to
 //! its [`EngineArchetype`], Cargo feature gate, implementation status, and explicit error routing
@@ -33,8 +33,9 @@ use crate::engines::{EngineArchetype, RawSegmenter};
 // DD:DQ-92 — Resolve ISO 639-2/3 three-letter aliases for all 20 scheduled Indic languages to canonical catalog codes.
 // DD:DQ-93 — Activate 7 Indo-Aryan rule-pack languages (as, gu, hi, mr, ne, or, pa) in LANGUAGE_CATALOG (47 active ISO codes, 13 deferred O-5).
 // DD:DQ-95 — Activate 5 Archetype B Indic languages (kn, ml, sa, ta, te) in LANGUAGE_CATALOG (52 active ISO codes, 8 deferred O-5).
+// DD:DQ-103 — Activate the remaining 8 scheduled Indic languages (brx, doi, gom, ks, mai, mni, sat, sd) so all 60 ISO codes are implemented and runtime Unimplemented branches are removed.
 // DD:O-4 — Preserve historical deferred_id metadata on Korean (ko) and Japanese (ja) catalog entries after O-4 closure.
-// DD:O-5 — Track deferred scheduled Indic language packs in LANGUAGE_CATALOG.
+// DD:O-5 — Preserve historical deferred_id metadata on all 20 scheduled Indic catalog entries after O-5 closure.
 
 /// Resolves an ISO 639-1/2/3 language code or three-letter alias to its canonical catalog code.
 ///
@@ -94,18 +95,12 @@ impl LanguageCatalogEntry {
     ///
     /// # Errors
     ///
-    /// - Returns [`SpacyError::Unimplemented`] if [`Self::is_implemented`] is `false`.
-    /// - Returns [`SpacyError::InvalidInput`] if called on an implemented
+    /// - Returns [`SpacyError::InvalidInput`] if called on an
     ///   [`EngineArchetype::ArchetypeA`] language, which uses [`create_language_spec`] and the
     ///   native `spacy-resf-language` `Tokenizer`.
     /// - Propagates [`SpacyError::Config`] or [`SpacyError::Domain`] (`E048`) from the underlying
     ///   archetype factory.
     pub fn instantiate_enabled(&self) -> Result<Arc<dyn RawSegmenter>> {
-        if !self.is_implemented {
-            return Err(SpacyError::Unimplemented {
-                deferred_id: self.deferred_id,
-            });
-        }
         match self.archetype {
             EngineArchetype::ArchetypeA => Err(SpacyError::InvalidInput(format!(
                 "language '{}' uses Archetype A native rule-pack tokenization via LanguageSpec/blank rather than RawSegmenter",
@@ -121,14 +116,10 @@ impl LanguageCatalogEntry {
     ///
     /// # Errors
     ///
-    /// - Returns [`SpacyError::Unimplemented`] if [`Self::is_implemented`] is `false`.
     /// - Returns [`SpacyError::InvalidInput`] if called on a non-Archetype-A entry.
+    /// - Propagates [`SpacyError::Domain`] (`E048`) if the underlying `lang-<iso>` feature is
+    ///   disabled in the active build.
     pub fn instantiate_language_spec(&self) -> Result<Arc<dyn LanguageSpec>> {
-        if !self.is_implemented {
-            return Err(SpacyError::Unimplemented {
-                deferred_id: self.deferred_id,
-            });
-        }
         if self.archetype != EngineArchetype::ArchetypeA {
             return Err(SpacyError::InvalidInput(format!(
                 "language '{}' belongs to {:?} and uses DocTokenizer rather than an Archetype A rule-pack LanguageSpec",
@@ -184,7 +175,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-5",
         feature_name: "lang-brx",
         is_feature_enabled: cfg!(feature = "lang-brx"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "ca",
@@ -229,7 +220,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-5",
         feature_name: "lang-doi",
         is_feature_enabled: cfg!(feature = "lang-doi"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "el",
@@ -292,7 +283,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-5",
         feature_name: "lang-gom",
         is_feature_enabled: cfg!(feature = "lang-gom"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "gu",
@@ -391,7 +382,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-5",
         feature_name: "lang-ks",
         is_feature_enabled: cfg!(feature = "lang-ks"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "la",
@@ -418,7 +409,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-5",
         feature_name: "lang-mai",
         is_feature_enabled: cfg!(feature = "lang-mai"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "mk",
@@ -445,7 +436,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-5",
         feature_name: "lang-mni",
         is_feature_enabled: cfg!(feature = "lang-mni"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "mr",
@@ -562,7 +553,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-5",
         feature_name: "lang-sat",
         is_feature_enabled: cfg!(feature = "lang-sat"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "sd",
@@ -571,7 +562,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-5",
         feature_name: "lang-sd",
         is_feature_enabled: cfg!(feature = "lang-sd"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "sk",
@@ -719,12 +710,6 @@ fn require_enabled_entry(lang: &str) -> Result<&'static LanguageCatalogEntry> {
         ));
     }
 
-    if !entry.is_implemented {
-        return Err(SpacyError::Unimplemented {
-            deferred_id: entry.deferred_id,
-        });
-    }
-
     Ok(entry)
 }
 
@@ -735,8 +720,6 @@ fn require_enabled_entry(lang: &str) -> Result<&'static LanguageCatalogEntry> {
 ///
 /// - Returns [`SpacyError::Domain`] (`E048`) if `lang` is unregistered or its `lang-<iso>` Cargo
 ///   feature flag is disabled in the active build.
-/// - Returns [`SpacyError::Unimplemented`] if `lang` is registered and feature-enabled in the
-///   catalog while its implementation remains deferred to a subsequent release phase.
 /// - Returns [`SpacyError::InvalidInput`] if `lang` belongs to Archetypes B–D (`DocTokenizer`).
 pub fn create_language_spec(lang: &str) -> Result<Arc<dyn LanguageSpec>> {
     let entry = require_enabled_entry(lang)?;
@@ -750,12 +733,10 @@ pub fn create_language_spec(lang: &str) -> Result<Arc<dyn LanguageSpec>> {
 /// - Returns [`SpacyError::Domain`] (`E048`) if `lang` (and its [`resolve_segmenter_lang_alias`]
 ///   resolution) is unregistered or if its `lang-<iso>` Cargo feature flag is disabled in the
 ///   active build.
-/// - Returns [`SpacyError::Unimplemented`] if `lang` is registered and feature-enabled in the
-///   catalog while its implementation remains deferred to a subsequent release phase.
 /// - Returns [`SpacyError::Config`] if `lang` is a dictionary-backed segmenter compiled without
 ///   `bundled-dicts`.
-/// - Returns [`SpacyError::InvalidInput`] if `lang` is an implemented Archetype A language
-///   that uses [`create_language_spec`] and `spacy-resf-language`'s native `Tokenizer`.
+/// - Returns [`SpacyError::InvalidInput`] if `lang` is an Archetype A language that uses
+///   [`create_language_spec`] and `spacy-resf-language`'s native `Tokenizer`.
 pub fn create_raw_segmenter(lang: &str) -> Result<Arc<dyn RawSegmenter>> {
     let entry = require_enabled_entry(lang)?;
     entry.instantiate_enabled()
@@ -801,12 +782,12 @@ mod tests {
         assert_eq!(count_d, 2);
 
         let active_count = LANGUAGE_CATALOG.iter().filter(|e| e.is_implemented).count();
-        let deferred_o5_count = LANGUAGE_CATALOG
+        let unimplemented_count = LANGUAGE_CATALOG
             .iter()
-            .filter(|e| !e.is_implemented && e.deferred_id == "O-5")
+            .filter(|e| !e.is_implemented)
             .count();
-        assert_eq!(active_count, 52);
-        assert_eq!(deferred_o5_count, 8);
+        assert_eq!(active_count, 60);
+        assert_eq!(unimplemented_count, 0);
 
         let indic_aliases = [
             ("hin", "hi"),

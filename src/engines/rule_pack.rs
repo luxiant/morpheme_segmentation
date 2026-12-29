@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use spacy_core::Pos;
+use spacy_core::WritingSystem;
 use spacy_core::attrs::AttrId;
 use spacy_core::lex_attrs;
 use spacy_infra::config::ConfigValue;
@@ -25,6 +26,7 @@ use spacy_language::tokenizer::SpecialCaseToken;
 // DD:DQ-23 — Compile RulePackSpec into pre-validated LanguageDefaults and expose RulePackLanguageSpec.
 // DD:DQ-27 — Support BasePunctuationPreset, conditional BASE_EXCEPTIONS filtering, and lexical attribute bindings on RulePackSpec.
 // DD:DQ-28 — Define immutable Send + Sync MorphParadigmAnalyzer trait and MorphParadigmCandidate in Layer 3.
+// DD:DQ-105 — Allow RulePackSpec to bind optional WritingSystem metadata (such as RTL direction and has_case = false) onto LanguageDefaults.
 // DD:O-1 — Provide shared Archetype A rule compiler infrastructure across the 25 target languages.
 
 /// Function pointer signature for language-specific `LIKE_NUM` lexical attribute predicates.
@@ -220,6 +222,11 @@ pub struct RulePackSpec {
     pub like_num: Option<LikeNumFn>,
     /// Optional language-specific `IS_CURRENCY` predicate bound to [`AttrId::IsCurrency`].
     pub is_currency: Option<IsCurrencyFn>,
+    /// Optional [`WritingSystem`] override (`direction`, `has_case`, `has_letters`).
+    ///
+    /// When `None`, preserves [`LanguageDefaults::base`] (`direction = "ltr"`, `has_case = true`,
+    /// `has_letters = true`).
+    pub writing_system: Option<WritingSystem>,
 }
 
 impl RulePackSpec {
@@ -258,6 +265,7 @@ impl RulePackSpec {
             url_match: Some(url_pattern()),
             like_num: None,
             is_currency: None,
+            writing_system: None,
         }
     }
 
@@ -281,6 +289,7 @@ impl RulePackSpec {
             url_match: None,
             like_num: None,
             is_currency: None,
+            writing_system: None,
         }
     }
 
@@ -311,6 +320,9 @@ impl RulePackSpec {
 
         let mut defaults = LanguageDefaults::base();
         defaults.lang = String::from(self.lang_code);
+        if let Some(ref ws) = self.writing_system {
+            defaults.writing_system = ws.clone();
+        }
 
         let mut cfg_overrides = BTreeMap::new();
         cfg_overrides.insert(
@@ -667,5 +679,20 @@ mod tests {
         assert_eq!(&*cand.lemma, "стать");
         assert_eq!(cand.upos, Some(Pos::Verb));
         assert_eq!(cand.feats.get("Tense").map(AsRef::as_ref), Some("Past"));
+
+        // Optional RTL WritingSystem binding preserves default LTR when None and overrides when Some.
+        assert_eq!(lt_vocab.writing_system().direction, "ltr");
+        assert!(lt_vocab.writing_system().has_case);
+        let mut rtl_spec = RulePackSpec::new("sd");
+        rtl_spec.writing_system = Some(WritingSystem {
+            direction: String::from("rtl"),
+            has_case: false,
+            has_letters: true,
+        });
+        let rtl_defaults = rtl_spec.into_defaults().unwrap();
+        let rtl_vocab = rtl_defaults.create_vocab().unwrap();
+        assert_eq!(rtl_vocab.writing_system().direction, "rtl");
+        assert!(!rtl_vocab.writing_system().has_case);
+        assert!(rtl_vocab.writing_system().has_letters);
     }
 }

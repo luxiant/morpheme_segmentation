@@ -84,7 +84,12 @@ use spacy_rules::{Matcher, TokenPattern};
 // DD:DQ-99 — Validate Malayalam BlankOptions, ML_STOP_WORDS (9), ml_like_num (cleaned typos + ൰..൸ + num.fst), 10 cases, and mal alias routing.
 // DD:DQ-100 — Validate Telugu and Kannada BlankOptions, STOP_WORDS, like_num, irregular obliques, OOV stem guesser, and tel/kan alias routing.
 // DD:DQ-101 — Validate 20 dictionary-backed languages return SpacyError::Config without bundled-dicts and language-mismatch BlankOptions return SpacyError::Config.
-// DD:O-5 — Verify deferred scheduled Indic languages return explicit SpacyError::Unimplemented { deferred_id: "O-5" } without silent fallback.
+// DD:DQ-103 — Confirm all 60 cataloged ISO codes across 59 language families are implemented with zero runtime SpacyError::Unimplemented branches anywhere in src/.
+// DD:DQ-104 — Validate IndicLowResourceMorphOptions end-to-end across Indo-Aryan, Tibeto-Burman, and Munda pipelines (external TSV stems, OOV preservation, limits, mismatch errors).
+// DD:DQ-105 — Validate Sindhi (sd / snd) and Kashmiri (ks / kas) RTL WritingSystem, dual-script Sentencizer (۔ and ।), STOP_WORDS, and like_num.
+// DD:DQ-106 — Validate Santali (sat) Ol Chiki Mucaad (᱾/᱿) and Manipuri (mni) Meetei Mayek Cheikhei (꯫) Sentencizer, STOP_WORDS, and like_num.
+// DD:DQ-107 — Validate Konkani (gom / kok), Maithili (mai), Dogri (doi / dgo), Bodo (brx), and the complete 60-ISO + 18-alias multithreaded DocBin determinism matrix.
+// DD:O-5 — Confirm O-5 closure with all 20 scheduled Indic catalog entries active and historical deferred_id metadata preserved.
 
 #[test]
 fn pipeline_integrates_sentencizer_matcher_docbin_and_explain() {
@@ -309,96 +314,39 @@ fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
         assert!(!err2.to_string().contains("DD:"));
     }
 
-    // Verify baseline 40 ISO codes across 39 language groups (including Korean `ko` and Japanese `ja`
-    // carrying historical `deferred_id = "O-4"`) are active, while unimplemented entries belong strictly to `O-5`.
+    // Verify all 60 ISO codes across 59 language groups (including historical O-1..O-5 deferred_id
+    // tracking fields) are active, with zero unimplemented entries remaining.
     assert_eq!(LANGUAGE_CATALOG.len(), 60);
     for iso in ["ko", "ja"] {
         let entry = lookup_catalog_entry(iso).unwrap();
         assert!(entry.is_implemented, "expected '{iso}' to be implemented");
         assert_eq!(entry.deferred_id, "O-4");
     }
+    for iso in ["sd", "ks", "gom", "sat", "mni", "mai", "doi", "brx"] {
+        let entry = lookup_catalog_entry(iso).unwrap();
+        assert!(entry.is_implemented, "expected '{iso}' to be implemented");
+        assert_eq!(entry.deferred_id, "O-5");
+    }
 
     let implemented_count = LANGUAGE_CATALOG.iter().filter(|e| e.is_implemented).count();
-    let deferred_o5_count = LANGUAGE_CATALOG
+    let unimplemented_count = LANGUAGE_CATALOG
         .iter()
         .filter(|e| !e.is_implemented)
         .count();
-    assert_eq!(implemented_count, 52);
-    assert_eq!(deferred_o5_count, 8);
-
-    let factory_reg = spacy_rules::builtin_factory_registry().unwrap();
+    assert_eq!(implemented_count, 60);
+    assert_eq!(unimplemented_count, 0);
 
     // Across the full 60-entry catalog:
-    // - Closed `O-1`..`O-4` never produce `SpacyError::Unimplemented`.
-    // - Unimplemented `O-5` entries return `SpacyError::Unimplemented { deferred_id: "O-5" }` when enabled, or `E048` when disabled.
+    // - Every entry has `is_implemented == true` and never produces `SpacyError::Unimplemented`.
     // - Disabled languages return Domain(E048).
-    // - Enabled implemented languages construct a working Language pipeline via blank()
+    // - Enabled languages construct a working Language pipeline via blank()
     //   (or return explicit SpacyError::Config for Archetypes B/C/D when bundled-dicts is disabled).
     for entry in LANGUAGE_CATALOG {
-        if !entry.is_implemented {
-            assert_eq!(
-                entry.deferred_id, "O-5",
-                "unimplemented entry '{}' must belong to O-5",
-                entry.lang_code
-            );
-            if entry.is_feature_enabled {
-                assert!(lang_reg.contains(entry.lang_code));
-                let blank_err = blank(entry.lang_code).unwrap_err();
-                assert!(matches!(
-                    blank_err,
-                    SpacyError::Unimplemented { deferred_id: "O-5" }
-                ));
-                assert!(!blank_err.to_string().contains("DD:"));
-
-                let reg_err = spacy_language::blank_with_options(
-                    entry.lang_code,
-                    spacy_language::BlankOptions {
-                        lang_registry: Some(&lang_reg),
-                        factory_registry: Some(&factory_reg),
-                        registry_hub: Some(&hub),
-                        ..spacy_language::BlankOptions::default()
-                    },
-                )
-                .unwrap_err();
-                assert!(matches!(
-                    reg_err,
-                    SpacyError::Unimplemented { deferred_id: "O-5" }
-                ));
-                assert!(!reg_err.to_string().contains("DD:"));
-
-                let raw_err = match create_raw_segmenter(entry.lang_code) {
-                    Ok(_) => panic!(
-                        "expected Unimplemented(O-5) from create_raw_segmenter('{}')",
-                        entry.lang_code
-                    ),
-                    Err(e) => e,
-                };
-                assert!(matches!(
-                    raw_err,
-                    SpacyError::Unimplemented { deferred_id: "O-5" }
-                ));
-                assert!(!raw_err.to_string().contains("DD:"));
-
-                let spec_err = match create_language_spec(entry.lang_code) {
-                    Ok(_) => panic!(
-                        "expected Unimplemented(O-5) from create_language_spec('{}')",
-                        entry.lang_code
-                    ),
-                    Err(e) => e,
-                };
-                assert!(matches!(
-                    spec_err,
-                    SpacyError::Unimplemented { deferred_id: "O-5" }
-                ));
-                assert!(!spec_err.to_string().contains("DD:"));
-            } else {
-                assert!(!lang_reg.contains(entry.lang_code));
-                let blank_err = blank(entry.lang_code).unwrap_err();
-                assert_eq!(blank_err.code(), Some("E048"));
-                assert!(!blank_err.to_string().contains("DD:"));
-            }
-            continue;
-        }
+        assert!(
+            entry.is_implemented,
+            "catalog entry '{}' must be implemented",
+            entry.lang_code
+        );
 
         if entry.is_feature_enabled {
             assert!(lang_reg.contains(entry.lang_code));
@@ -435,7 +383,9 @@ fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
         }
     }
 
-    // Verify all 18 three-letter aliases for the 20 new scheduled Indic languages resolve consistently
+    let factory_reg = spacy_rules::builtin_factory_registry().unwrap();
+
+    // Verify all 18 three-letter aliases for the 20 scheduled Indic languages resolve consistently
     // across `resolve_segmenter_lang_alias`, `lookup_catalog_entry`, `get_segmenter_language_spec`,
     // `blank`, and `blank_with_options` (with explicit `LanguageRegistry` + `RegistryHub`).
     let indic_three_letter_aliases = [
@@ -462,29 +412,21 @@ fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
         assert_eq!(resolve_segmenter_lang_alias(alias), canon);
         let entry = lookup_catalog_entry(alias).unwrap();
         assert_eq!(entry.lang_code, canon);
+        assert!(entry.is_implemented);
 
         if entry.is_feature_enabled {
             let reg_spec = get_segmenter_language_spec(&lang_reg, alias).unwrap();
             assert_eq!(reg_spec.lang_code(), canon);
 
-            if entry.is_implemented {
-                if entry.archetype != EngineArchetype::ArchetypeA
-                    && !cfg!(feature = "bundled-dicts")
-                {
-                    let err = blank(alias).unwrap_err();
-                    assert!(matches!(err, SpacyError::Config(_)));
-                    assert!(!err.to_string().contains("DD:"));
-                } else {
-                    let nlp = blank(alias).unwrap();
-                    assert_eq!(nlp.lang(), canon);
-                }
+            if entry.archetype != EngineArchetype::ArchetypeA && !cfg!(feature = "bundled-dicts") {
+                let err = blank(alias).unwrap_err();
+                assert!(matches!(err, SpacyError::Config(_)));
+                assert!(!err.to_string().contains("DD:"));
             } else {
-                let err1 = blank(alias).unwrap_err();
-                assert!(matches!(
-                    err1,
-                    SpacyError::Unimplemented { deferred_id: "O-5" }
-                ));
-                let err2 = blank_with_options(
+                let nlp = blank(alias).unwrap();
+                assert_eq!(nlp.lang(), canon);
+
+                let reg_nlp = blank_with_options(
                     alias,
                     BlankOptions {
                         lang_registry: Some(&lang_reg),
@@ -493,11 +435,8 @@ fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
                         ..BlankOptions::default()
                     },
                 )
-                .unwrap_err();
-                assert!(matches!(
-                    err2,
-                    SpacyError::Unimplemented { deferred_id: "O-5" }
-                ));
+                .unwrap();
+                assert_eq!(reg_nlp.lang(), canon);
             }
         } else {
             assert_eq!(
@@ -513,7 +452,7 @@ fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
 }
 
 #[test]
-fn all_25_archetype_a_languages_eliminate_o1_unimplemented_errors() {
+fn all_40_archetype_a_languages_eliminate_unimplemented_errors() {
     let archetype_a_entries: Vec<_> = LANGUAGE_CATALOG
         .iter()
         .filter(|e| e.archetype == EngineArchetype::ArchetypeA)
@@ -525,7 +464,7 @@ fn all_25_archetype_a_languages_eliminate_o1_unimplemented_errors() {
         .copied()
         .filter(|e| e.is_implemented)
         .collect();
-    assert_eq!(active_a.len(), 32);
+    assert_eq!(active_a.len(), 40);
 
     for entry in active_a {
         // Implemented Archetype A entries reject RawSegmenter instantiation with InvalidInput, never O-1.
@@ -3250,7 +3189,7 @@ fn korean_pipeline_covers_granularities_tags_morphemes_stopwords_like_num_and_ex
 }
 
 #[test]
-fn all_40_catalog_iso_codes_across_39_language_groups_eliminate_all_unimplemented_errors() {
+fn all_60_catalog_iso_codes_across_59_language_groups_eliminate_all_unimplemented_errors() {
     assert_eq!(LANGUAGE_CATALOG.len(), 60);
     let active_entries: Vec<_> = LANGUAGE_CATALOG
         .iter()
@@ -3260,8 +3199,8 @@ fn all_40_catalog_iso_codes_across_39_language_groups_eliminate_all_unimplemente
         .iter()
         .filter(|e| !e.is_implemented)
         .collect();
-    assert_eq!(active_entries.len(), 52);
-    assert_eq!(deferred_entries.len(), 8);
+    assert_eq!(active_entries.len(), 60);
+    assert_eq!(deferred_entries.len(), 0);
 
     for entry in active_entries {
         assert!(matches!(
@@ -3280,21 +3219,6 @@ fn all_40_catalog_iso_codes_across_39_language_groups_eliminate_all_unimplemente
             let err = blank(entry.lang_code).unwrap_err();
             assert_eq!(err.code(), Some("E048"));
             assert!(!matches!(err, SpacyError::Unimplemented { .. }));
-        }
-    }
-
-    for entry in deferred_entries {
-        assert_eq!(entry.deferred_id, "O-5");
-        if entry.is_feature_enabled {
-            let err = blank(entry.lang_code).unwrap_err();
-            assert!(
-                matches!(err, SpacyError::Unimplemented { deferred_id: "O-5" }),
-                "expected Unimplemented(O-5) for '{}', got {err:?}",
-                entry.lang_code
-            );
-        } else {
-            let err = blank(entry.lang_code).unwrap_err();
-            assert_eq!(err.code(), Some("E048"));
         }
     }
 }
@@ -3604,22 +3528,22 @@ fn collect_rs_files_under(dir: &std::path::Path, out: &mut Vec<std::path::PathBu
 }
 
 #[test]
-fn catalog_marks_active_40_and_deferred_o5_20_iso_codes_without_closed_o1_to_o4_branches() {
+fn catalog_marks_all_60_iso_codes_implemented_and_src_contains_zero_unimplemented_branches() {
     assert_eq!(
         SEGMENTER_TOKENIZER_FACTORY,
         "morpheme_segmentation.SegmenterTokenizer.v1"
     );
     assert_eq!(LANGUAGE_CATALOG.len(), 60);
     for entry in LANGUAGE_CATALOG {
-        if matches!(entry.deferred_id, "O-1" | "O-2" | "O-3" | "O-4") {
-            assert!(
-                entry.is_implemented,
-                "baseline catalog entry '{}' ({}) carrying {} must have is_implemented == true",
-                entry.lang_code, entry.language_name, entry.deferred_id
-            );
-        } else {
-            assert_eq!(entry.deferred_id, "O-5");
-        }
+        assert!(
+            entry.is_implemented,
+            "catalog entry '{}' ({}) carrying {} must have is_implemented == true",
+            entry.lang_code, entry.language_name, entry.deferred_id
+        );
+        assert!(matches!(
+            entry.deferred_id,
+            "O-1" | "O-2" | "O-3" | "O-4" | "O-5"
+        ));
     }
 
     let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -3636,17 +3560,13 @@ fn catalog_marks_active_40_and_deferred_o5_20_iso_codes_without_closed_o1_to_o4_
                 continue;
             }
             let code_part = trimmed.split("//").next().unwrap_or("");
-            if code_part.contains(unimpl_token) {
-                for closed_id in ["\"O-1\"", "\"O-2\"", "\"O-3\"", "\"O-4\""] {
-                    assert!(
-                        !code_part.contains(closed_id),
-                        "unexpected closed deferred_id {closed_id} in {} branch at {}:{}",
-                        unimpl_token,
-                        file.display(),
-                        idx + 1
-                    );
-                }
-            }
+            assert!(
+                !code_part.contains(unimpl_token),
+                "unexpected runtime {} branch remaining in production code at {}:{}",
+                unimpl_token,
+                file.display(),
+                idx + 1
+            );
         }
     }
 }
@@ -3688,27 +3608,30 @@ fn all_20_dictionary_backed_languages_return_config_error_when_bundled_dicts_dis
 
 #[cfg(all(feature = "all-languages", feature = "bundled-dicts"))]
 #[test]
-fn all_52_active_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes_docbin_and_multithread_matrix()
+fn all_60_active_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes_docbin_and_multithread_matrix()
  {
     use spacy_core::tokens::{DEFAULT_DOCBIN_ATTRS, token::Token};
     use spacy_infra::config::ConfigValue;
     use spacy_rules::builtin_factory_registry;
 
-    const SAMPLES: [(&str, &str); 52] = [
+    const SAMPLES: [(&str, &str); 60] = [
         ("ar", "قرأ الطالب الكتاب! ذهب المعلم إلى المدرسة."),
         ("as", "ড° শইকীয়া গুৱাহাটীলৈ গৈছিল। আমি অসমীয়া কিতাপ পঢ়োঁ॥"),
         ("bg", "Това е първото изречение! Второто изречение работи."),
         ("bn", "বাংলা ভাষা সুন্দর! আমরা বই পড়ি."),
+        ("brx", "आं न'आव दं। बियो द' बिजाब फरायो॥"),
         ("ca", "L'avió vola alt! Avui fa bon dia."),
         ("cs", "Tohle je první věta! Druhá věta funguje dobře."),
         ("da", "Dette er den første sætning! Solen skinner i dag."),
         ("de", "Das ist der erste Satz! Morgen gehen wir spazieren."),
+        ("doi", "अऊं जम्मू च रौह्न्नां। कु'न आया हा ते कि'यां गेआ॥"),
         ("el", "Αυτή είναι η πρώτη πρόταση! Ο ήλιος λάμπει σήμερα."),
         ("en", "Apple builds fast tools! Rust runs safely."),
         ("es", "¡Hola mundo! El avión sale hoy."),
         ("fa", "کتاب‌های پدرم اینجاست! فردا به مدرسه می‌روم."),
         ("fi", "Onko talokin jo valmis? Aurinko paistaa tänään."),
         ("fr", "L'avion part aujourd'hui! Il fait beau."),
+        ("gom", "हांव कोंकणी उलयतां। Hanv ani ami aiz xallent vetat."),
         ("gu", "ડૉ. પટેલ અમદાવાદ ગયા છે. ગુજરાત સુંદર રાજ્ય છે।"),
         ("he", "הילדים קראו בבית את הספר! השמש זורחת היום."),
         ("hi", "डॉ. शर्मा उ॰प्र॰ गए। आज मौसम बहुत सुंदर है॥"),
@@ -3725,13 +3648,16 @@ fn all_52_active_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes
             "ko",
             "서울 타워 근처에 살고 있습니다! 오늘 날씨가 좋습니다.",
         ),
+        ("ks", "کٲشُر چھُ باغَس مَنٛز سٟتؠ۔ कॉशुर छु बागस मंज़।"),
         ("la", "Senatus populusque Romanus! Alea iacta est."),
         ("lt", "Tai yra pirmas sakinys! Šiandien šviečia saulė."),
+        ("mai", "हम मिथिला मे रहैत छी। पं. झा दरभंगा गेलाह॥"),
         ("mk", "Ова е првата реченица! Денес е убав ден."),
         (
             "ml",
             "കേരളത്തിൽ ആനയും മരങ്ങളും ഉണ്ട്! കുട്ടികൾ പുസ്തകം പഠിച്ചുകൊണ്ടിരുന്നു.",
         ),
+        ("mni", "ꯑꯩꯈꯣꯏ ꯃꯤꯇꯩꯂꯣꯟ ꯄꯥꯔꯤ꯫ ꯃꯈꯣꯏ ꯁꯩꯔꯥꯡ ꯁꯛꯂꯤ꯫"),
         ("mr", "प्रा. देशमुख पुण्याला गेले। महाराष्ट्र सुंदर राज्य आहे."),
         (
             "ms",
@@ -3750,6 +3676,11 @@ fn all_52_active_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes
         ),
         ("ru", "Это первое предложение! Сегодня светит солнце."),
         ("sa", "मनसि व्याकुले चक्षुः पश्यन्नपि न पश्यति। हितम् आरण्यं औषधम्॥"),
+        ("sat", "ᱤᱧ ᱚᱲᱟᱜ ᱨᱮ ᱢᱮᱱᱟᱜᱼᱟ᱾ ᱟᱵᱚ ᱯᱚᱛᱚᱵ ᱵᱚᱱ ᱯᱟᱲᱦᱟᱣᱟ᱿"),
+        (
+            "sd",
+            "سنڌي ڪتاب ۽ اسڪول ۾ شاگرد آهن۔ सिन्धी स्कूल में शागिर्द आहिनि।",
+        ),
         ("sk", "Toto je prvá veta! Dnes svieti slnko."),
         ("sl", "To je prvi stavek! Danes sije sonce."),
         ("sv", "Detta är den första meningen! Solen skiner i dag."),
@@ -3770,23 +3701,11 @@ fn all_52_active_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes
         ("zh", "今天做B超检查100%完成！明天继续努力。"),
     ];
 
-    let active_catalog_entries: Vec<_> = LANGUAGE_CATALOG
-        .iter()
-        .filter(|e| e.is_implemented)
-        .collect();
-    assert_eq!(SAMPLES.len(), active_catalog_entries.len());
-    for ((iso, _), entry) in SAMPLES.iter().zip(active_catalog_entries.iter()) {
+    assert_eq!(SAMPLES.len(), LANGUAGE_CATALOG.len());
+    for ((iso, _), entry) in SAMPLES.iter().zip(LANGUAGE_CATALOG.iter()) {
         assert_eq!(*iso, entry.lang_code);
         assert!(entry.is_feature_enabled);
         assert!(entry.is_implemented);
-    }
-    for entry in LANGUAGE_CATALOG.iter().filter(|e| !e.is_implemented) {
-        assert!(entry.is_feature_enabled);
-        assert_eq!(entry.deferred_id, "O-5");
-        assert!(matches!(
-            blank(entry.lang_code),
-            Err(SpacyError::Unimplemented { deferred_id: "O-5" })
-        ));
     }
 
     let mut lang_reg = LanguageRegistry::new();
@@ -4512,4 +4431,238 @@ fn kannada_pipeline_covers_oov_guesser_numerals_external_dict_and_hfstol() {
         ext_doc.get(1).unwrap().lemma_().unwrap().as_ref(),
         "ವಿಶ್ವವಿದ್ಯಾಲಯ"
     );
+}
+
+#[cfg(all(
+    feature = "lang-sd",
+    feature = "lang-ks",
+    feature = "lang-gom",
+    feature = "lang-sat",
+    feature = "lang-mni",
+    feature = "lang-mai",
+    feature = "lang-doi",
+    feature = "lang-brx"
+))]
+#[test]
+fn low_resource_indic_three_family_morph_options_pipeline_covers_external_tsv_lemmas_morphemes_and_error_contracts()
+ {
+    use morpheme_segmentation::{IndicLowResourceMorphOptions, IndicMorphFamily};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    // 1. RTL WritingSystem, 3-letter aliases, STOP_WORDS, and LIKE_NUM across all 8 packs:
+    for (alias_or_iso, expected_canon, expect_rtl, stop_sample, num_sample, non_num) in [
+        ("snd", "sd", true, "۽", "۲۰۲۶", "ڪتاب"),
+        ("kas", "ks", true, "مَنٛز", "اَکھ", "کٲشُر"),
+        ("kok", "gom", false, "hanv", "postis", "गोंय"),
+        ("sat", "sat", false, "ᱨᱮ", "᱒᱐᱒᱖", "ᱚᱲᱟᱜ"),
+        ("mni", "mni", false, "ꯑꯗꯨꯕꯨ", "꯹", "ꯃꯤꯇꯩꯂꯣꯟ"),
+        ("mai", "mai", false, "अछि", "छओ", "मिथिला"),
+        ("dgo", "doi", false, "कु'न", "त्रै", "डोगरी"),
+        ("brx", "brx", false, "आरो", "द'", "बर'"),
+    ] {
+        let nlp = blank(alias_or_iso).unwrap();
+        assert_eq!(nlp.lang(), expected_canon);
+        assert_eq!(
+            nlp.vocab().writing_system().direction,
+            if expect_rtl { "rtl" } else { "ltr" }
+        );
+        assert!(
+            nlp.vocab().is_stop_word(stop_sample).unwrap(),
+            "expected '{stop_sample}' to be stop word for '{expected_canon}'"
+        );
+        assert!(
+            nlp.vocab().get_str(num_sample).unwrap().like_num(),
+            "expected '{num_sample}' to be like_num for '{expected_canon}'"
+        );
+        assert!(
+            !nlp.vocab().get_str(non_num).unwrap().like_num(),
+            "expected '{non_num}' not to be like_num for '{expected_canon}'"
+        );
+    }
+
+    // 2. Language-mismatch contracts on BlankOptions::low_resource_indic_morph_options:
+    let non_lr_mismatch = match blank_with_options(
+        "zz_non_lr",
+        BlankOptions::new()
+            .with_low_resource_indic_morph_options(IndicLowResourceMorphOptions::new()),
+    ) {
+        Ok(_) => panic!("expected SpacyError::Config for unsupported low-resource language"),
+        Err(e) => e,
+    };
+    assert!(matches!(non_lr_mismatch, SpacyError::Config(_)));
+    assert!(!non_lr_mismatch.to_string().contains("DD:"));
+
+    let cross_lang_mismatch = match blank_with_options(
+        "gom",
+        BlankOptions::new().with_low_resource_indic_morph_options(
+            IndicLowResourceMorphOptions::for_lang("sat").with_family(IndicMorphFamily::Munda),
+        ),
+    ) {
+        Ok(_) => {
+            panic!("expected SpacyError::Config when option lang_code disagrees with pipeline")
+        }
+        Err(e) => e,
+    };
+    assert!(matches!(cross_lang_mismatch, SpacyError::Config(_)));
+
+    // 3. Family 1 — Indo-Aryan (`gom` / alias `kok` and `sd` / alias `snd`) with external TSV stem lexicon:
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let gom_tsv = std::env::temp_dir().join(format!("morpheme_seg_gom_stems_{pid}_{stamp}.tsv"));
+    fs::write(
+        &gom_tsv,
+        "# Konkani stems (Devanagari & Romi)\nघर\tघर\tNOUN\nghor\tghor\tNOUN\n",
+    )
+    .unwrap();
+
+    let gom_nlp = blank_with_options(
+        "kok",
+        BlankOptions::new().with_low_resource_indic_morph_options(
+            IndicLowResourceMorphOptions::new().with_user_stem_lexicon_path(&gom_tsv),
+        ),
+    )
+    .unwrap();
+    let gom_doc = gom_nlp.call("घरांत अज्ञातशब्द ghorant.").unwrap();
+    assert_eq!(gom_doc.text(), "घरांत अज्ञातशब्द ghorant.");
+    let t_gharant = gom_doc.get(0).unwrap();
+    assert_eq!(t_gharant.text(), "घरांत");
+    assert_eq!(t_gharant.lemma_().unwrap().as_ref(), "घर");
+    assert!(t_gharant.morph().unwrap().to_string().contains("Case=Loc"));
+    let gharant_recs = get_token_morphemes(t_gharant).unwrap();
+    assert!(!gharant_recs.is_empty());
+    assert_eq!(gharant_recs[0].lemma.as_deref(), Some("घर"));
+    assert_eq!(&gom_doc.text()[gharant_recs[0].byte_span.clone()], "घरांत");
+    // Unregistered OOV token must NOT be blindly stem-truncated:
+    assert_eq!(gom_doc.get(1).unwrap().text(), "अज्ञातशब्द");
+    assert_eq!(gom_doc.get(1).unwrap().lemma_().unwrap().as_ref(), "");
+    assert_eq!(gom_doc.get(2).unwrap().lemma_().unwrap().as_ref(), "ghor");
+
+    // Resource limit enforcement (entry cap & byte cap) + missing file Io error:
+    let entry_cap_err = match blank_with_options(
+        "gom",
+        BlankOptions::new().with_low_resource_indic_morph_options(
+            IndicLowResourceMorphOptions::new()
+                .with_user_stem_lexicon_path(&gom_tsv)
+                .with_limits(SegmenterLimits::new().with_max_lexicon_entries(1)),
+        ),
+    ) {
+        Ok(_) => panic!("expected InvalidInput on max_lexicon_entries overflow"),
+        Err(e) => e,
+    };
+    assert!(matches!(entry_cap_err, SpacyError::InvalidInput(_)));
+
+    let byte_cap_err = match blank_with_options(
+        "gom",
+        BlankOptions::new().with_low_resource_indic_morph_options(
+            IndicLowResourceMorphOptions::new()
+                .with_user_stem_lexicon_path(&gom_tsv)
+                .with_limits(SegmenterLimits::new().with_max_resource_bytes(8)),
+        ),
+    ) {
+        Ok(_) => panic!("expected InvalidInput on max_resource_bytes overflow"),
+        Err(e) => e,
+    };
+    assert!(matches!(byte_cap_err, SpacyError::InvalidInput(_)));
+
+    let _ = fs::remove_file(&gom_tsv);
+    let missing_err = match blank_with_options(
+        "gom",
+        BlankOptions::new().with_low_resource_indic_morph_options(
+            IndicLowResourceMorphOptions::new().with_user_stem_lexicon_path(&gom_tsv),
+        ),
+    ) {
+        Ok(_) => panic!("expected Io error for missing external stem lexicon"),
+        Err(e) => e,
+    };
+    assert!(matches!(missing_err, SpacyError::Io(_)));
+
+    // Indo-Aryan RTL (`sd` / `snd`):
+    let sd_nlp = blank_with_options(
+        "snd",
+        BlankOptions::new().with_low_resource_indic_morph_options(
+            IndicLowResourceMorphOptions::new().with_extra_stems(["ڪتاب\tڪتاب\tNOUN"]),
+        ),
+    )
+    .unwrap();
+    let sd_doc = sd_nlp.call("ڪتابن ۾۔").unwrap();
+    assert_eq!(sd_doc.text(), "ڪتابن ۾۔");
+    assert_eq!(sd_doc.get(0).unwrap().lemma_().unwrap().as_ref(), "ڪتاب");
+    assert!(
+        sd_doc
+            .get(0)
+            .unwrap()
+            .morph()
+            .unwrap()
+            .to_string()
+            .contains("Number=Plur")
+    );
+
+    // 4. Family 2 — Tibeto-Burman (`brx` Devanagari and `mni` Meetei Mayek):
+    let brx_nlp = blank_with_options(
+        "brx",
+        BlankOptions::new().with_low_resource_indic_morph_options(
+            IndicLowResourceMorphOptions::new().with_extra_stems(["बिजाब\tबिजाब\tNOUN"]),
+        ),
+    )
+    .unwrap();
+    let brx_doc = brx_nlp.call("बिजाबफोरखौ मिथिगौ।").unwrap();
+    assert_eq!(brx_doc.text(), "बिजाबफोरखौ मिथिगौ।");
+    assert_eq!(brx_doc.get(0).unwrap().text(), "बिजाबफोरखौ");
+    assert_eq!(brx_doc.get(0).unwrap().lemma_().unwrap().as_ref(), "बिजाब");
+    let brx_morph = brx_doc.get(0).unwrap().morph().unwrap().to_string();
+    assert!(brx_morph.contains("Case=Acc") && brx_morph.contains("Number=Plur"));
+    assert_eq!(brx_doc.get(1).unwrap().lemma_().unwrap().as_ref(), "");
+
+    let mni_nlp = blank_with_options(
+        "mni",
+        BlankOptions::new().with_low_resource_indic_morph_options(
+            IndicLowResourceMorphOptions::new().with_extra_stems(["ꯂꯥꯏꯔꯤꯛ\tꯂꯥꯏꯔꯤꯛ\tNOUN"]),
+        ),
+    )
+    .unwrap();
+    let mni_doc = mni_nlp.call("ꯂꯥꯏꯔꯤꯛꯁꯤꯡꯒꯤ ꯃꯃꯜ꯫").unwrap();
+    assert_eq!(mni_doc.text(), "ꯂꯥꯏꯔꯤꯛꯁꯤꯡꯒꯤ ꯃꯃꯜ꯫");
+    assert_eq!(mni_doc.get(0).unwrap().lemma_().unwrap().as_ref(), "ꯂꯥꯏꯔꯤꯛ");
+    let mni_morph = mni_doc.get(0).unwrap().morph().unwrap().to_string();
+    assert!(mni_morph.contains("Case=Gen") && mni_morph.contains("Number=Plur"));
+
+    // 5. Family 3 — Munda (`sat` Ol Chiki plain-text external stem file):
+    let sat_txt = std::env::temp_dir().join(format!("morpheme_seg_sat_stems_{pid}_{stamp}.txt"));
+    fs::write(&sat_txt, "ᱚᱲᱟᱜ\nᱯᱚᱛᱚᱵ\n").unwrap();
+    let sat_nlp = blank_with_options(
+        "sat",
+        BlankOptions::new().with_low_resource_indic_morph_options(
+            IndicLowResourceMorphOptions::new().with_user_stem_lexicon_path(&sat_txt),
+        ),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&sat_txt);
+    let sat_doc = sat_nlp.call("ᱚᱲᱟᱜᱨᱮ ᱯᱚᱛᱚᱵᱠᱚ ᱵᱤᱨᱫᱟᱹᱜᱟᱲᱨᱮ᱾").unwrap();
+    assert_eq!(sat_doc.text(), "ᱚᱲᱟᱜᱨᱮ ᱯᱚᱛᱚᱵᱠᱚ ᱵᱤᱨᱫᱟᱹᱜᱟᱲᱨᱮ᱾");
+    assert_eq!(sat_doc.get(0).unwrap().lemma_().unwrap().as_ref(), "ᱚᱲᱟᱜ");
+    assert!(
+        sat_doc
+            .get(0)
+            .unwrap()
+            .morph()
+            .unwrap()
+            .to_string()
+            .contains("Case=Loc")
+    );
+    assert_eq!(sat_doc.get(1).unwrap().lemma_().unwrap().as_ref(), "ᱯᱚᱛᱚᱵ");
+    assert!(
+        sat_doc
+            .get(1)
+            .unwrap()
+            .morph()
+            .unwrap()
+            .to_string()
+            .contains("Number=Plur")
+    );
+    // Unregistered stem `ᱵᱤᱨᱫᱟᱹᱜᱟᱲ` stays untruncated:
+    assert_eq!(sat_doc.get(2).unwrap().lemma_().unwrap().as_ref(), "");
 }

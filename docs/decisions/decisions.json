@@ -817,6 +817,46 @@
       "basis": "6-2 STOP-0·STOP-1·STOP-2에서 실측한 vidyut·tamil-toolkit·thamizhi-morph·mlmorph·kaikki·spaCy 3.8.14 원천 데이터의 라이선스 격리 경계와 오타 보정, 5종 내장 사전의 실제 행 수 및 압축 바이트 크기, 그리고 19종 내장 사전 패키징 아카이브 지표가 실제 코드 및 배포 게이트와 1:1로 일치하도록 고정하기 위함이다.",
       "source": "6-2 (2026-12-29)",
       "status": "active"
+    },
+    {
+      "id": "DQ-103",
+      "title": "6-3 페이즈 판별선 확정, 인도 헌법 제8부칙 잔여 8종(sd, ks, gom, sat, mni, mai, doi, brx) 전수 활성화 및 O-5 소비 종료",
+      "statement": "6-3 페이즈의 구현 범위를 아키타입 A 대상 잔여 인도 헌법 제8부칙 지정어 8종(신디어 sd, 카슈미르어 ks, 콘칸어 gom, 산탈리어 sat, 마니푸르어 mni, 마이틸리어 mai, 도그리어 doi, 보도어 brx)의 정적 RulePackSpec·다중 스크립트 단조 정규화 헬퍼·3대 어족별 외부 어간 사전 기반 선택적 패러다임 분석기(IndicLowResourceMorphOptions) 구축, L5 BlankOptions 통합 및 8종 오프라인 골든 JSONL Parity 검증으로 확정하여 목표 59개 언어군(60개 정식 ISO 피처, 인도 22개 지정어 100%, 내장 사전 19종) 전수 활성화를 완결한다. 이에 따라 docs/decisions/deferred.json의 마지막 미해소 이연 항목 O-5 상태를 발화에서 닫힘(close_reason: \"소비\")으로 전환하고, LANGUAGE_CATALOG의 잔여 8개 항목은 이력 추적 필드 deferred_id: \"O-5\"를 보존한 채 전량 is_implemented: true로 활성화하여 런타임 SpacyError::Unimplemented 반환 분기를 크레이트 전역에서 완전히 소거한다.",
+      "basis": "인도 헌법 제8부칙 22개 지정어 전체의 런타임 분절 지원을 완성하고 미구현 이연 분기 없는 완전 활성 카탈로그 상태를 복원하기 위함이다.",
+      "source": "6-3 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-104",
+      "title": "저자원 8종 무사전 아키타입 A 규칙 팩, 투트랙 폐쇄류 어휘(kaikki 5종·클린룸 3종) 및 3대 어족별 외부 사전 패러다임 분석기",
+      "statement": "DQ-88에 따라 6-3 대상 8개 지정어는 현대 정서법상 공백과 고유 문장부호로 어절이 구분되는 아키타입 A로 구현하여 기본 bundled-dicts에 내장 .zlib 개방류 어휘 사전을 추가하지 않는다. 각 언어 RulePackSpec의 폐쇄류 어휘(*_STOP_WORDS, *_like_num 기수사·고유 숫자, 약어 예외)는 투트랙으로 구축한다: 첫째, 로컬 kaikki Wiktionary JSONL(CC BY-SA 4.0)이 배치된 5종(sd, ks, gom, sat, mni)은 대상 스크립트 기준으로 대명사·후치사·접속사·불변화사·기수사·약어를 오프라인 정제하여 정렬된 정적 Rust 배열로 컴파일하고, 둘째, 공개 오픈 라이선스 사전이 없는 3종(mai, doi, brx)은 표준 참조 문법의 폐쇄류 기능어(인칭·지시 대명사, 격 후치사·접미 표지, 계사·조동사, 접속사, 기수사 체계)와 유니코드 숫자 규격에 기반한 클린룸 정적 테이블로 구축한다. 아울러 인도아리아어군(sd, ks, gom, mai, doi), 중국티베트어족 티베트버마어파(mni, brx), 오스트로아시아어족 문다어파(sat) 간의 형태론적 차이를 보존하기 위해 기본 토크나이저에서는 무사전 어간 절단을 수행하지 않으며, 인메모리 어간 또는 BoundedResourceLoader(기본 64 MiB 상한) 기반 외부 어간 파일(평문/TSV) 주입 시 어족별 후치 격표지·굴절 어미 박리와 결합하여 어절 바이트 스팬 분할 없이 lemma, UD Morphology, Token._.morphemes를 기록하는 선택적 IndicLowResourceMorphOptions(IndicLowResourceMorphAnalyzer: MorphParadigmAnalyzer)를 제공한다.",
+      "basis": "개방류 어간 사전이 부족하고 소속 어족이 상이한 저자원 언어에서 무리한 접미 절단으로 인한 어간 훼손을 방지하면서도 표준 기능어 속성과 사용자 외부 사전 기반 형태소 확장성을 동시에 보장하기 위함이다.",
+      "source": "6-3 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-105",
+      "title": "신디어(sd)·카슈미르어(ks) 페르소-아랍 RTL 및 데바나가리 이중 스크립트 규칙 팩과 동적 청크 단조 정규화 헬퍼",
+      "statement": "신디어(sd)와 카슈미르어(ks)는 기본 WritingSystem을 Rtl(direction: \"rtl\", has_case: false)로 설정하되, 단일 RulePackSpec의 접두·접미·중접 문자 클래스, 구두점, 약어 예외, 불용어, *_like_num에 주류 페르소-아랍 문자(아랍 풀스톱 ۔ U+06D4, 쉼표 ، U+060C, 세미콜론 ؛ U+061B, 물음표 ؟ U+061F, 동부 아랍-인도 숫자 ۰-۹ 및 아랍-인도 숫자 ٠-٩)와 보조 데바나가리 문자(단다 ।/॥, 약어 기호 ॰, 데바나가리 숫자 ०-९)를 동시에 수용한다. 또한 L1 ScriptChunker 및 indic_normalize_view와 연계하여 입력 내 페르소-아랍 청크에는 IndicScript::SindhiArabic(U+06AA Swash Kaf 대 U+06A9 Keheh 및 내파음 자모 ٻ/ڄ/ڏ/ڳ 보존) 및 IndicScript::KashmiriArabic(U+0620 Kashmiri Yeh 및 U+065F Wavy Hamza Below 등 고유 모음 부호 보존) 단조 정규화를, 데바나가리 청크에는 IndicScript::Devanagari 단조 정규화를 자동 분기 적용하는 공개 헬퍼 sd_normalize_view와 ks_normalize_view를 제공한다.",
+      "basis": "나스탈리크(페르소-아랍 RTL)와 데바나가리가 실제 문헌에서 병용되는 두 언어의 이중 문자 정서법과 고유 음소 변별력을 원문 바이트 오프셋 훼손 없이 지원하기 위함이다.",
+      "source": "6-3 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-106",
+      "title": "비브라흐미 고유 스크립트 산탈리어(sat 올치키) 및 마니푸르어(mni 메이테이 마예크) 토큰·문장·수사 경계 규격",
+      "statement": "산탈리어(sat)는 올치키(Ol Chiki, U+1C50..=U+1C7F) 기본 자모(U+1C5A..=U+1C77)와 성조·비음화·장음화·방출음 수식 문자(U+1C78..=U+1C7D)를 단일 어절 내부 문자로 보존하고, 고유 문장부호인 무카드(᱾ U+1C7E)·더블 무카드(᱿ U+1C7F)를 구두점 및 Sentencizer 문장 경계로 분리하며 올치키 고유 십진 숫자(᱐-᱙ U+1C50..=U+1C59)와 산탈리 기수사를 sat_like_num에 바인딩한다. 마니푸르어(mni)는 메이테이 마예크(Meetei Mayek, U+ABC0..=U+ABFF 및 확장 U+AAE0..=U+AAFF)에서 어절 내부 결합 표지인 U+ABEC(Lum Iyek 성조)·U+ABED(Apun Iyek 비라마), 종속 모음(U+ABE3..=U+ABEA, U+AAEB..=U+AAEF), 어말 자음(Lonsum U+ABDB..=U+ABE2)의 오분할을 차단하고 체이케이(꯫ U+ABEB) 및 확장 문장부호(꫰ U+AAF0, ꫱ U+AAF1)만 구두점·문장 경계로 분리하며, kaikki Manipuri JSONL에서 정제한 어휘와 메이테이 고유 십진 숫자(꯰-꯹ U+ABF0..=U+ABF9, 병용 벵골 숫자 ০-৯ 및 단다 수용 포함)를 mni_like_num과 MNI_STOP_WORDS에 바인딩한다.",
+      "basis": "알파벳형 올치키와 고유 아부기다 메이테이 마예크에서 기존 토크나이저들이 겪는 성조·비라마 결합 표지 절단 및 고유 숫자·구두점 누락 문제를 근본적으로 차단하기 위함이다.",
+      "source": "6-3 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-107",
+      "title": "데바나가리 저자원 4종(gom, mai, doi, brx) 규칙 팩 및 60개 정식 ISO 피처 전수 활성·결정론 검증 기준",
+      "statement": "데바나가리 기반 저자원 지정어 4종인 콘칸어(gom, 별칭 kok; 라틴 콘칸어 병용 어절·약어 수용), 마이틸리어(mai), 도그리어(doi, 별칭 dgo), 보도어(brx, 티베트버마계 후치 격표지·고유 기능어·수사 반영)를 공유 인도계 접사 빌더 위에 정적 RulePackSpec 모듈(src/langs/a/{gom,mai,doi,brx}.rs)로 구축한다. 6-3 대상 8개 언어 전수에 대해 언어당 20건 이상의 오프라인 골든 JSONL Parity 픽스처(tests/fixtures/parity/{sd,ks,gom,sat,mni,mai,doi,brx}.jsonl)를 구축하고, LANGUAGE_CATALOG 59개 언어군(60개 정식 ISO 코드 및 18개 인도어 3자 별칭 전수)이 전량 is_implemented == true이고 프로덕션 실행 경로에 SpacyError::Unimplemented 분기가 0건임을 통합 테스트로 고정하며 60개 ISO 코드 전수의 blank·LanguageRegistry·RegistryHub·Sentencizer·DocBin 라운드트립(restored.text() == input) 및 다중 OS 스레드 바이트 결정론을 검증한다.",
+      "basis": "신규 8개 지정어와 기존 52개 활성 코드 전체가 단일 파이프라인과 직렬화·동시성 계약 아래에서 회귀 없이 일관되게 동작함을 보증하기 위함이다.",
+      "source": "6-3 (2026-12-29)",
+      "status": "active"
     }
   ]
 }

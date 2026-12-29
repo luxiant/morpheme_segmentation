@@ -540,16 +540,19 @@ permissively licensed projects:
   (`orthographic_syllabify`). Upstream statistical `Morfessor` models are
   excluded.
 
-- Wiktionary / wiktextract (kaikki.org) Indo-Aryan Lexical Reference
+- Wiktionary / wiktextract (kaikki.org) Indic Closed-Class Lexical Reference
   (https://www.wiktionary.org/, https://kaikki.org/dictionary/)
   Copyright: Wiktionary contributors and kaikki.org / Tatu Ylonen
   License: Creative Commons Attribution-ShareAlike 4.0 International
   (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/)
   Scope: Closed-class pronoun, postposition, conjunction, particle, determiner,
   and cardinal/ordinal numeral headword distributions for Punjabi (`pa`,
-  Gurmukhi), Odia (`or`), Assamese (`as`), Marathi (`mr`), and Gujarati (`gu`)
-  consulted when curating static `*_STOP_WORDS` and `*_like_num` tables in
-  `src/langs/a/{pa,or,as,mr,gu}.rs`.
+  Gurmukhi), Odia (`or`), Assamese (`as`), Marathi (`mr`), Gujarati (`gu`),
+  Sindhi (`sd`, Perso-Arabic and Devanagari), Kashmiri (`ks`, Perso-Arabic and
+  Devanagari), Goan Konkani (`gom` / `kok`, Devanagari and Romi Latin), Santali
+  (`sat`, Ol Chiki), and Manipuri (`mni`, Meetei Mayek) consulted and purified
+  offline when curating static `*_STOP_WORDS` and `*_like_num` tables in
+  `src/langs/a/{pa,or,as,mr,gu,sd,ks,gom,sat,mni}.rs`.
 
 - Hindi Rule-Based Morphological Paradigm Reference
   Scope: Inflectional (nominal gender/number/oblique/vocative and verbal

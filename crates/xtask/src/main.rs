@@ -7,6 +7,7 @@
 // DD:DQ-18 — Read tracked docs/decisions/ registers so CI ledger checks reproduce identically in every clone.
 // DD:DQ-85 — Automate isolated feature sweeps, example/bench builds, doc hygiene, package whitelist, and <10 MiB dry-run release gate.
 // DD:DQ-101 — Expand release-check to 19 bundled .zlib resources, 20 dictionary-backed no-dict checks, and isolated sa/ta/ml profiles.
+// DD:DQ-107 — Expand release-check isolated feature sweep to 15 profiles by adding lang-sd, lang-sat, and lang-mni.
 // DD:F-4 — Enforce #![deny(unsafe_code)], edition 2024, and deterministic BTreeMap/BTreeSet collections.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -334,9 +335,12 @@ const EXPECTED_BUNDLED_ZLIB_RESOURCES: [&str; 19] = [
     "resources/zh_dict_small.zlib",
 ];
 
-const ISOLATED_LANG_PROFILES: [&str; 12] = [
+const ISOLATED_LANG_PROFILES: [&str; 15] = [
     "lang-en",
     "lang-hi",
+    "lang-sd",
+    "lang-sat",
+    "lang-mni",
     "lang-ms,bundled-dicts",
     "lang-ar,bundled-dicts",
     "lang-tr,bundled-dicts",

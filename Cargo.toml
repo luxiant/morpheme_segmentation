@@ -24,7 +24,7 @@ homepage = "https://github.com/luxiant/morpheme_segmentation"
 # DD:DQ-82 — Provide complete crates.io metadata and explicit package file whitelist.
 readme = "README.md"
 documentation = "https://docs.rs/morpheme_segmentation"
-description = "Deterministic pure-Rust word and morpheme segmentation across 51 active language families, with pluggable spacy-resf pipeline adapters."
+description = "Deterministic pure-Rust word and morpheme segmentation across 59 language families, with pluggable spacy-resf pipeline adapters."
 keywords = ["nlp", "tokenization", "morphology", "segmentation", "multilingual"]
 categories = ["text-processing", "internationalization", "science"]
 include = ["/src/**", "/resources/**", "/examples/**", "/Cargo.toml", "/LICENSE", "/NOTICE", "/README.md", "/CHANGELOG.md"]

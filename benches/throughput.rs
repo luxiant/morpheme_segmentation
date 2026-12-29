@@ -23,6 +23,8 @@
 // DD:DQ-97 — Benchmark Sanskrit ("sa") Devanagari reverse-sandhi segmentation throughput when lang-sa and bundled-dicts are active.
 // DD:DQ-98 — Benchmark Tamil ("ta") Nannool reverse-punarchi segmentation throughput when lang-ta and bundled-dicts are active.
 // DD:DQ-99 — Benchmark Malayalam ("ml") mlmorph front-coded agglutinative segmentation throughput when lang-ml and bundled-dicts are active.
+// DD:DQ-105 — Benchmark Sindhi ("sd") dual-script RTL rule-pack segmentation throughput when lang-sd is active.
+// DD:DQ-106 — Benchmark Santali ("sat") Ol Chiki and Manipuri ("mni") Meetei Mayek rule-pack segmentation throughput when lang-sat and lang-mni are active.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -351,10 +353,46 @@ fn main() {
             "പതിനൊന്നുപേർ വീതമുള്ള രണ്ടു ടീമുകൾ കളിക്കുന്ന സംഘകായിക വിനോദമാണു ക്രിക്കറ്റ്.",
         ],
     );
+
+    #[cfg(feature = "lang-sd")]
+    bench_language_pipeline(
+        "sd-dual-rtl",
+        "sd",
+        &[
+            "ڊاڪٽر. سومرو ۽ پروفيسر. ميمڻ سنڌي ڪتاب ۽ اخبار اسڪول ۾ پڙهون ٿا۔",
+            "ڪراچي-حيدرآباد رستو ١٦٠ ڪلوميٽر ڊگهو آهي ۽ ۲۰۲۶ ۾ هڪ هزار شاگردن امتحان ڏنو۔",
+            "डॉ. आडवाणी ऐं श्री. लालवाणी सिन्धी स्कूल में १०० शागिर्दनि सां गड्डु ५ कि.मी. हलिया॥",
+        ],
+    );
+
+    #[cfg(feature = "lang-sat")]
+    bench_language_pipeline(
+        "sat-ol-chiki",
+        "sat",
+        &[
+            "ᱥᱟᱱᱛᱟᱲᱤ ᱯᱟᱹᱨᱥᱤ ᱟᱹᱰᱤ ᱱᱟᱯᱟᱭ ᱠᱟᱱᱟ᱾ ᱤᱧ ᱚᱲᱟᱜ ᱨᱮ ᱢᱮᱱᱟᱜᱼᱟ ᱟᱨ ᱟᱞᱮ ᱤᱛᱩᱱ ᱟᱥᱲᱟ ᱛᱮ ᱥᱮᱱᱚᱜ ᱠᱟᱱᱟ᱾",
+            "᱒᱐᱒᱖ ᱥᱮᱨᱢᱟ ᱨᱮ ᱢᱤᱫ ᱦᱟᱡᱟᱨ ᱯᱟᱹᱴᱷᱩᱣᱟᱹ ᱠᱚ ᱚᱞ-ᱪᱤᱠᱤ ᱛᱮ ᱯᱚᱛᱚᱵ ᱠᱚ ᱯᱟᱲᱦᱟᱣᱮᱫ ᱠᱟᱱᱟ᱿",
+            "ᱮᱴᱟᱜᱼᱤᱡ ᱟᱨ ᱱᱚᱜᱼᱚᱸᱭ ᱦᱚᱲ ᱴᱷᱮᱱ ᱑᱐+᱒᱐=᱓᱐ ᱞᱮᱠᱷᱟ ᱴᱷᱤᱠ ᱜᱮᱭᱟ᱾",
+        ],
+    );
+
+    #[cfg(feature = "lang-mni")]
+    bench_language_pipeline(
+        "mni-meetei-mayek",
+        "mni",
+        &[
+            "ꯃꯤꯇꯩꯂꯣꯟ ꯑꯁꯤ ꯑꯩꯈꯣꯏꯒꯤ ꯃꯃꯥꯂꯣꯟ ꯅꯤ꯫ ꯈ꯭ꯋꯥꯏ ꯗꯒꯤ ꯐꯖꯕꯥ ꯂꯩꯀꯣꯜ ꯑꯁꯤꯗ ꯂꯩ꯫",
+            "꯲꯰꯲꯶ ꯇꯥ ꯆꯥ ꯑꯃꯁꯨꯡ ꯂꯤꯁꯤꯡ ꯃꯍꯩꯔꯣꯏ ꯏꯝꯐꯥꯜ-ꯀꯛꯆꯤꯡ ꯂꯝꯕꯤ ꯗꯥ ꯇꯤꯟꯈꯤ꯫",
+            "ꯑꯗꯨꯕꯨ ꯅꯠꯇ꯭ꯔꯒ ꯃꯈꯣꯏ ꯅꯥ ꯀ\u{ABEC}ꯂ\u{ABED}ꯃ ꯑꯃꯁꯨꯡ ꯂꯥꯏꯔꯤꯛ ꯄꯥꯔꯤ꫰ ঐখোই বাংলা ঙাংই।",
+        ],
+    );
 }
 
 #[cfg(any(
     feature = "lang-hi",
+    feature = "lang-sd",
+    feature = "lang-sat",
+    feature = "lang-mni",
     all(
         feature = "bundled-dicts",
         any(

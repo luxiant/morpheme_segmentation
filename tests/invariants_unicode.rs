@@ -38,6 +38,9 @@ use spacy_language::tokenizer::DocTokenizer;
 // DD:DQ-98 — Verify Tamil pulli, Nannool reverse-punarchi, clitics, and traditional numerals ௰/௱/௲ reconstruct losslessly across all 3 granularities.
 // DD:DQ-99 — Verify Malayalam archaic 9B -> 3B ZWJ chillu contractions, 10 cases, and traditional numerals ൰..൸ reconstruct losslessly across all 3 granularities.
 // DD:DQ-100 — Verify Telugu and Kannada sandhi, irregular obliques, ZWNJ loanword plurals, and OOV stem guesser reconstruct losslessly across all 3 granularities.
+// DD:DQ-105 — Verify sd_normalize_view and ks_normalize_view mixed-script monotonic reverse projection and dual-script RTL Doc::text() == input invariants.
+// DD:DQ-106 — Verify Ol Chiki (sat) modifier marks and Mucaad punctuation and Meetei Mayek (mni) Lum/Apun Iyek and Cheikhei reconstruct losslessly with zero empty tokens.
+// DD:DQ-107 — Verify Konkani (gom), Maithili (mai), Dogri (doi), and Bodo (brx, glottal-stop apostrophes) reconstruct losslessly across emojis, CRLF, and consecutive spaces.
 
 #[test]
 fn empty_and_whitespace_only_inputs_preserve_exact_text() {
@@ -150,6 +153,7 @@ fn enabled_archetype_a_languages_preserve_lossless_unicode_text_and_non_empty_to
         "μῆνιν ἄειδε, θεά, Πηληϊάδεω Ἀχιλῆος· 500χλμ. Senatus populusque Romanus nobiscum Kal. Ian.",
         "ডঃ খালেদ বললেন ঢাকায় ৩৫ ডিগ্রি সে.। কাঁঠাল-এর ৩*৩=৬?",
         "डॉ. शर्मा उ॰प्र॰ गए। છે. ਡਾ. ਸਿੰਘ ਪੰਜਾਬ 'ਚ ੧੦ ਕਿ.ਮੀ. ਤੁਰੇ॥ ଡଃ. ମହାନ୍ତି ଓ ড° শইকীয়া वि.सं. २०८०!\r\n",
+        "ڊاڪٽر. سومرو ڪتاب ۽ اسڪول ۾ ١٢۔ کٲشُر سٟتؠ مَنٛز؟ ᱥᱟᱱᱛᱟᱲᱤ ᱢᱮᱱᱟᱜᱼᱟ᱾ ꯃꯤꯇꯩꯂꯣꯟ ꯈ꯭ꯋꯥꯏ ꯀ\u{ABEC}ꯂ\u{ABED}ꯃ꯫ बर' न'आव द', कु'न!\r\n\t🦀",
     ];
 
     for entry in LANGUAGE_CATALOG {
@@ -1643,4 +1647,186 @@ fn kannada_zwnj_plurals_adesha_sandhi_and_oov_guesser_preserve_lossless_text_acr
             }
         }
     }
+}
+
+#[cfg(all(feature = "lang-sd", feature = "lang-ks"))]
+#[test]
+fn sd_and_ks_normalize_view_mixed_scripts_project_to_lossless_doc_and_preserve_fast_path() {
+    use morpheme_segmentation::{
+        RawMorphemeSpan, build_lossless_doc, ks_normalize_view, sd_normalize_view,
+    };
+
+    let limits = SegmenterLimits::default();
+
+    let clean_sd = "سنڌي ڪتاب ۽ اسڪول ۾ ١٢۔ सिन्धी पुस्तक।";
+    let fast_sd = sd_normalize_view(clean_sd, &limits).unwrap();
+    assert!(!fast_sd.is_modified());
+    assert_eq!(fast_sd.as_str(), clean_sd);
+
+    let clean_ks = "کٲشُر چھُ باغَس مَنٛز سٟتؠ۔ कॉशुर छु बागस मंज़।";
+    let fast_ks = ks_normalize_view(clean_ks, &limits).unwrap();
+    assert!(!fast_ks.is_modified());
+    assert_eq!(fast_ks.as_str(), clean_ks);
+
+    let dirty_sd = "  كِتَـاب\u{200F} کير ۽ اسكول ۾۔ सिन्धी\u{200C} क़िताब|\r\n\t🦀 ";
+    let sd_view = sd_normalize_view(dirty_sd, &limits).unwrap();
+    assert!(sd_view.is_modified());
+
+    let mut sd_spans = Vec::new();
+    let sd_str = sd_view.as_str();
+    let mut start = None;
+    for (idx, ch) in sd_str.char_indices() {
+        if ch.is_whitespace() {
+            if let Some(s) = start.take() {
+                sd_spans.push(RawMorphemeSpan::new(
+                    sd_view.project_to_original(s..idx).unwrap(),
+                    "SD_NORM",
+                ));
+            }
+        } else if start.is_none() {
+            start = Some(idx);
+        }
+    }
+    if let Some(s) = start {
+        sd_spans.push(RawMorphemeSpan::new(
+            sd_view.project_to_original(s..sd_str.len()).unwrap(),
+            "SD_NORM",
+        ));
+    }
+    let sd_doc = build_lossless_doc(Arc::new(Vocab::new()), dirty_sd, &sd_spans).unwrap();
+    assert_eq!(sd_doc.text(), dirty_sd);
+    for tok in sd_doc.iter() {
+        assert!(!tok.text().is_empty());
+    }
+
+    let dirty_ks = "  كٲشُـر\u{200E} سٟتؠ مَنٛز۔ कॉशुर\u{200D} किताब|\r\n\t👨‍👩‍👧‍👦 ";
+    let ks_view = ks_normalize_view(dirty_ks, &limits).unwrap();
+    assert!(ks_view.is_modified());
+
+    let mut ks_spans = Vec::new();
+    let ks_str = ks_view.as_str();
+    let mut kstart = None;
+    for (idx, ch) in ks_str.char_indices() {
+        if ch.is_whitespace() {
+            if let Some(s) = kstart.take() {
+                ks_spans.push(RawMorphemeSpan::new(
+                    ks_view.project_to_original(s..idx).unwrap(),
+                    "KS_NORM",
+                ));
+            }
+        } else if kstart.is_none() {
+            kstart = Some(idx);
+        }
+    }
+    if let Some(s) = kstart {
+        ks_spans.push(RawMorphemeSpan::new(
+            ks_view.project_to_original(s..ks_str.len()).unwrap(),
+            "KS_NORM",
+        ));
+    }
+    let ks_doc = build_lossless_doc(Arc::new(Vocab::new()), dirty_ks, &ks_spans).unwrap();
+    assert_eq!(ks_doc.text(), dirty_ks);
+    for tok in ks_doc.iter() {
+        assert!(!tok.text().is_empty());
+    }
+}
+
+#[cfg(all(
+    feature = "lang-sd",
+    feature = "lang-ks",
+    feature = "lang-gom",
+    feature = "lang-sat",
+    feature = "lang-mni",
+    feature = "lang-mai",
+    feature = "lang-doi",
+    feature = "lang-brx"
+))]
+#[test]
+fn eight_new_indic_languages_preserve_lossless_text_with_zero_empty_tokens() {
+    let cases: &[(&str, &[&str])] = &[
+        (
+            "sd",
+            &[
+                "",
+                "  \t\r\n ",
+                "  ڊاڪٽر. سومرو سنڌي ڪتاب ۽ اسڪول ۾ ١٢+٣٤۔ सिन्धी पुस्तक॥ 👨‍👩‍👧‍👦🦀\r\n",
+            ],
+        ),
+        (
+            "ks",
+            &[
+                "",
+                "  \t\r\n ",
+                "  ڈاکٹر. کٲشُر چھُ باغَس مَنٛز سٟتؠ؟ कॉशुर छु बागस मंज़। 👨‍👩‍👧‍👦🦀\r\n",
+            ],
+        ),
+        (
+            "gom",
+            &[
+                "",
+                "  \t\r\n ",
+                "  डॉ. नायक आनी प्रा. कामत ५ कि.मी. चलले। Hanv ani Dr. Fernandes Goem gele! 🦀\r\n",
+            ],
+        ),
+        (
+            "sat",
+            &[
+                "",
+                "  \t\r\n ",
+                "  ᱥᱟᱱᱛᱟᱲᱤ ᱚᱲᱟᱜ ᱨᱮ ᱢᱮᱱᱟᱜᱼᱟ᱾ ᱑᱐+᱒᱐=᱓᱐᱿ ᱮᱴᱟᱜᱼᱤᱡ 🦀👨‍👩‍👧‍👦\r\n",
+            ],
+        ),
+        (
+            "mni",
+            &[
+                "",
+                "  \t\r\n ",
+                "  ꯑꯩꯈꯣꯏ ꯃꯤꯇꯩꯂꯣꯟ ꯈ꯭ꯋꯥꯏ ꯀ\u{ABEC}ꯂ\u{ABED}ꯃ ꯹ ꯆꯥ ꯂꯤꯁꯤꯡ꯫꫰꫱ মসি বাংলা। 🦀\r\n",
+            ],
+        ),
+        (
+            "mai",
+            &[
+                "",
+                "  \t\r\n ",
+                "  पं. झा आ डॉ. मिश्र मिथिला-संस्कृति मे ५ कि.मी. चललाह॥ 🦀\r\n",
+            ],
+        ),
+        (
+            "doi",
+            &[
+                "",
+                "  \t\r\n ",
+                "  डॉ. शर्मा ते कु'न इ'नें जम्मू-कश्मीर च ५ कि.मी. गेआ॥ 🦀\r\n",
+            ],
+        ),
+        (
+            "brx",
+            &[
+                "",
+                "  \t\r\n ",
+                "  डॉ. बसुमतारी आरो \"बर'\" न'आव द', न'। १०+२०=३०॥ 👨‍👩‍👧‍👦🦀\r\n",
+            ],
+        ),
+    ];
+
+    for &(iso, samples) in cases {
+        let nlp = blank(iso).unwrap();
+        for &sample in samples {
+            let doc = nlp.call(sample).unwrap();
+            assert_eq!(doc.text(), sample, "lossless mismatch for {iso}");
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty(), "empty token emitted for {iso}");
+            }
+        }
+    }
+
+    // Explicitly verify Bodo glottal-stop apostrophe words remain intact before punctuation and inside quotes.
+    let brx_nlp = blank("brx").unwrap();
+    let brx_doc = brx_nlp.call("\"बर'\" न'आव द', न'।").unwrap();
+    let brx_words: Vec<&str> = brx_doc.iter().map(|t| t.text()).collect();
+    assert_eq!(
+        brx_words,
+        vec!["\"", "बर'", "\"", "न'आव", "द'", ",", "न'", "।"]
+    );
 }

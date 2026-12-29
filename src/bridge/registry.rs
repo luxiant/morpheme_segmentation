@@ -24,17 +24,22 @@ use spacy_language::pipeline::{FactoryMeta, FunctionPipe};
 use spacy_language::tokenizer::DocTokenizer;
 use spacy_rules::builtin_factory_registry;
 
-#[cfg(feature = "lang-hi")]
-use crate::bridge::extensions::annotate_doc_with_paradigm_and_top_morph;
 use crate::bridge::extensions::register_morpheme_extensions;
 #[cfg(feature = "archetype-a")]
-use crate::bridge::extensions::{MORPHEMES_EXTENSION_NAME, annotate_doc_with_paradigm_analyzer};
+use crate::bridge::extensions::{
+    MORPHEMES_EXTENSION_NAME, annotate_doc_with_paradigm_analyzer,
+    annotate_doc_with_paradigm_and_top_morph,
+};
 use crate::bridge::tokenizer::SegmenterDocTokenizer;
 #[cfg(feature = "archetype-a")]
 use crate::engines::rule_pack::MorphParadigmAnalyzer;
 use crate::engines::{EngineArchetype, RawSegmenter, SegmentationGranularity};
 #[cfg(feature = "lang-hi")]
 use crate::langs::a::hi::{HindiMorphAnalyzer, HindiMorphOptions};
+#[cfg(feature = "archetype-a")]
+use crate::langs::a::{
+    IndicLowResourceMorphAnalyzer, IndicLowResourceMorphOptions, IndicMorphFamily,
+};
 #[cfg(feature = "lang-ar")]
 use crate::langs::b::ar::{ArabicOptions, ArabicSegmenter};
 #[cfg(feature = "lang-fa")]
@@ -109,6 +114,8 @@ use crate::limits::SegmenterLimits;
 // DD:DQ-93 — Register all 32 active Archetype A LanguageSpec implementations directly including the 7 new Indo-Aryan rule packs.
 // DD:DQ-95 — Route active Sanskrit and Dravidian Archetype B languages (sa, ta, ml, te, kn) through SegmenterLanguageSpec and BlankOptions.
 // DD:DQ-101 — Bind sanskrit_options, tamil_options, malayalam_options, telugu_options, and kannada_options on BlankOptions with SpacyError::Config on mismatch or missing dicts.
+// DD:DQ-103 — Register all 40 active Archetype A LanguageSpec implementations directly so all 60 ISO codes instantiate without deferred Unimplemented branches.
+// DD:DQ-104 — Bind low_resource_indic_morph_options on BlankOptions for the 8 low-resource Indic languages with SpacyError::Config on language mismatch.
 
 /// Canonical `@tokenizers` factory identifier registered in [`RegistryHub`].
 pub const SEGMENTER_TOKENIZER_FACTORY: &str = "morpheme_segmentation.SegmenterTokenizer.v1";
@@ -158,10 +165,10 @@ impl LanguageSpec for SegmenterLanguageSpec {
 
 /// Registers [`LanguageSpec`] entries for all Cargo feature-enabled languages into `registry`.
 ///
-/// Implemented Archetype A languages register their native rule-pack [`LanguageSpec`] (with
-/// `"en"` delegating directly to [`spacy_rules::EnLanguage`]), while deferred and Archetype B–D
-/// entries bind [`SegmenterLanguageSpec`]. Replaces any pre-existing specification sharing the
-/// same canonical ISO code via [`LanguageRegistry::register_or_replace`].
+/// Archetype A languages register their native rule-pack [`LanguageSpec`] (with `"en"` delegating
+/// directly to [`spacy_rules::EnLanguage`]), while Archetype B–D entries bind
+/// [`SegmenterLanguageSpec`]. Replaces any pre-existing specification sharing the same canonical
+/// ISO code via [`LanguageRegistry::register_or_replace`].
 ///
 /// # Errors
 ///
@@ -169,7 +176,7 @@ impl LanguageSpec for SegmenterLanguageSpec {
 pub fn register_segmenter_languages(registry: &mut LanguageRegistry) -> Result<()> {
     for entry in LANGUAGE_CATALOG {
         if entry.is_feature_enabled {
-            if entry.archetype == EngineArchetype::ArchetypeA && entry.is_implemented {
+            if entry.archetype == EngineArchetype::ArchetypeA {
                 let spec = create_language_spec(entry.lang_code)?;
                 registry.register_or_replace(spec)?;
             } else {
@@ -287,6 +294,10 @@ pub struct BlankOptions<'a> {
     /// Optional morphological paradigm analyzer projecting candidates into `Token._.morphemes`.
     #[cfg(feature = "archetype-a")]
     pub paradigm_analyzer: Option<Arc<dyn MorphParadigmAnalyzer>>,
+    /// Optional stem-lexicon-backed paradigm lemmatizer and UD morphology configuration for the 8
+    /// low-resource Indic languages (`sd`, `ks`, `gom`, `sat`, `mni`, `mai`, `doi`, `brx`).
+    #[cfg(feature = "archetype-a")]
+    pub low_resource_indic_morph_options: Option<IndicLowResourceMorphOptions>,
     /// Optional Hindi (`hi`) non-splitting paradigm lemmatizer and UD morphology configuration.
     #[cfg(feature = "lang-hi")]
     pub hindi_morph_options: Option<HindiMorphOptions>,
@@ -368,6 +379,10 @@ impl fmt::Debug for BlankOptions<'_> {
         {
             let analyzer_lang = self.paradigm_analyzer.as_ref().map(|a| a.lang_code());
             s.field("paradigm_analyzer_lang", &analyzer_lang);
+            s.field(
+                "low_resource_indic_morph_options",
+                &self.low_resource_indic_morph_options,
+            );
         }
         #[cfg(feature = "lang-hi")]
         {
@@ -490,6 +505,19 @@ impl<'a> BlankOptions<'a> {
     #[must_use]
     pub fn with_paradigm_analyzer(mut self, analyzer: Arc<dyn MorphParadigmAnalyzer>) -> Self {
         self.paradigm_analyzer = Some(analyzer);
+        self
+    }
+
+    /// Configures optional stem-verified morphological lemmatization and UD feature annotation
+    /// for the 8 low-resource Indic Archetype A languages (`sd`, `ks`, `gom`, `sat`, `mni`,
+    /// `mai`, `doi`, `brx`).
+    #[cfg(feature = "archetype-a")]
+    #[must_use]
+    pub fn with_low_resource_indic_morph_options(
+        mut self,
+        low_resource_indic_morph_options: IndicLowResourceMorphOptions,
+    ) -> Self {
+        self.low_resource_indic_morph_options = Some(low_resource_indic_morph_options);
         self
     }
 
@@ -662,7 +690,6 @@ impl<'a> BlankOptions<'a> {
 /// # Errors
 ///
 /// - Returns [`SpacyError::Domain`] (`E048`) if `lang` is unknown or its Cargo `lang-*` feature is disabled.
-/// - Returns [`SpacyError::Unimplemented`] if `lang` is registered and enabled in the catalog while deferred.
 /// - Returns [`SpacyError::Config`] if `lang` is a dictionary-backed segmenter compiled without `bundled-dicts`.
 pub fn blank(lang: &str) -> Result<Language> {
     blank_with_options(lang, BlankOptions::default())
@@ -677,12 +704,22 @@ pub fn blank(lang: &str) -> Result<Language> {
 /// # Errors
 ///
 /// - Returns [`SpacyError::Domain`] (`E048`) if `lang` is unregistered or disabled in Cargo features.
-/// - Returns [`SpacyError::Unimplemented`] if `lang` is registered and enabled in the catalog while deferred.
 /// - Returns [`SpacyError::Domain`] (`E958` / `E150`) on config or vocabulary language conflicts.
 /// - Returns [`SpacyError::Config`] if a dictionary-backed segmenter lacks both `bundled-dicts` and
-///   an explicit custom or external lexicon override.
+///   an explicit custom or external lexicon override, or if language-specific options disagree with `lang`.
 pub fn blank_with_options(lang: &str, mut options: BlankOptions<'_>) -> Result<Language> {
     let canonical_target = resolve_segmenter_lang_alias(lang);
+    #[cfg(feature = "archetype-a")]
+    let low_resource_indic_analyzer =
+        if let Some(lr_opts) = options.low_resource_indic_morph_options.take() {
+            Some(prepare_low_resource_indic_analyzer(
+                lang,
+                lr_opts,
+                options.limits,
+            )?)
+        } else {
+            None
+        };
     #[cfg(feature = "lang-hi")]
     let hindi_analyzer = if let Some(mut hi_opts) = options.hindi_morph_options.take() {
         if canonical_target != "hi" {
@@ -704,7 +741,7 @@ pub fn blank_with_options(lang: &str, mut options: BlankOptions<'_>) -> Result<L
             if let Some(entry) = lookup_catalog_entry(canonical_target)
                 && entry.is_feature_enabled
             {
-                if entry.archetype == EngineArchetype::ArchetypeA && entry.is_implemented {
+                if entry.archetype == EngineArchetype::ArchetypeA {
                     let spec = create_language_spec(entry.lang_code)?;
                     reg.register_or_replace(spec)?;
                 } else {
@@ -865,12 +902,74 @@ pub fn blank_with_options(lang: &str, mut options: BlankOptions<'_>) -> Result<L
         attach_paradigm_analyzer_pipe(&mut nlp, analyzer)?;
     }
 
+    #[cfg(feature = "archetype-a")]
+    if let Some(analyzer) = low_resource_indic_analyzer {
+        attach_low_resource_indic_morph_pipe(&mut nlp, analyzer)?;
+    }
+
     #[cfg(feature = "lang-hi")]
     if let Some(analyzer) = hindi_analyzer {
         attach_hindi_morph_pipe(&mut nlp, analyzer)?;
     }
 
     Ok(nlp)
+}
+
+#[cfg(feature = "archetype-a")]
+fn prepare_low_resource_indic_analyzer(
+    requested_lang: &str,
+    mut lr_opts: IndicLowResourceMorphOptions,
+    fallback_limits: SegmenterLimits,
+) -> Result<Arc<IndicLowResourceMorphAnalyzer>> {
+    let Some(target_canon) = IndicMorphFamily::canonical_lang_code(requested_lang) else {
+        return Err(SpacyError::Config(format!(
+            "BlankOptions::low_resource_indic_morph_options is only valid for low-resource Indic languages ('sd', 'ks', 'gom', 'sat', 'mni', 'mai', 'doi', 'brx'), found '{requested_lang}'"
+        )));
+    };
+    if let Some(ref explicit_lang) = lr_opts.lang_code {
+        let Some(opt_canon) = IndicMorphFamily::canonical_lang_code(explicit_lang) else {
+            return Err(SpacyError::Config(format!(
+                "IndicLowResourceMorphOptions::lang_code '{explicit_lang}' is not a supported low-resource Indic language"
+            )));
+        };
+        if opt_canon != target_canon {
+            return Err(SpacyError::Config(format!(
+                "IndicLowResourceMorphOptions::lang_code '{explicit_lang}' ('{opt_canon}') does not match pipeline language '{requested_lang}' ('{target_canon}')"
+            )));
+        }
+    } else {
+        lr_opts.lang_code = Some(String::from(target_canon));
+    }
+    if lr_opts.limits == SegmenterLimits::new() && fallback_limits != SegmenterLimits::new() {
+        lr_opts.limits = fallback_limits;
+    }
+    Ok(Arc::new(IndicLowResourceMorphAnalyzer::with_options(
+        lr_opts,
+    )?))
+}
+
+#[cfg(feature = "archetype-a")]
+fn attach_low_resource_indic_morph_pipe(
+    nlp: &mut Language,
+    analyzer: Arc<IndicLowResourceMorphAnalyzer>,
+) -> Result<()> {
+    if !Token::has_extension(nlp.vocab(), MORPHEMES_EXTENSION_NAME)? {
+        register_morpheme_extensions(nlp.vocab(), false)?;
+    }
+    let pipe = FunctionPipe::new("indic_low_resource_morph_analyzer", move |doc| {
+        annotate_doc_with_paradigm_and_top_morph(doc, analyzer.as_ref())
+    });
+    let meta = FactoryMeta::new("indic_low_resource_morph_analyzer").with_assigns([
+        "token.lemma",
+        "token.morph",
+        "token._.morphemes",
+    ]);
+    nlp.add_pipe_instance(
+        "indic_low_resource_morph_analyzer",
+        Box::new(pipe),
+        meta,
+        PipePosition::Last,
+    )
 }
 
 #[cfg(feature = "lang-hi")]
@@ -1367,6 +1466,12 @@ pub fn language_with_segmenter(
         attach_paradigm_analyzer_pipe(&mut nlp, analyzer)?;
     }
 
+    #[cfg(feature = "archetype-a")]
+    if let Some(lr_opts) = options.low_resource_indic_morph_options {
+        let analyzer = prepare_low_resource_indic_analyzer(lang, lr_opts, options.limits)?;
+        attach_low_resource_indic_morph_pipe(&mut nlp, analyzer)?;
+    }
+
     #[cfg(feature = "lang-hi")]
     if let Some(mut hi_opts) = options.hindi_morph_options {
         if resolve_segmenter_lang_alias(lang) != "hi" {
@@ -1565,5 +1670,90 @@ mod en_bridge_tests {
                 .with_paradigm_analyzer(Arc::new(DummyEnParadigmAnalyzer { code: "ru" })),
         );
         assert!(matches!(bad, Err(SpacyError::InvalidInput(_))));
+    }
+}
+
+#[cfg(all(test, feature = "archetype-a"))]
+mod low_resource_indic_bridge_tests {
+    use super::*;
+    use crate::bridge::extensions::get_token_morphemes;
+    use crate::engines::rule_pack::{RulePackLanguageSpec, RulePackSpec};
+    use crate::langs::a::{
+        build_ol_chiki_infixes, build_ol_chiki_prefixes, build_ol_chiki_suffixes,
+    };
+
+    #[test]
+    fn blank_options_wires_low_resource_indic_morph_analyzer_and_rejects_mismatched_lang() {
+        // Non-low-resource target language returns SpacyError::Config without DD: marker leakage.
+        let bad = match blank_with_options(
+            "zz_other",
+            BlankOptions::new()
+                .with_low_resource_indic_morph_options(IndicLowResourceMorphOptions::new()),
+        ) {
+            Ok(_) => panic!("expected SpacyError::Config for unsupported target language"),
+            Err(e) => e,
+        };
+        assert!(matches!(bad, SpacyError::Config(_)));
+        assert!(!bad.to_string().contains("DD:"));
+
+        // Explicit caller LanguageRegistry mounting an Ol Chiki RulePackLanguageSpec for "sat"
+        // verifies full BlankOptions::low_resource_indic_morph_options projection onto Doc tokens.
+        let mut sat_spec = RulePackSpec::new("sat");
+        sat_spec.prefixes = build_ol_chiki_prefixes();
+        sat_spec.suffixes = build_ol_chiki_suffixes("");
+        sat_spec.infixes = build_ol_chiki_infixes();
+        let compiled_spec = Arc::new(RulePackLanguageSpec::try_new(sat_spec).unwrap());
+        let mut custom_reg = LanguageRegistry::new();
+        custom_reg.register_or_replace(compiled_spec).unwrap();
+
+        let mismatch_opt = match blank_with_options(
+            "sat",
+            BlankOptions {
+                lang_registry: Some(&custom_reg),
+                ..BlankOptions::new().with_low_resource_indic_morph_options(
+                    IndicLowResourceMorphOptions::for_lang("gom"),
+                )
+            },
+        ) {
+            Ok(_) => panic!("expected SpacyError::Config on options.lang_code mismatch"),
+            Err(e) => e,
+        };
+        assert!(matches!(mismatch_opt, SpacyError::Config(_)));
+
+        let nlp = blank_with_options(
+            "sat",
+            BlankOptions {
+                lang_registry: Some(&custom_reg),
+                ..BlankOptions::new().with_low_resource_indic_morph_options(
+                    IndicLowResourceMorphOptions::new()
+                        .with_extra_stems(["ᱚᱲᱟᱜ\tᱚᱲᱟᱜ\tNOUN", "ᱦᱚᱲ\tᱦᱚᱲ\tNOUN"]),
+                )
+            },
+        )
+        .unwrap();
+
+        let input = "ᱚᱲᱟᱜᱠᱚᱨᱮ ᱦᱚᱲᱠᱤᱱ᱾";
+        let doc = nlp.call(input).unwrap();
+        assert_eq!(doc.text(), input);
+        assert_eq!(doc.len(), 3);
+        assert_eq!(doc.get(0).unwrap().text(), "ᱚᱲᱟᱜᱠᱚᱨᱮ");
+        assert_eq!(doc.get(0).unwrap().lemma_().unwrap().as_ref(), "ᱚᱲᱟᱜ");
+        let m0 = doc.get(0).unwrap().morph().unwrap().to_string();
+        assert!(m0.contains("Case=Loc") && m0.contains("Number=Plur"));
+        let recs = get_token_morphemes(doc.get(0).unwrap()).unwrap();
+        assert_eq!(recs[0].lemma.as_deref(), Some("ᱚᱲᱟᱜ"));
+        assert_eq!(&doc.text()[recs[0].byte_span.clone()], "ᱚᱲᱟᱜᱠᱚᱨᱮ");
+
+        assert_eq!(doc.get(1).unwrap().text(), "ᱦᱚᱲᱠᱤᱱ");
+        assert_eq!(doc.get(1).unwrap().lemma_().unwrap().as_ref(), "ᱦᱚᱲ");
+        assert!(
+            doc.get(1)
+                .unwrap()
+                .morph()
+                .unwrap()
+                .to_string()
+                .contains("Number=Dual")
+        );
+        assert_eq!(doc.get(2).unwrap().text(), "᱾");
     }
 }
