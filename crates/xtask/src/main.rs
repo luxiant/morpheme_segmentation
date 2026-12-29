@@ -328,8 +328,9 @@ const EXPECTED_BUNDLED_ZLIB_RESOURCES: [&str; 14] = [
     "resources/zh_dict_small.zlib",
 ];
 
-const ISOLATED_LANG_PROFILES: [&str; 8] = [
+const ISOLATED_LANG_PROFILES: [&str; 9] = [
     "lang-en",
+    "lang-hi",
     "lang-ms,bundled-dicts",
     "lang-ar,bundled-dicts",
     "lang-tr,bundled-dicts",
@@ -561,9 +562,11 @@ fn find_forbidden_public_token(text: &str) -> Option<&'static str> {
     if contains_bounded_prefix_digits(text, b"DQ-") {
         return Some("DQ-");
     }
-    ["O-1", "O-2", "O-3", "O-4", "F-1", "F-2", "F-3", "F-4"]
-        .into_iter()
-        .find(|&tok| contains_bounded_exact_id(text, tok))
+    [
+        "O-1", "O-2", "O-3", "O-4", "O-5", "F-1", "F-2", "F-3", "F-4",
+    ]
+    .into_iter()
+    .find(|&tok| contains_bounded_exact_id(text, tok))
 }
 
 fn contains_bounded_prefix_digits(text: &str, prefix: &[u8]) -> bool {

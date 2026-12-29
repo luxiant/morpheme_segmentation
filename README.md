@@ -6,12 +6,12 @@
 [![Edition](https://img.shields.io/badge/edition-2024-blue?style=flat)](#installation-and-feature-flags)
 [![License](https://img.shields.io/crates/l/morpheme_segmentation.svg?style=flat)](LICENSE)
 
-`morpheme_segmentation` is a standalone, pure safe Rust library for deterministic rule-based, finite-state, dictionary-graph, and morphological lattice word and morpheme segmentation across 39 language families (40 ISO codes). Its core segmentation layers (`L0`–`L3`) execute independently of any pipeline orchestrator under `#![deny(unsafe_code)]`, while its Layer 5 bridge provides pluggable `DocTokenizer`, `LanguageRegistry`, and `RegistryHub` (`"morpheme_segmentation.SegmenterTokenizer.v1"`) adapters for [`spacy-resf`](https://crates.io/crates/spacy-resf) (`v1.0`), whose modular pipeline architecture accepts external segmentation crates without coupling them to the core runtime. All Rust source code is licensed under `Apache-2.0`, and the 14 optional compressed core lexicons (`bundled-dicts`, each capped at 2 MiB uncompressed) retain their attributed upstream data licenses without neural weights, C/C++ FFI, or GPL-family assets.
+`morpheme_segmentation` is a standalone, pure safe Rust library for deterministic rule-based, finite-state, dictionary-graph, and morphological lattice word and morpheme segmentation across 46 active language families (47 active ISO codes out of 60 cataloged ISO features across 59 language families). Its core segmentation layers (`L0`–`L3`) execute independently of any pipeline orchestrator under `#![deny(unsafe_code)]`, while its Layer 5 bridge provides pluggable `DocTokenizer`, `LanguageRegistry`, and `RegistryHub` (`"morpheme_segmentation.SegmenterTokenizer.v1"`) adapters for [`spacy-resf`](https://crates.io/crates/spacy-resf) (`v1.0`), whose modular pipeline architecture accepts external segmentation crates without coupling them to the core runtime. All Rust source code is licensed under `Apache-2.0`, and the 14 optional compressed core lexicons (`bundled-dicts`, each capped at 2 MiB uncompressed) retain their attributed upstream data licenses without neural weights, C/C++ FFI, or GPL-family assets.
 
 ## Design Guarantees and Key Capabilities
 
 - **Safe Rust boundary:** Every library, example, benchmark, and `xtask` target enforces `#![deny(unsafe_code)]` without `mmap` loaders or native FFI bindings.
-- **Lossless original text reconstruction:** Monotonic character normalization (`NormalizedView`), atomic UTF-8 codepoint projection, and Stage 4 whitespace restoration guarantee `Doc::text() == input` across diacritic stripping, colloquial contractions, right-to-left (`RTL`) scripts, and unspaced scripts.
+- **Lossless original text reconstruction:** Monotonic character normalization (`NormalizedView`, including 14-script `indic_normalize_view` and static phonetic abugida `orthographic_syllabify`), atomic UTF-8 codepoint projection, and Stage 4 whitespace restoration guarantee `Doc::text() == input` across abugida combining marks, diacritic stripping, colloquial contractions, right-to-left (`RTL`) scripts, and unspaced scripts.
 - **Deterministic integer-only scoring:** Ordered `BTreeMap` tables, fixed-point `i64` profile and connection-matrix Viterbi scorers, quantized `.hfstol` weights, and `Q40` integer natural-logarithm dynamic programming produce byte-identical outputs across operating systems and thread counts.
 - **Lock-free concurrent inference:** Shared tries, FST transducers, compatibility matrices, and language segmenters implement `Send + Sync` through immutable `Arc` slices and `OnceLock` initialization with zero mutable global registries.
 - **Bounded untrusted I/O:** `SegmenterLimits` and `BoundedResourceLoader` enforce explicit caps on input text length (16 MiB default), external lexicon byte sizes, entry counts, lattice edge expansions, rule-tree depth, and zlib decompression streams.
@@ -25,7 +25,7 @@ Requires Rust `1.95` or later (`edition = "2024"`).
 cargo add morpheme_segmentation
 ```
 
-The default configuration (`default = ["all-languages"]`) enables all 39 language families (40 ISO codes) and all 14 embedded compressed dictionaries out of the box:
+The default configuration (`default = ["all-languages"]`) enables all 60 cataloged `lang-*` feature flags (46 active language families / 47 active ISO codes plus 13 planned Indic codes) and all 14 embedded compressed dictionaries out of the box:
 
 ```toml
 [dependencies]
@@ -43,8 +43,8 @@ morpheme_segmentation = { version = "1.0", default-features = false, features = 
 
 | Feature | Default | Enabled Capabilities | Dependency Impact |
 | --- | --- | --- | --- |
-| `default` | Yes | Enables `all-languages` (all 40 `lang-*` flags, all four engine archetypes, and `bundled-dicts`) | Core `spacy-resf-*` crates only |
-| `all-languages` | Yes | Enables `bundled-dicts` and all 40 `lang-*` flags across all 39 language families | Core `spacy-resf-*` crates only |
+| `default` | Yes | Enables `all-languages` (all 60 `lang-*` flags, all four engine archetypes, and `bundled-dicts`) | Core `spacy-resf-*` crates only |
+| `all-languages` | Yes | Enables `bundled-dicts` and all 60 `lang-*` flags across 59 cataloged language families (47 active ISO codes + 13 planned Indic codes) | Core `spacy-resf-*` crates only |
 | `bundled-dicts` | Yes | Embeds 14 zlib-compressed core lexicons (`resources/*.zlib`, <= 2 MiB uncompressed per language) | None |
 | `archetype-a` | Yes | Whitespace, regex affix, and exception rule-pack compiler (`RulePackSpec`, `RulePackLanguageSpec`, `MorphParadigmAnalyzer`) | None |
 | `archetype-b` | Yes | `WordPunctScanner`, `RtlCharNormalizer`, `AffixRuleMachine`, `CliticCompatibilityEngine`, and `.hfstol` `MorphotacticFstEngine` | None |
@@ -140,12 +140,12 @@ factory = "sentencizer"
 
 ## Language Families, Engine Archetypes, and Bundled Lexicons
 
-| Archetype | Engine Summary | ISO Codes (39 Language Families / 40 ISO Codes) | `spacy-resf` Adapter |
-| --- | --- | --- | --- |
-| Archetype A (25) | Static punctuation, affix regexes, exceptions, lexical flags (`LIKE_NUM`, `IS_CURRENCY`), optional `MorphParadigmAnalyzer`, `LatinEncliticOptions`, and `bn_normalize_view` | `bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`, `fr`, `hr`, `it`, `la`, `lt`, `mk`, `nb`, `nl`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`, `uk` | Native `LanguageSpec` / `Tokenizer` |
-| Archetype B (9 families / 10 ISO) | `WordPunctScanner`, monotonic `RtlCharNormalizer`, `AffixRuleMachine` (`id`/`ms`, `tl`, `fa`, `ur`), three-slot `CliticCompatibilityEngine` (`he`, `ar`), and `.hfstol` `MorphotacticFstEngine` (`tr`, `fi`, `hu`) | `ar`, `fa`, `fi`, `he`, `hu`, `id`, `ms`, `tl`, `tr`, `ur` | `SegmenterDocTokenizer` (`DocTokenizer`) |
-| Archetype C (3) | `TrieDagEngine` (`tcc_p` + `newmm` shortest-path BFS, `Q40` integer `DagDp`, single-trie `BiMm`) and flat-arena `ScrdrTree` (`Rdr`) | `th`, `vi`, `zh` | `SegmenterDocTokenizer` (`DocTokenizer`) |
-| Archetype D (2) | Bounded `MorphLattice`, `HeuristicProfileScorer` (`ko`), `(4, 1)` `StaticMatrixScorer` (`ja`), `CharCategoryOovProvider`, `JoinNumericPass`, `JoinKatakanaOovPass`, `JapaneseSplitMode`, and external MeCab/`mecab-ko`/UniDic/Sudachi CSV loader | `ja`, `ko` | `SegmenterDocTokenizer` (`DocTokenizer`) |
+| Archetype | Engine Summary | Active ISO Codes (46 Families / 47 ISO) | Planned Indic ISO Codes (13 ISO) | `spacy-resf` Adapter |
+| --- | --- | --- | --- | --- |
+| Archetype A (32 active / 8 planned) | Static punctuation (including Indic dandas `।`/`॥` and combining-mark-safe affix classes), exceptions, lexical flags (`LIKE_NUM`, `IS_CURRENCY`), optional `HindiMorphOptions` / `MorphParadigmAnalyzer`, `LatinEncliticOptions`, and `bn_normalize_view` | `as`, `bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`, `fr`, `gu`, `hi`, `hr`, `it`, `la`, `lt`, `mk`, `mr`, `nb`, `ne`, `nl`, `or`, `pa`, `pl`, `pt`, `ro`, `ru`, `sk`, `sl`, `sv`, `uk` | `brx`, `doi`, `gom`, `ks`, `mai`, `mni`, `sat`, `sd` | Native `LanguageSpec` / `Tokenizer` |
+| Archetype B (9 active families · 10 active ISO / 5 planned ISO) | `WordPunctScanner`, monotonic `RtlCharNormalizer`, `AffixRuleMachine` (`id`/`ms`, `tl`, `fa`, `ur`), three-slot `CliticCompatibilityEngine` (`he`, `ar`), and `.hfstol` `MorphotacticFstEngine` (`tr`, `fi`, `hu`) | `ar`, `fa`, `fi`, `he`, `hu`, `id`, `ms`, `tl`, `tr`, `ur` | `kn`, `ml`, `sa`, `ta`, `te` | `SegmenterDocTokenizer` (`DocTokenizer`) |
+| Archetype C (3 active) | `TrieDagEngine` (`tcc_p` + `newmm` shortest-path BFS, `Q40` integer `DagDp`, single-trie `BiMm`) and flat-arena `ScrdrTree` (`Rdr`) | `th`, `vi`, `zh` | — | `SegmenterDocTokenizer` (`DocTokenizer`) |
+| Archetype D (2 active) | Bounded `MorphLattice`, `HeuristicProfileScorer` (`ko`), `(4, 1)` `StaticMatrixScorer` (`ja`), `CharCategoryOovProvider`, `JoinNumericPass`, `JoinKatakanaOovPass`, `JapaneseSplitMode`, and external MeCab/`mecab-ko`/UniDic/Sudachi CSV loader | `ja`, `ko` | — | `SegmenterDocTokenizer` (`DocTokenizer`) |
 
 ### Bundled Lexicons (`bundled-dicts`)
 
@@ -173,26 +173,26 @@ The workspace comprises one publishable library crate (`morpheme_segmentation`) 
 ```text
 morpheme_segmentation (src/lib.rs, resources/*.zlib)
   └── L5 bridge (doc_builder, tokenizer, extensions, registry)
-        └── L4 langs (40 ISO catalog across langs/a/*, langs/b/*, langs/c/*, langs/d/*; internal *_lex tables crate-private)
+        └── L4 langs (60-ISO catalog: 47 active across langs/a/*, langs/b/*, langs/c/*, langs/d/* + 13 planned Indic; internal *_lex tables crate-private)
               └── L3 engines (RawSegmenter, rule_pack, affix_fst, trie_dag, morph_lattice)
                     └── L2 lexicon (SafeDoubleArrayTrie, PrefixMatchIter, FstRuntime [.hfstol], BoundedResourceLoader)
-                          └── L1 span, norm, chunk (RawMorphemeSpan, NormalizedView, line_chunk_ranges, ScriptChunker)
+                          └── L1 span, norm, chunk (RawMorphemeSpan, NormalizedView, IndicScriptNormalizer, orthographic_syllabify, ScriptChunker)
                                 └── L0 limits, diag (SegmenterLimits, ExplainStep)
 ```
 
 | Crate / Layer | Path | Role | Publishable |
 | --- | --- | --- | --- |
-| `morpheme_segmentation` (`L0`–`L3`) | `src/{limits,diag,span,norm,chunk}.rs`, `src/lexicon/`, `src/engines/` | Bounds, lossless spans/views, Double-Array Trie, `.hfstol` FST runtime, and four pure-Rust segmentation engines | Yes |
-| `morpheme_segmentation` (`L4`–`L5`) | `src/langs/`, `src/bridge/`, `src/lib.rs` | 40-ISO catalog, language segmenters and options, lossless `Doc` builder, `Token._.morphemes`, and pluggable `spacy-resf` registry adapters | Yes |
+| `morpheme_segmentation` (`L0`–`L3`) | `src/{limits,diag,span,norm,chunk}.rs`, `src/lexicon/`, `src/engines/` | Bounds, lossless spans/views, 14-script Indic normalizer & abugida syllabifier, Double-Array Trie, `.hfstol` FST runtime, and four pure-Rust segmentation engines | Yes |
+| `morpheme_segmentation` (`L4`–`L5`) | `src/langs/`, `src/bridge/`, `src/lib.rs` | 60-ISO catalog (47 active + 13 planned Indic), ISO 639-2/3 alias routing, language segmenters and options, lossless `Doc` builder, `Token._.morphemes`, and pluggable `spacy-resf` registry adapters | Yes |
 | `xtask` | `crates/xtask/` | Dependency-free pure-Rust decision-ledger validator, six-stage CI runner, and five-stage `release-check` gate | No |
 
 ## Scope, Limitations, and Local Verification
 
 | Category | Details |
 | --- | --- |
-| Supported | All 39 target language families (40 ISO codes) via `RawSegmenter`, `blank`, `blank_with_options`, `LanguageRegistry`, and `RegistryHub` (`"morpheme_segmentation.SegmenterTokenizer.v1"`); three-tier `SegmentationGranularity` and `JapaneseSplitMode::{A, B, C}`; `Token._.morphemes`; 14 embedded `bundled-dicts` lexicons; and bounded runtime loaders for external MeCab/`mecab-ko`/UniDic/Sudachi CSV directories, BAMA 6-file directories, ALMORGEANA `.db` tables, `.hfstol` transducers, and `.RDR` rule trees |
-| Deferred | None within the 39-language-family rule-based and dictionary-lattice scope; disabled `lang-*` features or unregistered ISO codes return domain error `E048`, and dictionary-backed segmenters built without `bundled-dicts` return `SpacyError::Config` when no custom or external lexicon is provided |
-| Not Supported | Neural network tokenizers (`SentencePiece`), statistical disambiguation models (`model_15k_v25.bin`, HMM taggers), runtime parameter training (`L-BFGS`), `unsafe` memory-mapped (`mmap`) loaders, and bundled `AGPL`/`GPL`/`LGPL` code or non-commercial/proprietary treebank derivatives (`HebMorph`, `PyArabic`, `Omorfi`, `emMorph`, `VnCoreNLP`, `CC BY-NC-*`, `VLSP 2013`) |
+| Supported | 46 active language families (47 active ISO codes, including Hindi `hi`, Marathi `mr`, Gujarati `gu`, Punjabi `pa`, Odia `or`, Assamese `as`, Nepali `ne`, Bengali `bn`, and Urdu `ur`) via `RawSegmenter`, `blank`, `blank_with_options`, `LanguageRegistry`, and `RegistryHub` (`"morpheme_segmentation.SegmenterTokenizer.v1"`); `resolve_segmenter_lang_alias` ISO 639-2/3 alias routing; 14-script `indic_normalize_view` and static phonetic `orthographic_syllabify`; optional non-splitting `HindiMorphOptions`; three-tier `SegmentationGranularity` and `JapaneseSplitMode::{A, B, C}`; `Token._.morphemes`; 14 embedded `bundled-dicts` lexicons; and bounded runtime loaders for external MeCab/`mecab-ko`/UniDic/Sudachi CSV directories, BAMA 6-file directories, ALMORGEANA `.db` tables, `.hfstol` transducers, and `.RDR` rule trees |
+| Planned | 13 additional scheduled Indic languages registered in `LANGUAGE_CATALOG` (`brx`, `doi`, `gom`, `kn`, `ks`, `mai`, `ml`, `mni`, `sa`, `sat`, `sd`, `ta`, `te`): calling an enabled planned entry returns `SpacyError::Unimplemented` rather than silent whitespace splitting, while disabled `lang-*` features or unregistered ISO codes return domain error `E048` |
+| Not Supported | Neural network tokenizers (`SentencePiece`), statistical disambiguation or `Morfessor` models (`model_15k_v25.bin`, HMM taggers), runtime parameter training (`L-BFGS`), `unsafe` memory-mapped (`mmap`) loaders, and bundled `AGPL`/`GPL`/`LGPL` code or non-commercial/proprietary treebank derivatives (`HebMorph`, `PyArabic`, `Omorfi`, `emMorph`, `VnCoreNLP`, `CC BY-NC-*`, `VLSP 2013`) |
 
 Run the bundled offline examples, canonical six-stage CI suite, five-stage release gate, and throughput benchmark locally:
 

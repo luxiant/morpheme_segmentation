@@ -49,7 +49,8 @@ archetype-b = []
 archetype-c = []
 archetype-d = []
 
-# Archetype A — 25 whitespace, regex, and exception rule-pack languages
+# Archetype A — 40 whitespace, regex, and exception rule-pack languages (25 active + 15 Indic)
+# DD:DQ-87 — Register 20 scheduled Indic language Cargo features across 59 language groups (60 ISO codes).
 lang-en = ["archetype-a"]
 lang-ca = ["archetype-a"]
 lang-da = ["archetype-a"]
@@ -75,8 +76,23 @@ lang-sk = ["archetype-a"]
 lang-sl = ["archetype-a"]
 lang-uk = ["archetype-a"]
 lang-bn = ["archetype-a"]
+lang-hi = ["archetype-a"]
+lang-mr = ["archetype-a"]
+lang-gu = ["archetype-a"]
+lang-pa = ["archetype-a"]
+lang-or = ["archetype-a"]
+lang-as = ["archetype-a"]
+lang-ne = ["archetype-a"]
+lang-sd = ["archetype-a"]
+lang-ks = ["archetype-a"]
+lang-gom = ["archetype-a"]
+lang-sat = ["archetype-a"]
+lang-mni = ["archetype-a"]
+lang-mai = ["archetype-a"]
+lang-doi = ["archetype-a"]
+lang-brx = ["archetype-a"]
 
-# Archetype B — 9 agglutinative affix, clitic, and FST language families (10 ISO codes)
+# Archetype B — 14 agglutinative affix, clitic, sandhi, and FST language families (15 ISO codes)
 lang-id = ["archetype-b"]
 lang-ms = ["archetype-b", "lang-id"]
 lang-tl = ["archetype-b"]
@@ -87,6 +103,11 @@ lang-ar = ["archetype-b"]
 lang-tr = ["archetype-b"]
 lang-fi = ["archetype-b"]
 lang-hu = ["archetype-b"]
+lang-sa = ["archetype-b"]
+lang-ta = ["archetype-b"]
+lang-ml = ["archetype-b"]
+lang-te = ["archetype-b"]
+lang-kn = ["archetype-b"]
 
 # Archetype C — 3 unspaced and syllable-combining dictionary/graph languages
 lang-th = ["archetype-c"]
@@ -124,6 +145,21 @@ all-languages = [
     "lang-sl",
     "lang-uk",
     "lang-bn",
+    "lang-hi",
+    "lang-mr",
+    "lang-gu",
+    "lang-pa",
+    "lang-or",
+    "lang-as",
+    "lang-ne",
+    "lang-sd",
+    "lang-ks",
+    "lang-gom",
+    "lang-sat",
+    "lang-mni",
+    "lang-mai",
+    "lang-doi",
+    "lang-brx",
     "lang-id",
     "lang-ms",
     "lang-tl",
@@ -134,6 +170,11 @@ all-languages = [
     "lang-tr",
     "lang-fi",
     "lang-hu",
+    "lang-sa",
+    "lang-ta",
+    "lang-ml",
+    "lang-te",
+    "lang-kn",
     "lang-th",
     "lang-zh",
     "lang-vi",

@@ -22,8 +22,10 @@ use spacy_language::pipeline::FactoryRegistry;
 #[cfg(feature = "archetype-a")]
 use spacy_language::pipeline::{FactoryMeta, FunctionPipe};
 use spacy_language::tokenizer::DocTokenizer;
-use spacy_rules::{builtin_factory_registry, resolve_lang_alias};
+use spacy_rules::builtin_factory_registry;
 
+#[cfg(feature = "lang-hi")]
+use crate::bridge::extensions::annotate_doc_with_paradigm_and_top_morph;
 use crate::bridge::extensions::register_morpheme_extensions;
 #[cfg(feature = "archetype-a")]
 use crate::bridge::extensions::{MORPHEMES_EXTENSION_NAME, annotate_doc_with_paradigm_analyzer};
@@ -31,6 +33,8 @@ use crate::bridge::tokenizer::SegmenterDocTokenizer;
 #[cfg(feature = "archetype-a")]
 use crate::engines::rule_pack::MorphParadigmAnalyzer;
 use crate::engines::{EngineArchetype, RawSegmenter, SegmentationGranularity};
+#[cfg(feature = "lang-hi")]
+use crate::langs::a::hi::{HindiMorphAnalyzer, HindiMorphOptions};
 #[cfg(feature = "lang-ar")]
 use crate::langs::b::ar::{ArabicOptions, ArabicSegmenter};
 #[cfg(feature = "lang-fa")]
@@ -61,6 +65,7 @@ use crate::langs::d::ja::{JapaneseOptions, JapaneseSegmenter};
 use crate::langs::d::ko::{KoreanOptions, KoreanSegmenter};
 use crate::langs::{
     LANGUAGE_CATALOG, create_language_spec, create_raw_segmenter, lookup_catalog_entry,
+    resolve_segmenter_lang_alias,
 };
 use crate::limits::SegmenterLimits;
 
@@ -88,6 +93,10 @@ use crate::limits::SegmenterLimits;
 // DD:DQ-75 — Route active Japanese (ja) under Archetype D so all 40 ISO codes across 39 language groups are active.
 // DD:DQ-79 — Bind Japanese STOP_WORDS, WritingSystem, LIKE_NUM, and BlankOptions::japanese_options direct injection.
 // DD:DQ-81 — Canonicalize the @tokenizers factory identifier to "morpheme_segmentation.SegmenterTokenizer.v1" for v1.0.0.
+// DD:DQ-87 — Route deferred O-5 catalog languages through SegmenterLanguageSpec to return SpacyError::Unimplemented { deferred_id: "O-5" }.
+// DD:DQ-89 — Attach optional HindiMorphOptions post-tokenization lemma, UD Morphology, and Token._.morphemes annotation in blank_with_options.
+// DD:DQ-92 — Resolve ISO 639-2/3 three-letter Indic aliases consistently across blank, LanguageRegistry, and SegmenterTokenizer.v1.
+// DD:DQ-93 — Register all 32 active Archetype A LanguageSpec implementations directly including the 7 new Indo-Aryan rule packs.
 
 /// Canonical `@tokenizers` factory identifier registered in [`RegistryHub`].
 pub const SEGMENTER_TOKENIZER_FACTORY: &str = "morpheme_segmentation.SegmenterTokenizer.v1";
@@ -160,6 +169,32 @@ pub fn register_segmenter_languages(registry: &mut LanguageRegistry) -> Result<(
     Ok(())
 }
 
+/// Resolves a registered [`LanguageSpec`] in `registry` by exact language code first and then via
+/// [`resolve_segmenter_lang_alias`] (supporting all 20 scheduled Indic three-letter aliases).
+///
+/// # Errors
+///
+/// Returns [`SpacyError::Domain`] (`E048`) if neither `lang` nor its canonical alias is registered
+/// in `registry`.
+pub fn get_segmenter_language_spec(
+    registry: &LanguageRegistry,
+    lang: &str,
+) -> Result<Arc<dyn LanguageSpec>> {
+    if registry.contains(lang) {
+        return registry.get(lang);
+    }
+    let resolved = resolve_segmenter_lang_alias(lang);
+    if resolved != lang && registry.contains(resolved) {
+        return registry.get(resolved);
+    }
+    Err(SpacyError::domain(
+        "E048",
+        format!(
+            "Can't import language {lang} or any matching language from morpheme_segmentation: language '{lang}' is not registered."
+        ),
+    ))
+}
+
 /// Registers [`SEGMENTER_TOKENIZER_FACTORY`] (`"morpheme_segmentation.SegmenterTokenizer.v1"`)
 /// under the `"tokenizers"` namespace in `hub`.
 ///
@@ -202,10 +237,11 @@ fn build_segmenter_tokenizer_factory(section: &ResolvedSection) -> Result<Factor
     let serializable = !(external_resource || has_resource_path);
 
     let factory = DocTokenizerFactory::new(move |defaults, vocab| {
-        let lang_code = match &explicit_lang {
+        let raw_code = match &explicit_lang {
             Some(code) if !code.is_empty() => code.as_str(),
             _ => defaults.lang.as_str(),
         };
+        let lang_code = resolve_segmenter_lang_alias(raw_code);
         let segmenter = create_raw_segmenter(lang_code)?;
         let effective_granularity = granularity.unwrap_or_else(|| segmenter.default_granularity());
         let tokenizer = SegmenterDocTokenizer::with_options(
@@ -239,6 +275,9 @@ pub struct BlankOptions<'a> {
     /// Optional morphological paradigm analyzer projecting candidates into `Token._.morphemes`.
     #[cfg(feature = "archetype-a")]
     pub paradigm_analyzer: Option<Arc<dyn MorphParadigmAnalyzer>>,
+    /// Optional Hindi (`hi`) non-splitting paradigm lemmatizer and UD morphology configuration.
+    #[cfg(feature = "lang-hi")]
+    pub hindi_morph_options: Option<HindiMorphOptions>,
     /// Optional Thai (`th`) `newmm` configuration (`safe_mode` and custom/external lexicons).
     #[cfg(feature = "lang-th")]
     pub thai_options: Option<ThaiNewmmOptions>,
@@ -302,6 +341,10 @@ impl fmt::Debug for BlankOptions<'_> {
         {
             let analyzer_lang = self.paradigm_analyzer.as_ref().map(|a| a.lang_code());
             s.field("paradigm_analyzer_lang", &analyzer_lang);
+        }
+        #[cfg(feature = "lang-hi")]
+        {
+            s.field("hindi_morph_options", &self.hindi_morph_options);
         }
         #[cfg(feature = "lang-th")]
         {
@@ -400,6 +443,14 @@ impl<'a> BlankOptions<'a> {
     #[must_use]
     pub fn with_paradigm_analyzer(mut self, analyzer: Arc<dyn MorphParadigmAnalyzer>) -> Self {
         self.paradigm_analyzer = Some(analyzer);
+        self
+    }
+
+    /// Configures optional Hindi (`hi`) non-splitting morphological lemmatization and UD feature annotation.
+    #[cfg(feature = "lang-hi")]
+    #[must_use]
+    pub fn with_hindi_morph_options(mut self, hindi_morph_options: HindiMorphOptions) -> Self {
+        self.hindi_morph_options = Some(hindi_morph_options);
         self
     }
 
@@ -524,6 +575,7 @@ impl<'a> BlankOptions<'a> {
 /// # Errors
 ///
 /// - Returns [`SpacyError::Domain`] (`E048`) if `lang` is unknown or its Cargo `lang-*` feature is disabled.
+/// - Returns [`SpacyError::Unimplemented`] if `lang` is registered and enabled in the catalog while deferred.
 /// - Returns [`SpacyError::Config`] if `lang` is a dictionary-backed segmenter compiled without `bundled-dicts`.
 pub fn blank(lang: &str) -> Result<Language> {
     blank_with_options(lang, BlankOptions::default())
@@ -538,11 +590,26 @@ pub fn blank(lang: &str) -> Result<Language> {
 /// # Errors
 ///
 /// - Returns [`SpacyError::Domain`] (`E048`) if `lang` is unregistered or disabled in Cargo features.
+/// - Returns [`SpacyError::Unimplemented`] if `lang` is registered and enabled in the catalog while deferred.
 /// - Returns [`SpacyError::Domain`] (`E958` / `E150`) on config or vocabulary language conflicts.
 /// - Returns [`SpacyError::Config`] if a dictionary-backed segmenter lacks both `bundled-dicts` and
 ///   an explicit custom or external lexicon override.
 pub fn blank_with_options(lang: &str, mut options: BlankOptions<'_>) -> Result<Language> {
-    let canonical_target = resolve_lang_alias(lang);
+    let canonical_target = resolve_segmenter_lang_alias(lang);
+    #[cfg(feature = "lang-hi")]
+    let hindi_analyzer = if let Some(mut hi_opts) = options.hindi_morph_options.take() {
+        if canonical_target != "hi" {
+            return Err(SpacyError::Config(format!(
+                "BlankOptions::hindi_morph_options is only valid for Hindi ('hi' / 'hin'), found '{lang}'"
+            )));
+        }
+        if hi_opts.limits == SegmenterLimits::new() && options.limits != SegmenterLimits::new() {
+            hi_opts.limits = options.limits;
+        }
+        Some(Arc::new(HindiMorphAnalyzer::with_options(hi_opts)?))
+    } else {
+        None
+    };
     let owned_lang_reg = match options.lang_registry {
         Some(_) => None,
         None => {
@@ -605,7 +672,7 @@ pub fn blank_with_options(lang: &str, mut options: BlankOptions<'_>) -> Result<L
     let effective_lang = if effective_lang_reg.contains(lang) {
         lang
     } else {
-        resolve_lang_alias(lang)
+        resolve_segmenter_lang_alias(lang)
     };
 
     if let Some(ref mut user_cfg) = options.config
@@ -615,7 +682,7 @@ pub fn blank_with_options(lang: &str, mut options: BlankOptions<'_>) -> Result<L
         let resolved_cfg_lang = if effective_lang_reg.contains(cfg_lang) {
             cfg_lang.as_str()
         } else {
-            resolve_lang_alias(cfg_lang)
+            resolve_segmenter_lang_alias(cfg_lang)
         };
         if resolved_cfg_lang != effective_lang {
             return Err(SpacyError::domain(
@@ -711,7 +778,33 @@ pub fn blank_with_options(lang: &str, mut options: BlankOptions<'_>) -> Result<L
         attach_paradigm_analyzer_pipe(&mut nlp, analyzer)?;
     }
 
+    #[cfg(feature = "lang-hi")]
+    if let Some(analyzer) = hindi_analyzer {
+        attach_hindi_morph_pipe(&mut nlp, analyzer)?;
+    }
+
     Ok(nlp)
+}
+
+#[cfg(feature = "lang-hi")]
+fn attach_hindi_morph_pipe(nlp: &mut Language, analyzer: Arc<HindiMorphAnalyzer>) -> Result<()> {
+    if !Token::has_extension(nlp.vocab(), MORPHEMES_EXTENSION_NAME)? {
+        register_morpheme_extensions(nlp.vocab(), false)?;
+    }
+    let pipe = FunctionPipe::new("hindi_morph_analyzer", move |doc| {
+        annotate_doc_with_paradigm_and_top_morph(doc, analyzer.as_ref())
+    });
+    let meta = FactoryMeta::new("hindi_morph_analyzer").with_assigns([
+        "token.lemma",
+        "token.morph",
+        "token._.morphemes",
+    ]);
+    nlp.add_pipe_instance(
+        "hindi_morph_analyzer",
+        Box::new(pipe),
+        meta,
+        PipePosition::Last,
+    )
 }
 
 #[cfg(feature = "archetype-a")]
@@ -1095,6 +1188,20 @@ pub fn language_with_segmenter(
     #[cfg(feature = "archetype-a")]
     if let Some(analyzer) = options.paradigm_analyzer {
         attach_paradigm_analyzer_pipe(&mut nlp, analyzer)?;
+    }
+
+    #[cfg(feature = "lang-hi")]
+    if let Some(mut hi_opts) = options.hindi_morph_options {
+        if resolve_segmenter_lang_alias(lang) != "hi" {
+            return Err(SpacyError::Config(format!(
+                "BlankOptions::hindi_morph_options is only valid for Hindi ('hi' / 'hin'), found '{lang}'"
+            )));
+        }
+        if hi_opts.limits == SegmenterLimits::new() && options.limits != SegmenterLimits::new() {
+            hi_opts.limits = options.limits;
+        }
+        let analyzer = Arc::new(HindiMorphAnalyzer::with_options(hi_opts)?);
+        attach_hindi_morph_pipe(&mut nlp, analyzer)?;
     }
 
     Ok(nlp)

@@ -19,6 +19,7 @@
 // DD:DQ-70 — Benchmark Korean Open Korean Text fixed-point profile-DP morphological segmentation throughput when lang-ko and bundled-dicts are active.
 // DD:DQ-77 — Benchmark Japanese JUMAN 7.0 + Sudachi hybrid lattice segmentation throughput when lang-ja and bundled-dicts are active.
 // DD:DQ-79 — Complete full 39-language-group throughput benchmark workload coverage including Japanese ("ja").
+// DD:DQ-93 — Benchmark Hindi ("hi") Devanagari rule-pack segmentation throughput when lang-hi is active.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -303,25 +304,39 @@ fn main() {
             "吾輩は猫であるが昨日は寒かったし今日は暖かくて図書館は静かでした。",
         ],
     );
+
+    #[cfg(feature = "lang-hi")]
+    bench_language_pipeline(
+        "hi-rule-pack",
+        "hi",
+        &[
+            "डॉ. शर्मा और उ॰प्र॰ के १०० शोधकर्ता हिंदी-भाषी प्राकृतिक भाषा प्रसंस्करण प्रणाली का परीक्षण कर रहे हैं।",
+            "एप्पल १ अरब डॉलर के लिए यू.के. स्टार्टअप खरीदने पर विचार कर रहा है॥",
+            "राजेंद्र प्रसाद, भारत के पहले राष्ट्रपति, दो कार्यकाल के लिए कार्यालय रखने वाले एकमात्र व्यक्ति हैं।",
+        ],
+    );
 }
 
-#[cfg(all(
-    feature = "bundled-dicts",
-    any(
-        feature = "lang-th",
-        feature = "lang-zh",
-        feature = "lang-vi",
-        feature = "lang-id",
-        feature = "lang-tl",
-        feature = "lang-fa",
-        feature = "lang-ur",
-        feature = "lang-he",
-        feature = "lang-ar",
-        feature = "lang-tr",
-        feature = "lang-fi",
-        feature = "lang-hu",
-        feature = "lang-ko",
-        feature = "lang-ja"
+#[cfg(any(
+    feature = "lang-hi",
+    all(
+        feature = "bundled-dicts",
+        any(
+            feature = "lang-th",
+            feature = "lang-zh",
+            feature = "lang-vi",
+            feature = "lang-id",
+            feature = "lang-tl",
+            feature = "lang-fa",
+            feature = "lang-ur",
+            feature = "lang-he",
+            feature = "lang-ar",
+            feature = "lang-tr",
+            feature = "lang-fi",
+            feature = "lang-hu",
+            feature = "lang-ko",
+            feature = "lang-ja"
+        )
     )
 ))]
 fn bench_language_pipeline(label: &str, lang: &str, samples: &[&str]) {

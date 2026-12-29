@@ -20,19 +20,21 @@ Core Runtime Dependencies and Upstream Baseline
 - spacy-resf (https://github.com/luxiant/spacy)
   License: MIT License
 
-- spaCy v3.8.21 (https://github.com/explosion/spaCy)
+- spaCy v3.8.14 / v3.8.21 (https://github.com/explosion/spaCy)
   Copyright (C) 2016-2025 ExplosionAI GmbH, 2016 spaCy GmbH, 2015 Matthew Honnibal
   License: MIT License
   Scope: Language-specific punctuation, tokenizer exception, stop-word,
   LIKE_NUM, IS_CURRENCY, and writing-system tables adapted from `spacy/lang/*`
-  (including Indonesian `spacy/lang/id`, Malay `spacy/lang/ms`, Tagalog
-  `spacy/lang/tl`, Persian `spacy/lang/fa`, Urdu `spacy/lang/ur`, Hebrew
-  `spacy/lang/he`, Arabic `spacy/lang/ar`, Turkish `spacy/lang/tr`, Finnish
-  `spacy/lang/fi`, Hungarian `spacy/lang/hu`, Thai `spacy/lang/th`, Chinese
-  `spacy/lang/zh`, Vietnamese `spacy/lang/vi`, Korean `spacy/lang/ko`, and
-  Japanese `spacy/lang/ja`), including Sejong and UniDic `TAG_MAP`,
-  `TAG_ORTH_MAP`, and `TAG_BIGRAM_MAP` part-of-speech mappings, and offline
-  golden tokenizer parity test cases adapted from `spacy/tests/lang/*`.
+  (including Bengali `spacy/lang/bn`, Hindi `spacy/lang/hi`, Marathi
+  `spacy/lang/mr`, Gujarati `spacy/lang/gu`, Nepali `spacy/lang/ne`,
+  Indonesian `spacy/lang/id`, Malay `spacy/lang/ms`, Tagalog `spacy/lang/tl`,
+  Persian `spacy/lang/fa`, Urdu `spacy/lang/ur`, Hebrew `spacy/lang/he`, Arabic
+  `spacy/lang/ar`, Turkish `spacy/lang/tr`, Finnish `spacy/lang/fi`, Hungarian
+  `spacy/lang/hu`, Thai `spacy/lang/th`, Chinese `spacy/lang/zh`, Vietnamese
+  `spacy/lang/vi`, Korean `spacy/lang/ko`, and Japanese `spacy/lang/ja`),
+  including Sejong and UniDic `TAG_MAP`, `TAG_ORTH_MAP`, and `TAG_BIGRAM_MAP`
+  part-of-speech mappings, and offline golden tokenizer parity test cases
+  adapted from `spacy/tests/lang/*`.
 
 ================================================================================
 Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
@@ -426,13 +428,41 @@ permissively licensed projects:
   segmentation design and lexicalized exception handling, implemented
   clean-room in `src/langs/a/la.rs`.
 
-- Indic NLP Library (https://github.com/anoopkunchukuttan/indic_nlp_library)
+- Indic NLP Library and Indic NLP Resources
+  (https://github.com/anoopkunchukuttan/indic_nlp_library,
+  https://github.com/anoopkunchukuttan/indic_nlp_resources)
   Copyright (c) 2013-present Anoop Kunchukuttan
   License: MIT License
-  Scope: Bengali character normalization mappings (zero-width/control character
-  removal, precomposed nukta consonant decomposition, two-part dependent vowel
-  composition, poorna virama, and visarga normalization) adapted for
-  piecewise monotonic reverse projection in `src/langs/a/bn.rs`.
+  Scope: Monotonic Brahmi character normalization rules across Devanagari,
+  Bengali, Assamese (`ৰ`/`ৱ` preservation), Gurmukhi (`tippi`/`addak`/`iri`/
+  `ura`), Gujarati, Odia (corrected two-part `AI` `\u{0B48}`), Tamil, Telugu,
+  Kannada, and Malayalam (atomic chillu canonicalization) adapted without
+  whitespace expansion or vowel-ending truncation in `src/norm.rs` and
+  `src/langs/a/bn.rs`, together with the `112 x 38` phonetic feature bit-vector
+  tables compiled from `all_script_phonetic_data.csv` and
+  `tamil_script_phonetic_data.csv` for zero-I/O abugida syllabification
+  (`orthographic_syllabify`). Upstream statistical `Morfessor` models are
+  excluded.
+
+- Wiktionary / wiktextract (kaikki.org) Indo-Aryan Lexical Reference
+  (https://www.wiktionary.org/, https://kaikki.org/dictionary/)
+  Copyright: Wiktionary contributors and kaikki.org / Tatu Ylonen
+  License: Creative Commons Attribution-ShareAlike 4.0 International
+  (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/)
+  Scope: Closed-class pronoun, postposition, conjunction, particle, determiner,
+  and cardinal/ordinal numeral headword distributions for Punjabi (`pa`,
+  Gurmukhi), Odia (`or`), Assamese (`as`), Marathi (`mr`), and Gujarati (`gu`)
+  consulted when curating static `*_STOP_WORDS` and `*_like_num` tables in
+  `src/langs/a/{pa,or,as,mr,gu}.rs`.
+
+- Hindi Rule-Based Morphological Paradigm Reference
+  Scope: Inflectional (nominal gender/number/oblique/vocative and verbal
+  habitual/infinitive/perfective/future/imperative) and derivational (`बे-`,
+  `अ-`, `अन-`, `-ता`, `-पन`, `-ई`, `-आई`, `-वाला/-वाली/-वाले`) paradigm categories
+  informed by Deepak Kumar Malladi and Prashanth Mannem, "Context Based
+  Statistical Morphological Analyzer and its Effect on Hindi Dependency
+  Parsing" (arXiv:1207.5409), implemented clean-room without statistical models
+  or copyleft FST grammars in `src/langs/a/hi.rs` and `src/langs/a/hi_lex.rs`.
 
 - pragmatic_segmenter (https://github.com/diasks2/pragmatic_segmenter)
   Copyright (c) 2016 Kevin Dias

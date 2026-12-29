@@ -30,6 +30,9 @@ use spacy_language::tokenizer::DocTokenizer;
 // DD:DQ-50 — Verify Tagalog contractions and discontinuous -um-/-in- infixes reconstruct losslessly across all 3 granularities.
 // DD:DQ-51 — Verify Persian monotonic RTL normalization, ZWNJ edits, and clitics reconstruct original UTF-8 text losslessly.
 // DD:DQ-52 — Verify Urdu monotonic RTL normalization, WORDS_SPACE joins, and post-non-joiner splits reconstruct original text losslessly.
+// DD:DQ-90 — Verify ScriptChunker preserves Brahmi 9-block, Ol Chiki, and Meetei Mayek U+ABEC/U+ABED combining clusters without mid-grapheme splits.
+// DD:DQ-91 — Verify IndicScriptNormalizer monotonic projection, Malayalam old ZWJ chillus, Assamese ৰ/ৱ, Odia U+0B48 fix, Sindhi/Kashmiri RTL presets, and lossless orthographic_syllabify.
+// DD:DQ-93 — Verify Doc::text() == input across all 7 new Indo-Aryan rule-pack languages on dandas, matras, nuktas, CRLF, and emojis.
 
 #[test]
 fn empty_and_whitespace_only_inputs_preserve_exact_text() {
@@ -141,6 +144,7 @@ fn enabled_archetype_a_languages_preserve_lossless_unicode_text_and_non_empty_to
         "Рекоменду\u{0301}я и. о. т. д. яйца\u{0300} 100%; BTC-jev 10. decembra, žemiausią n-tosios ?!",
         "μῆνιν ἄειδε, θεά, Πηληϊάδεω Ἀχιλῆος· 500χλμ. Senatus populusque Romanus nobiscum Kal. Ian.",
         "ডঃ খালেদ বললেন ঢাকায় ৩৫ ডিগ্রি সে.। কাঁঠাল-এর ৩*৩=৬?",
+        "डॉ. शर्मा उ॰प्र॰ गए। છે. ਡਾ. ਸਿੰਘ ਪੰਜਾਬ 'ਚ ੧੦ ਕਿ.ਮੀ. ਤੁਰੇ॥ ଡଃ. ମହାନ୍ତି ଓ ড° শইকীয়া वि.सं. २०८०!\r\n",
     ];
 
     for entry in LANGUAGE_CATALOG {
@@ -1223,4 +1227,138 @@ fn korean_and_japanese_oversized_single_line_stress_splits_deterministically_wit
             }
         }
     }
+}
+
+#[test]
+fn indic_multiscript_normalizer_syllabifier_chunker_and_indo_aryan_packs_preserve_lossless_unicode()
+{
+    use morpheme_segmentation::{
+        IndicNasalMode, IndicNormOptions, IndicScript, RawMorphemeSpan, ScriptChunker, ScriptGroup,
+        build_lossless_doc, indic_normalize_view, orthographic_syllabify,
+    };
+
+    // 1. Malayalam old 3-codepoint ZWJ chillus (9B -> 3B) contract BEFORE ZWJ removal.
+    let ml_raw = "ണ\u{0D4D}\u{200D} ന\u{0D4D}\u{200D} ര\u{0D4D}\u{200D} ല\u{0D4D}\u{200D} ള\u{0D4D}\u{200D} ക\u{0D4D}\u{200D}";
+    let ml_view = indic_normalize_view(ml_raw, IndicScript::Malayalam, &IndicNormOptions::new());
+    assert!(ml_view.is_modified());
+    assert_eq!(ml_view.as_str(), "ൺ ൻ ർ ൽ ൾ ൿ");
+    assert_eq!(
+        ml_view.project_to_original(0.."ൺ".len()).unwrap(),
+        0.."ണ\u{0D4D}\u{200D}".len()
+    );
+
+    // 2. Odia two-part dependent AI (\u{0B47}\u{0B56} -> \u{0B48} `ୈ`) and default U+0B35 preservation.
+    let or_raw = "କ\u{0B47}\u{0B56}ଳାସ \u{0B35}ନ";
+    let or_view = indic_normalize_view(or_raw, IndicScript::Odia, &IndicNormOptions::new());
+    assert_eq!(or_view.as_str(), "କୈଳାସ \u{0B35}ନ");
+    let or_canon_va = indic_normalize_view(
+        or_raw,
+        IndicScript::Odia,
+        &IndicNormOptions::new().with_canonicalize_oriya_va(true),
+    );
+    assert_eq!(or_canon_va.as_str(), "କୈଳାସ ବନ");
+
+    // 3. Assamese preserves ৰ (U+09F0) and ৱ (U+09F1) by default without folding to Bengali র/ব.
+    let as_clean = "অসমীয়া ভাষা আৰু গুৱাহাটী — সুন্দৰ।";
+    let as_fast = indic_normalize_view(as_clean, IndicScript::Assamese, &IndicNormOptions::new());
+    assert!(!as_fast.is_modified());
+    assert!(as_fast.as_str().contains('\u{09F0}'));
+    assert!(as_fast.as_str().contains('\u{09F1}'));
+
+    // 4. Sindhi (U+06AA Swash Kaf vs U+06A9 Keheh) and Kashmiri (U+0620, U+065F) RTL phoneme preservation.
+    let sd_raw = "سنڌي \u{06AA}تاب \u{06A9}تاب\u{200C}";
+    let sd_view = indic_normalize_view(sd_raw, IndicScript::SindhiArabic, &IndicNormOptions::new());
+    assert!(sd_view.as_str().contains('\u{06AA}'));
+    assert!(sd_view.as_str().contains('\u{06A9}'));
+
+    let ks_raw = "کٲشُر زَبان \u{0620}\u{065F}\u{200D}";
+    let ks_view = indic_normalize_view(
+        ks_raw,
+        IndicScript::KashmiriArabic,
+        &IndicNormOptions::new(),
+    );
+    assert!(ks_view.as_str().contains('\u{0620}'));
+    assert!(ks_view.as_str().contains('\u{065F}'));
+
+    // 5. ScriptChunker keeps Meetei Mayek U+ABEC/U+ABED, Ol Chiki, Brahmi combining marks, and ZWNJ/ZWJ attached.
+    let multiscript = "नमस्ते\u{200D}त्र ᱚᱞ ᱪᱤᱠᱤ᱾ ꯃꯤꯇꯩ\u{ABEC} ꯃꯌꯦꯛ\u{ABED}꯫ ગુજરાતી છે.";
+    assert_eq!(ScriptChunker::classify_char('न'), ScriptGroup::Devanagari);
+    assert_eq!(ScriptChunker::classify_char('ᱚ'), ScriptGroup::OlChiki);
+    assert_eq!(ScriptChunker::classify_char('ꯃ'), ScriptGroup::MeeteiMayek);
+    assert_eq!(ScriptChunker::classify_char('ગ'), ScriptGroup::Gujarati);
+    let chunks = ScriptChunker::new().chunk(multiscript);
+    assert!(chunks.len() >= 4);
+    let mut cursor = 0usize;
+    for range in &chunks {
+        assert_eq!(range.start, cursor);
+        assert!(multiscript.is_char_boundary(range.end));
+        let slice = &multiscript[range.clone()];
+        let first = slice.chars().next().unwrap();
+        assert!(
+            !matches!(first, '\u{ABEC}' | '\u{ABED}' | '\u{200C}' | '\u{200D}'),
+            "combining/joiner mark split away from base cluster: {slice:?}"
+        );
+        cursor = range.end;
+    }
+    assert_eq!(cursor, multiscript.len());
+
+    // 6. orthographic_syllabify partitions words into lossless contiguous original-byte ranges across all scripts.
+    let syll_cases = [
+        (IndicScript::Devanagari, "स्वतंत्रता"),
+        (IndicScript::Bengali, "বিশ্ববিদ্যালয়"),
+        (IndicScript::Assamese, "গুৱাহাটীৰ"),
+        (IndicScript::Gurmukhi, "ਅੰਮ੍ਰਿਤਸਰ"),
+        (IndicScript::Gujarati, "ગુજરાતી"),
+        (IndicScript::Odia, "ଭୁବନେଶ୍ୱର"),
+        (IndicScript::Tamil, "தமிழ்நாடு"),
+        (IndicScript::Telugu, "హైదరాబాదు"),
+        (IndicScript::Kannada, "ಬೆಂಗಳೂರು"),
+        (IndicScript::Malayalam, "മലയാളംൾ"),
+        (IndicScript::OlChiki, "ᱥᱟᱱᱛᱟᱲᱤ"),
+        (IndicScript::MeeteiMayek, "ꯃꯅꯤꯄꯨꯔ\u{ABEC}\u{ABED}"),
+    ];
+    for (script, word) in syll_cases {
+        let ranges = orthographic_syllabify(word, script);
+        assert!(!ranges.is_empty(), "empty syllables for {script:?}");
+        let mut pos = 0usize;
+        for r in &ranges {
+            assert_eq!(r.start, pos);
+            assert!(r.start < r.end);
+            assert!(word.is_char_boundary(r.end));
+            pos = r.end;
+        }
+        assert_eq!(pos, word.len());
+    }
+
+    // 7. Reverse projection from indic_normalize_view (with nasal conversion) into build_lossless_doc preserves exact UTF-8 text.
+    let hi_mixed = "  हिंदी\u{200C}—भाषी\u{3000}कंप्यूटर और गंगा|\r\n\t👨‍👩‍👧‍👦🦀  ";
+    let hi_view = indic_normalize_view(
+        hi_mixed,
+        IndicScript::Devanagari,
+        &IndicNormOptions::new().with_nasals_mode(IndicNasalMode::ToNasalConsonants),
+    );
+    assert!(hi_view.is_modified());
+    let mut spans = Vec::new();
+    let norm = hi_view.as_str();
+    let mut st = None;
+    for (idx, ch) in norm.char_indices() {
+        if ch.is_whitespace() {
+            if let Some(s) = st.take() {
+                spans.push(RawMorphemeSpan::new(
+                    hi_view.project_to_original(s..idx).unwrap(),
+                    "INDIC",
+                ));
+            }
+        } else if st.is_none() {
+            st = Some(idx);
+        }
+    }
+    if let Some(s) = st {
+        spans.push(RawMorphemeSpan::new(
+            hi_view.project_to_original(s..norm.len()).unwrap(),
+            "INDIC",
+        ));
+    }
+    let projected_doc = build_lossless_doc(Arc::new(Vocab::new()), hi_mixed, &spans).unwrap();
+    assert_eq!(projected_doc.text(), hi_mixed);
 }

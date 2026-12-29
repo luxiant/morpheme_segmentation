@@ -41,6 +41,7 @@ use spacy_language::tokenizer::DocTokenizer;
 // DD:DQ-73 — Verify >= 28 Korean offline golden JSONL parity fixtures, Sentencizer, and DocBin round-trips.
 // DD:DQ-77 — Verify Japanese ("ja") blank pipeline default MorphemeSplit (SplitMode::A) hybrid JUMAN 7.0 + Sudachi segmentation and katuyou lemmas.
 // DD:DQ-79 — Verify >= 28 Japanese offline golden JSONL parity fixtures, Sentencizer, and DocBin round-trips, completing all 40 ISO parity suites.
+// DD:DQ-93 — Verify 7 Indo-Aryan rule-pack languages (hi, mr, gu, pa, or, as, ne) against >= 20 offline golden JSONL parity fixtures each.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParityFixture {
@@ -578,4 +579,46 @@ fn parity_ko_matches_okt_spacy_morpheme_fixtures() {
 #[test]
 fn parity_ja_matches_juman_sudachi_spacy_morpheme_fixtures() {
     run_language_parity_suite_with_upstream("ja", 28, "juman-7.0-sudachi-spacy-3.8.21-morpheme-v1");
+}
+
+#[cfg(feature = "lang-hi")]
+#[test]
+fn parity_hi_matches_spacy_indic_fixtures() {
+    run_language_parity_suite_with_upstream("hi", 20, "spacy-3.8.14-indic-v1");
+}
+
+#[cfg(feature = "lang-mr")]
+#[test]
+fn parity_mr_matches_spacy_indic_fixtures() {
+    run_language_parity_suite_with_upstream("mr", 20, "spacy-3.8.14-indic-v1");
+}
+
+#[cfg(feature = "lang-gu")]
+#[test]
+fn parity_gu_matches_spacy_indic_fixtures() {
+    run_language_parity_suite_with_upstream("gu", 20, "spacy-3.8.14-indic-v1");
+}
+
+#[cfg(feature = "lang-pa")]
+#[test]
+fn parity_pa_matches_clean_room_indic_fixtures() {
+    run_language_parity_suite_with_upstream("pa", 20, "cleanroom-indic-kaikki-v1");
+}
+
+#[cfg(feature = "lang-or")]
+#[test]
+fn parity_or_matches_clean_room_indic_fixtures() {
+    run_language_parity_suite_with_upstream("or", 20, "cleanroom-indic-kaikki-v1");
+}
+
+#[cfg(feature = "lang-as")]
+#[test]
+fn parity_as_matches_clean_room_indic_fixtures() {
+    run_language_parity_suite_with_upstream("as", 20, "cleanroom-indic-kaikki-v1");
+}
+
+#[cfg(feature = "lang-ne")]
+#[test]
+fn parity_ne_matches_spacy_indic_fixtures() {
+    run_language_parity_suite_with_upstream("ne", 20, "spacy-3.8.14-indic-v1");
 }

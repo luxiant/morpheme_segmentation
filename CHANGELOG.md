@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Add Layer 1 Indic multi-script monotonic normalization (`IndicScript`, `IndicNasalMode`, `IndicNormOptions`, `IndicScriptNormalizer`, and `indic_normalize_view`, with `bn_normalize_view` delegating without regression) covering nine Brahmi scripts, Assamese `ৰ`/`ৱ` preservation, Malayalam three-codepoint `ZWJ` chillu contraction prior to zero-width stripping, Odia two-part `AI` (`\u{0B47}\u{0B56} -> \u{0B48}`) canonicalization, Santali Ol Chiki, Manipuri Meetei Mayek, and Sindhi/Kashmiri Perso-Arabic phoneme-preserving RTL presets without whitespace expansion.
+- Add static phonetic bit-vector abugida syllabification (`orthographic_syllabify`) compiled from MIT-licensed Indic phonetic feature matrices with zero runtime file I/O, alongside `ScriptChunker` script-transition and combining-mark (`Mn`/`Mc`/`Me`, Meetei `U+ABEC`/`U+ABED`, `ZWNJ`/`ZWJ`) boundaries for Brahmi, Ol Chiki, and Meetei Mayek blocks.
+- Add seven Indo-Aryan Archetype A rule-pack language modules (`hi`, `mr`, `gu`, `pa`, `or`, `as`, and `ne`) with combining-mark-safe suffix and infix punctuation classes, single and double danda (`।`/`॥`) segmentation, honorific/calendar/unit abbreviations, stop-word tables (`HI_STOP_WORDS`, `MR_STOP_WORDS`, `GU_STOP_WORDS`, `PA_STOP_WORDS`, `OR_STOP_WORDS`, `AS_STOP_WORDS`, `NE_STOP_WORDS`), and native-digit/numeral `*_like_num` predicates, expanding active coverage to 46 language families (47 ISO codes).
+- Add optional non-splitting Hindi morphological paradigm analysis (`HindiMorphOptions`, `HindiMorphAnalyzer`, and `BlankOptions::hindi_morph_options`) restoring nominal, verbal, closed-class, and derivational lemmas and Universal Dependencies `Morphology` features on `Doc` tokens while recording ranked candidates in `Token._.morphemes` and supporting bounded external user stem lexicons via `BoundedResourceLoader`.
+- Expand `LANGUAGE_CATALOG` and Cargo `lang-*` feature flags to 60 ISO codes across 59 language families and add unified ISO 639-2/3 three-letter alias routing (`resolve_segmenter_lang_alias`, including `hin`, `mar`, `guj`, `pan`, `ori`/`ory`, `asm`, `nep`/`npi`, `san`, `tam`, `mal`, `tel`, `kan`, `snd`, `kas`, `kok`, and `dgo`), returning `SpacyError::Unimplemented` for the 13 planned Indic entries until their implementations land.
+
 ## [1.0.0] - 2026-12-28
 
 ### Added

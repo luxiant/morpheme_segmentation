@@ -21,6 +21,7 @@ use crate::engines::rule_pack::MorphParadigmAnalyzer;
 // DD:DQ-8 — Store sub-word morpheme sequences on Token._.morphemes across WordWithMorph and CliticSplit modes.
 // DD:DQ-14 — Register Token._.morphemes on Vocab and propagate E090 when force == false collides.
 // DD:DQ-28 — Project deterministic MorphParadigmAnalyzer candidates onto Token._.morphemes.
+// DD:DQ-89 — Project top-ranked HindiMorphAnalyzer lemma and UD Morphology features onto Doc tokens alongside Token._.morphemes.
 
 /// Canonical `Token` custom extension attribute name (`Token._.morphemes`).
 pub const MORPHEMES_EXTENSION_NAME: &str = "morphemes";
@@ -293,6 +294,23 @@ pub fn annotate_doc_with_paradigm_analyzer(
     doc: &mut Doc,
     analyzer: &dyn MorphParadigmAnalyzer,
 ) -> Result<()> {
+    annotate_doc_paradigm_inner(doc, analyzer, false)
+}
+
+#[cfg(feature = "lang-hi")]
+pub(crate) fn annotate_doc_with_paradigm_and_top_morph(
+    doc: &mut Doc,
+    analyzer: &dyn MorphParadigmAnalyzer,
+) -> Result<()> {
+    annotate_doc_paradigm_inner(doc, analyzer, true)
+}
+
+#[cfg(feature = "archetype-a")]
+fn annotate_doc_paradigm_inner(
+    doc: &mut Doc,
+    analyzer: &dyn MorphParadigmAnalyzer,
+    project_top_to_token: bool,
+) -> Result<()> {
     if !Token::has_extension(doc.vocab(), MORPHEMES_EXTENSION_NAME)? {
         register_morpheme_extensions(doc.vocab(), false)?;
     }
@@ -367,6 +385,22 @@ pub fn annotate_doc_with_paradigm_analyzer(
                 byte_span: snapshots[idx].byte_span.clone(),
                 rule_tag: String::from(cand.rule_tag),
             });
+        }
+
+        if project_top_to_token && let Some(top) = records.first() {
+            let morph_id = if top.feats.is_empty() {
+                None
+            } else {
+                Some(doc.vocab().morphology().add_map(&top.feats)?)
+            };
+            if let Some(mut tok) = doc.token_mut(idx) {
+                if let Some(ref lemma) = top.lemma {
+                    tok.set_lemma_str(lemma)?;
+                }
+                if let Some(mid) = morph_id {
+                    tok.set_morph(mid)?;
+                }
+            }
         }
 
         set_token_morphemes(doc, idx, &records)?;

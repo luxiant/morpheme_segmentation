@@ -689,6 +689,62 @@
       "basis": "5-1 STOP-0·STOP-1·STOP-2에서 실측한 Cargo 피처 전이 폐포, 14종 *_lex.rs 가시성 구조, 참조 spacy 리포지토리 문서·예제 규격, 그리고 최종 .crate 패키징 파일 목록과 바이트 크기가 원장 및 배포 게이트와 1:1로 일치하도록 고정하기 위함이다.",
       "source": "5-1 (2026-12-28)",
       "status": "active"
+    },
+    {
+      "id": "DQ-87",
+      "title": "이연 O-5 발화 및 인도 헌법 제8부칙 신규 20개 지정어의 59개 언어군(60개 ISO 피처) 카탈로그 확장 경계",
+      "statement": "기구현된 인도 지정어 2종(bn, ur)을 제외한 인도 헌법 제8부칙 신규 20개 지정어를 편입하기 위해 이연 항목 O-5를 발화 상태로 신설하고, 루트 Cargo.toml과 LANGUAGE_CATALOG에 신규 20개 언어 피처(lang-hi, lang-mr, lang-gu, lang-pa, lang-or, lang-as, lang-ne, lang-sa, lang-ta, lang-ml, lang-te, lang-kn, lang-sd, lang-ks, lang-gom, lang-sat, lang-mni, lang-mai, lang-doi, lang-brx)를 일괄 등록하여 총 59개 언어군(60개 정식 ISO 피처) 카탈로그 체제로 확장한다. 6-1 완료 시점에는 주요 공백 기반 인도아리아어 7종(hi, mr, gu, pa, or, as, ne)만 is_implemented: true로 활성화하여 누적 46개 언어군(47개 ISO 코드)을 동작시키고, 후속 6-2(sa, ta, ml, te, kn) 및 6-3(sd, ks, gom, sat, mni, mai, doi, brx) 대상 잔여 13종은 호출 시 무음 폴백 없이 Err(SpacyError::Unimplemented { deferred_id: \"O-5\" })를 반환하며, 6-3에서 20개 지정어 전수 활성화가 완료될 때 O-5를 닫힘(close_reason: \"소비\")으로 처분한다.",
+      "basis": "기존 SemVer 1.0 공개 API 하위 호환성과 default = [\"all-languages\"] 피처 구조를 유지하면서도 미구현 후속 페이즈 언어 호출에 대해 결정론적 미구현 진단을 보장하기 위함이다.",
+      "source": "6-1 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-88",
+      "title": "crates.io 10 MiB 상한 수호를 위한 인도어 아키타입별 차등 사전 번들링 및 1.8 MB 정제 상한",
+      "statement": "crates.io .crate 아카이브 10 MiB 미만 상한과 default = [\"all-languages\"] 기본 설치 구성을 동시에 보존하기 위해 아키타입별 차등 사전 번들링 경계를 적용한다. 공백 기반 아키타입 A 인도어 15종(hi, mr, gu, pa, or, as, ne, sd, ks, gom, sat, mni, mai, doi, brx)은 기본 bundled-dicts에 .zlib 어휘 사전을 추가하지 않고 정적 Rust RulePackSpec 테이블과 BoundedResourceLoader 기반 선택적 외부 사전 슬롯으로 구현한다. 어간·산디·접사 분해 사전이 필수적인 6-2 아키타입 B 인도어 5종(sa, ta, ml, te, kn)만 적격 오픈 라이선스(MIT, Apache-2.0, CC BY 4.0, CC BY-SA 4.0) 비파생 핵심 어간·폐쇄류·역산디·패러다임 테이블을 언어당 비압축 1,800,000B 이하(DQ-5 2 MiB 상한 이내)로 정제하여 resources/{sa,ta,ml,te,kn}_words.zlib로 bundled-dicts에 내장하고, 2 MiB를 초과하는 대형 외부 사전(vidyut 전체 Kosha 등)은 BoundedResourceLoader(기본 64 MiB 상한) 런타임 주입으로 분리한다.",
+      "basis": "v1.0.0 패키지 크기(5,166,443B) 대비 약 4.8 MiB의 잔여 아카이브 예산 안에서 20개 인도 지정어 전체를 추가 피처 파편화 없이 수용하기 위함이다.",
+      "source": "6-1 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-89",
+      "title": "힌디어(hi) 아키타입 A 기본 호환 계약 및 선택적 HindiMorphOptions 패러다임 분석기 분리",
+      "statement": "현대 힌디어 정서법에서 후치사(के, को, में, से 등)와 조동사(रहा, हूँ, हैं 등)가 공백으로 분리 표기되는 특성과 upstream spacy/lang/hi 토큰 경계 호환성을 보존하기 위해, blank(\"hi\") 기본 토크나이저는 L1 데바나가리 단조 정규화와 정적 RulePackSpec 기반 아키타입 A(내장 .zlib 추가 0건)로 구현한다. 명사·형용사의 성·수·격 굴절, 동사 시제·상·분사 활용, 파생 접두·접미사 및 정적 폐쇄류·불규칙 어간 예외표를 이용한 어근 복원은 선택적 HindiMorphOptions(MorphParadigmAnalyzer 구현체 및 BoundedResourceLoader 기반 외부 사용자 어간 사전 주입 슬롯 포함)로 분리하여, 원문 어절 바이트 스팬을 분할하지 않고 lemma, Morphology, Token._.morphemes에 기록한다.",
+      "basis": "공백 기반 표준 spaCy 힌디어 파이프라인과의 기본 어절 경계 일치를 훼손하지 않으면서도 굴절·파생 형태소 분석과 외부 어간 사전 확장성을 함께 제공하기 위함이다.",
+      "source": "6-1 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-90",
+      "title": "6-2 산스크리트·드라비다 5종(sa, ta, ml, te, kn)의 외부 크레이트 무의존 클린룸 통합 및 모음 융합 산디 원자적 역투영 계약",
+      "statement": "6-2 대상 산스크리트어 및 남부 드라비다 교착어 5종(sa, ta, ml, te, kn)은 루트 Cargo.toml에 외부 서드파티 형태소 크레이트(vidyut-*, tamil-*, mlmorph, sfst 등)를 의존성으로 추가하지 않고, 적격 오픈 라이선스가 확인된 어간·폐쇄류·패러다임·역산디 전이 규칙만 L3 아키타입 B 엔진(유계 탐색 깊이 6·분기 64, 고정소수점 정수 비용 결정론적 타이브레이크)과 resources/{sa,ta,ml,te,kn}_words.zlib로 클린룸 통합한다. 기본 분절 입도는 DQ-8(CliticSplit)을 적용하여 표면 UTF-8 문자 경계가 분리되는 접어·자음 연음만 독립 토큰으로 분할하고, 단일 아크샤라 또는 종속 모음 부호 내부에서 모음이 융합되어 원문 바이트 절단이 불가능한 산디 구간(예: 산스크리트어 \"चेति\" = \"च\" + \"इति\")은 project_pieces_atomically 규칙으로 원문 바이트 스팬을 단일 토큰으로 유지한 채 분해된 형태소 열을 lemma, Morphology, Token._.morphemes에 기록한다.",
+      "basis": "외부 크레이트 의존성과 부동소수점·SLP1 음역 오프셋 불일치 위험을 차단하고, 모음 융합 연음에서도 빈 토큰 에러(E031) 없이 F-3 무손실 원문 복원(Doc::text() == input)을 보장하기 위함이다.",
+      "source": "6-1 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-91",
+      "title": "L1 IndicScriptNormalizer 보수적 기본값 동결, bn_normalize_view 호환 위임 및 정적 음운 비트벡터 기반 음절 분절기",
+      "statement": "기존 공개 함수 bn_normalize_view의 시그니처와 반환 동작을 보존한 채 내부 구현을 브라흐미 파생 인도계 스크립트 공통 테이블 주도형 IndicScriptNormalizer(indic_normalize_view, IndicScript, IndicNormOptions, IndicNasalMode)의 벵골어 프리셋으로 위임하고, indic_nlp_resources(MIT)의 음운 자질 비트벡터를 컴파일 타임 const 배열로 내장한 아부기다 음절 분절기(orthographic_syllabify)를 L1에 구축한다. F-3 오프셋 단조성을 침해하는 구두점 공백 확장('—' -> \" - \")과 어말 모음 삽입은 전면 배제하며, 어휘 변별력 보존을 위해 기본 옵션은 remove_nuktas: false, remap_assamese_chars: false(아삼어 ৰ U+09F0·ৱ U+09F1 및 오디아어 \\u{0B35} 보존), nasals_mode: IndicNasalMode::DoNothing으로 동결하고, 말라얄람어 구형 3코드포인트 ZWJ 칠루(자음 + U+0D4D + U+200D -> 원자 칠루 U+0D7A..=U+0D7F)의 9B->3B 단조 축약을 공통 영폭 결합자(ZWJ) 제거보다 항상 먼저 실행한다.",
+      "basis": "기구현 벵골어(bn)의 회귀 0건을 보장하면서 아삼어·오디아어·말라얄람어 등 인도계 문자군의 고유 음소 대립과 구형 칠루 정칙화를 무손실 단조 EditSegment로 일관되게 처리하기 위함이다.",
+      "source": "6-1 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-92",
+      "title": "인도 다중 스크립트 청킹, 메이테이 마예크 결합 표지 경계 교정, sd·ks 이중 스크립트 정규화 및 ISO 3자 별칭 전수 매핑",
+      "statement": "L1 ScriptChunker에 브라흐미 9개 블록(Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam), OlChiki(U+1C50..=U+1C7F), MeeteiMayek(U+ABC0..=U+ABFF, U+AAE0..=U+AAFF) 전이 경계를 결합 부호(Mn, Mc, Me, ZWNJ, ZWJ) 비분리 조건으로 등록한다. indic_nlp_library 토크나이저 정규식에서 구두점으로 오분류된 메이테이 마예크 어절 내부 성조·비라마 결합 표지(U+ABEC, U+ABED)는 어절 내부 결합 문자로 교정하고 실제 인도 고유 문장부호(단다 ।/॥, 올치키 무카드 ᱾/᱿, 메이테이 체이케이 ꯫ 및 확장 ꫰/꫱, 아랍 풀스톱 ۔)만 구두점·문장 경계로 취급한다. 신디어(sd)와 카슈미르어(ks)는 청크 스크립트에 따라 페르소-아랍 RTL 청크에는 고유 자모·모음(sd의 U+06AA Swash Kaf 등 기식음 대립, ks의 U+0620·U+065F)을 보존하는 전용 RTL 단조 정규화를, 데바나가리 청크에는 데바나가리 단조 정규화를 동적 적용하며, L4/L5 언어 별칭 해석 경로에서 신규 20개 지정어의 ISO 639-2/3 3자 별칭(hin->hi, mar->mr, guj->gu, pan->pa, ori|ory->or, asm->as, nep|npi->ne, san->sa, tam->ta, mal->ml, tel->te, kan->kn, snd->sd, kas->ks, kok->gom, dgo->doi)을 전수 정식 코드로 라우팅한다.",
+      "basis": "비데바나가리 저자원 스크립트의 어절 중간 절단 버그와 페르시아·우르두식 자모 통합으로 인한 신디어·카슈미르어 음소 손실을 방지하고, upstream spaCy 미등재 11개 인도어의 3자 ISO 코드 호출 호환성을 확보하기 위함이다.",
+      "source": "6-1 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-93",
+      "title": "6-1 주요 인도아리아어 7종(hi, mr, gu, pa, or, as, ne) 정적 규칙 팩 및 클린룸 골든 Parity 검증 기준",
+      "statement": "6-1 대상 주요 공백 기반 인도아리아어 7종 중 upstream spaCy 본체에 존재하는 4종(hi, mr, gu, ne)은 MIT 원본 규칙·예외·불용어·수사를 오프라인 추출하여 정적 RulePackSpec 모듈(src/langs/a/{hi,mr,gu,ne}.rs)로 구축하고, upstream spaCy 본체에 없는 3종(pa, or, as)은 indic_nlp_library(MIT) 스크립트·단다·토큰화 규격과 kaikki.org Wiktionary(CC BY-SA 4.0) 수사·약어·폐쇄류 기능어 분포에 기반한 클린룸 정적 RulePackSpec 모듈(src/langs/a/{pa,or,as}.rs)로 구축한다. 7개 언어 모두 아부기다 종속 모음·결합 부호 비분리, 각 스크립트 고유 십진 숫자(데바나가리 ०-९, 구자라트 ૦-૯, 구르무키 ੦-੯, 오디아 ୦-୯, 벵골-아삼 ০-৯)를 포함한 like_num, 단다(।/॥) Sentencizer 문장 경계 분리, 그리고 언어당 20건 이상의 오프라인 골든 JSONL 픽스처(tests/fixtures/parity/{hi,mr,gu,pa,or,as,ne}.jsonl) 및 Doc::text() == input 무손실 복원을 통과해야 한다.",
+      "basis": "데바나가리·구자라트·구르무키·오디아·벵골-아삼 5개 북부 브라흐미 스크립트 전반에서 공백 기반 인도아리아어 토크나이징과 어휘 속성의 결정론적 정합성을 검증하기 위함이다.",
+      "source": "6-1 (2026-12-29)",
+      "status": "active"
     }
   ]
 }

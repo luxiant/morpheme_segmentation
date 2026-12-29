@@ -25,6 +25,12 @@
       "title": "unsafe 메모리 매핑(mmap) 기반 외부 사전·FST 로딩",
       "reason": "파일 메모리 매핑은 외부 파일 변경에 따른 미정의 동작(UB) 위험이 있어 unsafe 코드를 요구하므로, #![deny(unsafe_code)] 불변식(F-4)을 유지하기 위해 mmap 방식을 기각하고 BoundedResourceLoader 기반 불변 Arc 버퍼 적재만 허용한다.",
       "source": "0-1 (2026-12-27)"
+    },
+    {
+      "id": "rej:indic-morfessor-and-copyleft-fst",
+      "title": "indic_nlp_resources 비지도 Morfessor 모델·부동소수점 가중치 및 GPL/LGPL 기반 FST·하이픈 자산(sfst, mlmorph 크레이트, tamil-hyphen SMC 사전, 외부 Foma 실행기) 도입",
+      "reason": "indic_nlp_resources의 비지도 통계 모델(morph/morfessor/*.model, 비압축 약 191.6 MB)과 vidyut-cheda의 f32 선형 가중치 모델은 무통계·정수 결정론 불변식(F-2)과 crates.io 10 MiB 패키지 상한을 동시에 위반하며, C++ GPL-2.0에 의존하는 sfst·mlmorph 크레이트, tamil-toolkit 하위 tamil-hyphen 내 SMC LGPLv3/MPL/GPLv2 하이픈 사전, 외부 Foma 바이너리(flookup) 호출은 순수 안전 Rust(F-4) 및 Apache-2.0 라이선스 격리 불변식(F-1)과 충돌하므로 영구 기각한다.",
+      "source": "6-1 (2026-12-29)"
     }
   ]
 }

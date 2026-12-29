@@ -21,12 +21,13 @@ use crate::engines::rule_pack::{
     RulePackLanguageSpec, RulePackSpec, StaticExceptionRule, StaticExceptionToken,
 };
 use crate::limits::SegmenterLimits;
-use crate::norm::{EditSegment, NormalizedView};
+use crate::norm::{IndicNormOptions, IndicScript, NormalizedView, indic_normalize_view};
 
 // DD:F-3 — Project Bengali nukta, two-part vowel, virama, visarga, and zero-width edits back to lossless original spans.
 // DD:DQ-20 — Compile offline-extracted Bengali (bn) rules as deterministic static Rust tables.
 // DD:DQ-23 — Assemble Bengali LanguageDefaults and LanguageSpec via RulePackSpec::into_defaults.
 // DD:DQ-29 — Maintain 100% spaCy Bengali baseline parity and provide Indic NLP-aligned bn_normalize_view without Moses space expansion.
+// DD:DQ-91 — Delegate bn_normalize_view and bn_normalize_view_with_options to IndicScriptNormalizer (IndicScript::Bengali) without regression.
 
 const BN_CURRENCY: &str = r"\$¢£€¥฿৳";
 
@@ -608,57 +609,14 @@ impl BengaliNormalizeOptions {
     }
 }
 
-const fn is_bengali_block(ch: char) -> bool {
-    matches!(ch, '\u{0980}'..='\u{09FF}')
-}
-
-const fn is_zero_width_or_control_delete(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{FEFF}' | '\u{FFFE}' | '\u{2060}' | '\u{00AD}' | '\u{200C}' | '\u{200D}'
-    )
-}
-
-fn needs_bn_normalization(text: &str, opts: &BengaliNormalizeOptions) -> bool {
-    let mut prev_bengali = false;
-    let mut prev_e_kar = false;
-    for ch in text.chars() {
-        if prev_e_kar && matches!(ch, '\u{09BE}' | '\u{09D7}') {
-            return true;
-        }
-        if prev_bengali && ch == ':' {
-            return true;
-        }
-        if is_zero_width_or_control_delete(ch)
-            || matches!(
-                ch,
-                '\u{200B}'
-                    | '\u{00A0}'
-                    | '\u{09DC}'
-                    | '\u{09DD}'
-                    | '\u{09DF}'
-                    | '\u{09E4}'
-                    | '\u{09E5}'
-                    | '|'
-                    | '\u{09F7}'
-            )
-            || (opts.remove_nuktas && ch == '\u{09BC}')
-        {
-            return true;
-        }
-        prev_e_kar = ch == '\u{09C7}';
-        prev_bengali = is_bengali_block(ch);
-    }
-    false
-}
-
 /// Builds a piecewise monotonic [`NormalizedView`] over Bengali `text` using default
 /// [`BengaliNormalizeOptions`] (`remove_nuktas == false`).
 ///
-/// Normalizes zero-width/control characters, non-breaking/zero-width spaces, precomposed
-/// nukta consonants (`ড়`/`ঢ়`/`য়`), two-part dependent vowel signs (`ো`/`ৌ`), poorna
-/// virama substitutes (`।`/`॥`), and Bengali-adjacent visarga colons (`ঃ`) without
-/// injecting spaces inside single punctuation code points.
+/// Delegates to [`indic_normalize_view`] with [`IndicScript::Bengali`], normalizing
+/// zero-width/control characters, non-breaking/zero-width spaces, precomposed nukta consonants
+/// (`ড়`/`ঢ়`/`য়`), two-part dependent vowel signs (`ো`/`ৌ`), poorna virama substitutes
+/// (`।`/`॥`), and Bengali-adjacent visarga colons (`ঃ`) without injecting spaces inside single
+/// punctuation code points.
 ///
 /// # Errors
 ///
@@ -684,115 +642,12 @@ pub fn bn_normalize_view_with_options<'a>(
     limits: &SegmenterLimits,
 ) -> Result<NormalizedView<'a>> {
     limits.validate_input_len(text)?;
-    if !needs_bn_normalization(text, opts) {
-        return Ok(NormalizedView::identity(text));
-    }
-
-    let mut norm = String::with_capacity(text.len());
-    let mut edits = Vec::new();
-    let mut iter = text.char_indices().peekable();
-    let mut prev_emitted_bengali = false;
-
-    while let Some((orig_start, ch)) = iter.next() {
-        let mut orig_end = orig_start + ch.len_utf8();
-        let norm_start = norm.len();
-
-        // Canonicalize two-part dependent vowels: ে + া -> ো, ে + ৗ -> ৌ.
-        if ch == '\u{09C7}'
-            && let Some(&(_, next_ch)) = iter.peek()
-            && matches!(next_ch, '\u{09BE}' | '\u{09D7}')
-        {
-            let (_, consumed) = iter.next().unwrap_or((orig_end, next_ch));
-            orig_end += consumed.len_utf8();
-            let composed = if consumed == '\u{09BE}' {
-                '\u{09CB}'
-            } else {
-                '\u{09CC}'
-            };
-            norm.push(composed);
-            edits.push(EditSegment::new(
-                orig_start..orig_end,
-                norm_start..norm.len(),
-            ));
-            prev_emitted_bengali = true;
-            continue;
-        }
-
-        if is_zero_width_or_control_delete(ch) || (opts.remove_nuktas && ch == '\u{09BC}') {
-            edits.push(EditSegment::new(
-                orig_start..orig_end,
-                norm_start..norm_start,
-            ));
-            continue;
-        }
-
-        if matches!(ch, '\u{200B}' | '\u{00A0}') {
-            norm.push(' ');
-            edits.push(EditSegment::new(
-                orig_start..orig_end,
-                norm_start..norm.len(),
-            ));
-            prev_emitted_bengali = false;
-            continue;
-        }
-
-        if let Some(base_consonant) = match ch {
-            '\u{09DC}' => Some('\u{09A1}'),
-            '\u{09DD}' => Some('\u{09A2}'),
-            '\u{09DF}' => Some('\u{09AF}'),
-            _ => None,
-        } {
-            norm.push(base_consonant);
-            if !opts.remove_nuktas {
-                norm.push('\u{09BC}');
-            }
-            edits.push(EditSegment::new(
-                orig_start..orig_end,
-                norm_start..norm.len(),
-            ));
-            prev_emitted_bengali = true;
-            continue;
-        }
-
-        if matches!(ch, '\u{09E4}' | '|' | '\u{09F7}') {
-            norm.push('\u{0964}');
-            edits.push(EditSegment::new(
-                orig_start..orig_end,
-                norm_start..norm.len(),
-            ));
-            prev_emitted_bengali = false;
-            continue;
-        }
-
-        if ch == '\u{09E5}' {
-            norm.push('\u{0965}');
-            edits.push(EditSegment::new(
-                orig_start..orig_end,
-                norm_start..norm.len(),
-            ));
-            prev_emitted_bengali = false;
-            continue;
-        }
-
-        if ch == ':' && prev_emitted_bengali {
-            norm.push('\u{0983}');
-            edits.push(EditSegment::new(
-                orig_start..orig_end,
-                norm_start..norm.len(),
-            ));
-            prev_emitted_bengali = true;
-            continue;
-        }
-
-        norm.push(ch);
-        edits.push(EditSegment::new(
-            orig_start..orig_end,
-            norm_start..norm.len(),
-        ));
-        prev_emitted_bengali = is_bengali_block(ch);
-    }
-
-    NormalizedView::from_edits(text, norm, edits)
+    let indic_opts = IndicNormOptions::new().with_remove_nuktas(opts.remove_nuktas);
+    Ok(indic_normalize_view(
+        text,
+        IndicScript::Bengali,
+        &indic_opts,
+    ))
 }
 
 #[cfg(test)]

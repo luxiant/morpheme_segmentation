@@ -20,6 +20,7 @@ pub use extensions::{
 };
 pub use registry::{
     BlankOptions, SEGMENTER_TOKENIZER_FACTORY, SegmenterLanguageSpec, blank, blank_with_options,
-    language_with_segmenter, register_segmenter_languages, register_segmenter_registries,
+    get_segmenter_language_spec, language_with_segmenter, register_segmenter_languages,
+    register_segmenter_registries,
 };
 pub use tokenizer::SegmenterDocTokenizer;

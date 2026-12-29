@@ -10,9 +10,10 @@ use std::thread;
 use common::DummyNormalizingSegmenter;
 use morpheme_segmentation::{
     BlankOptions, EngineArchetype, LANGUAGE_CATALOG, MorphemeRecord, SEGMENTER_TOKENIZER_FACTORY,
-    SegmentationGranularity, SegmenterDocTokenizer, SegmenterLimits, blank, create_language_spec,
-    create_raw_segmenter, get_token_morphemes, language_with_segmenter, lookup_catalog_entry,
-    register_morpheme_extensions, register_segmenter_languages, register_segmenter_registries,
+    SegmentationGranularity, SegmenterDocTokenizer, SegmenterLimits, blank, blank_with_options,
+    create_language_spec, create_raw_segmenter, get_segmenter_language_spec, get_token_morphemes,
+    language_with_segmenter, lookup_catalog_entry, register_morpheme_extensions,
+    register_segmenter_languages, register_segmenter_registries, resolve_segmenter_lang_alias,
     set_token_morphemes,
 };
 use spacy_core::tokens::DocBin;
@@ -73,7 +74,10 @@ use spacy_rules::{Matcher, TokenPattern};
 // DD:DQ-78 — Validate Japanese SplitMode::{A, B, C}, JoinNumericPass, JoinKatakanaOovPass, and external Sudachi/UniDic CSV dictionary bundles.
 // DD:DQ-79 — Validate Japanese BlankOptions, STOP_WORDS (154), TAG_MAP (54) + TAG_ORTH_MAP + TAG_BIGRAM_MAP, precision ja_like_num, Sentencizer, Matcher, and multithreaded DocBin determinism.
 // DD:DQ-81 — Verify "morpheme_segmentation.SegmenterTokenizer.v1" factory registration and config binding across pipelines.
-// DD:DQ-85 — Validate all 40 ISO catalog entries end-to-end across blank, LanguageRegistry/RegistryHub, Sentencizer, Matcher, Token._.morphemes, DocBin round-trips, multithreaded determinism, and no-dict SpacyError::Config contracts.
+// DD:DQ-85 — Validate all active ISO catalog entries end-to-end across blank, LanguageRegistry/RegistryHub, Sentencizer, Matcher, Token._.morphemes, DocBin round-trips, multithreaded determinism, and no-dict SpacyError::Config contracts.
+// DD:DQ-87 — Verify 60-entry catalog active vs deferred O-5 SpacyError::Unimplemented { deferred_id: "O-5" } contracts.
+// DD:DQ-92 — Verify ISO 639-2/3 three-letter Indic alias routing across lookup_catalog_entry, blank, LanguageRegistry, and SegmenterTokenizer.v1.
+// DD:O-5 — Verify deferred scheduled Indic languages return explicit SpacyError::Unimplemented { deferred_id: "O-5" } without silent fallback.
 
 #[test]
 fn pipeline_integrates_sentencizer_matcher_docbin_and_explain() {
@@ -298,25 +302,97 @@ fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
         assert!(!err2.to_string().contains("DD:"));
     }
 
-    // Verify all 40 ISO codes across 39 language groups (including Korean `ko` and Japanese `ja`
-    // carrying historical `deferred_id = "O-4"`) are active with zero remaining unimplemented entries.
+    // Verify baseline 40 ISO codes across 39 language groups (including Korean `ko` and Japanese `ja`
+    // carrying historical `deferred_id = "O-4"`) are active, while unimplemented entries belong strictly to `O-5`.
+    assert_eq!(LANGUAGE_CATALOG.len(), 60);
     for iso in ["ko", "ja"] {
         let entry = lookup_catalog_entry(iso).unwrap();
         assert!(entry.is_implemented, "expected '{iso}' to be implemented");
         assert_eq!(entry.deferred_id, "O-4");
     }
-    assert!(
-        LANGUAGE_CATALOG.iter().all(|e| e.is_implemented),
-        "all 40 ISO codes across 39 language groups must have is_implemented == true"
-    );
 
-    // Across the full 40-entry catalog:
-    // - Zero `SpacyError::Unimplemented` errors exist anywhere in the crate (`O-1`..`O-4` all closed).
+    let implemented_count = LANGUAGE_CATALOG.iter().filter(|e| e.is_implemented).count();
+    let deferred_o5_count = LANGUAGE_CATALOG
+        .iter()
+        .filter(|e| !e.is_implemented)
+        .count();
+    assert_eq!(implemented_count, 47);
+    assert_eq!(deferred_o5_count, 13);
+
+    let factory_reg = spacy_rules::builtin_factory_registry().unwrap();
+
+    // Across the full 60-entry catalog:
+    // - Closed `O-1`..`O-4` never produce `SpacyError::Unimplemented`.
+    // - Unimplemented `O-5` entries return `SpacyError::Unimplemented { deferred_id: "O-5" }` when enabled, or `E048` when disabled.
     // - Disabled languages return Domain(E048).
-    // - Enabled languages construct a working Language pipeline via blank()
+    // - Enabled implemented languages construct a working Language pipeline via blank()
     //   (or return explicit SpacyError::Config for Archetypes B/C/D when bundled-dicts is disabled).
     for entry in LANGUAGE_CATALOG {
-        assert!(entry.is_implemented);
+        if !entry.is_implemented {
+            assert_eq!(
+                entry.deferred_id, "O-5",
+                "unimplemented entry '{}' must belong to O-5",
+                entry.lang_code
+            );
+            if entry.is_feature_enabled {
+                assert!(lang_reg.contains(entry.lang_code));
+                let blank_err = blank(entry.lang_code).unwrap_err();
+                assert!(matches!(
+                    blank_err,
+                    SpacyError::Unimplemented { deferred_id: "O-5" }
+                ));
+                assert!(!blank_err.to_string().contains("DD:"));
+
+                let reg_err = spacy_language::blank_with_options(
+                    entry.lang_code,
+                    spacy_language::BlankOptions {
+                        lang_registry: Some(&lang_reg),
+                        factory_registry: Some(&factory_reg),
+                        registry_hub: Some(&hub),
+                        ..spacy_language::BlankOptions::default()
+                    },
+                )
+                .unwrap_err();
+                assert!(matches!(
+                    reg_err,
+                    SpacyError::Unimplemented { deferred_id: "O-5" }
+                ));
+                assert!(!reg_err.to_string().contains("DD:"));
+
+                let raw_err = match create_raw_segmenter(entry.lang_code) {
+                    Ok(_) => panic!(
+                        "expected Unimplemented(O-5) from create_raw_segmenter('{}')",
+                        entry.lang_code
+                    ),
+                    Err(e) => e,
+                };
+                assert!(matches!(
+                    raw_err,
+                    SpacyError::Unimplemented { deferred_id: "O-5" }
+                ));
+                assert!(!raw_err.to_string().contains("DD:"));
+
+                let spec_err = match create_language_spec(entry.lang_code) {
+                    Ok(_) => panic!(
+                        "expected Unimplemented(O-5) from create_language_spec('{}')",
+                        entry.lang_code
+                    ),
+                    Err(e) => e,
+                };
+                assert!(matches!(
+                    spec_err,
+                    SpacyError::Unimplemented { deferred_id: "O-5" }
+                ));
+                assert!(!spec_err.to_string().contains("DD:"));
+            } else {
+                assert!(!lang_reg.contains(entry.lang_code));
+                let blank_err = blank(entry.lang_code).unwrap_err();
+                assert_eq!(blank_err.code(), Some("E048"));
+                assert!(!blank_err.to_string().contains("DD:"));
+            }
+            continue;
+        }
+
         if entry.is_feature_enabled {
             assert!(lang_reg.contains(entry.lang_code));
             if matches!(
@@ -351,6 +427,74 @@ fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
             assert_eq!(raw_err.code(), Some("E048"));
         }
     }
+
+    // Verify all 18 three-letter aliases for the 20 new scheduled Indic languages resolve consistently
+    // across `resolve_segmenter_lang_alias`, `lookup_catalog_entry`, `get_segmenter_language_spec`,
+    // `blank`, and `blank_with_options` (with explicit `LanguageRegistry` + `RegistryHub`).
+    let indic_three_letter_aliases = [
+        ("hin", "hi"),
+        ("mar", "mr"),
+        ("guj", "gu"),
+        ("pan", "pa"),
+        ("ori", "or"),
+        ("ory", "or"),
+        ("asm", "as"),
+        ("nep", "ne"),
+        ("npi", "ne"),
+        ("san", "sa"),
+        ("tam", "ta"),
+        ("mal", "ml"),
+        ("tel", "te"),
+        ("kan", "kn"),
+        ("snd", "sd"),
+        ("kas", "ks"),
+        ("kok", "gom"),
+        ("dgo", "doi"),
+    ];
+    for (alias, canon) in indic_three_letter_aliases {
+        assert_eq!(resolve_segmenter_lang_alias(alias), canon);
+        let entry = lookup_catalog_entry(alias).unwrap();
+        assert_eq!(entry.lang_code, canon);
+
+        if entry.is_feature_enabled {
+            let reg_spec = get_segmenter_language_spec(&lang_reg, alias).unwrap();
+            assert_eq!(reg_spec.lang_code(), canon);
+
+            if entry.is_implemented {
+                let nlp = blank(alias).unwrap();
+                assert_eq!(nlp.lang(), canon);
+            } else {
+                let err1 = blank(alias).unwrap_err();
+                assert!(matches!(
+                    err1,
+                    SpacyError::Unimplemented { deferred_id: "O-5" }
+                ));
+                let err2 = blank_with_options(
+                    alias,
+                    BlankOptions {
+                        lang_registry: Some(&lang_reg),
+                        factory_registry: Some(&factory_reg),
+                        registry_hub: Some(&hub),
+                        ..BlankOptions::default()
+                    },
+                )
+                .unwrap_err();
+                assert!(matches!(
+                    err2,
+                    SpacyError::Unimplemented { deferred_id: "O-5" }
+                ));
+            }
+        } else {
+            assert_eq!(
+                get_segmenter_language_spec(&lang_reg, alias)
+                    .err()
+                    .unwrap()
+                    .code(),
+                Some("E048")
+            );
+            assert_eq!(blank(alias).unwrap_err().code(), Some("E048"));
+        }
+    }
 }
 
 #[test]
@@ -359,15 +503,16 @@ fn all_25_archetype_a_languages_eliminate_o1_unimplemented_errors() {
         .iter()
         .filter(|e| e.archetype == EngineArchetype::ArchetypeA)
         .collect();
-    assert_eq!(archetype_a_entries.len(), 25);
+    assert_eq!(archetype_a_entries.len(), 40);
 
-    for entry in archetype_a_entries {
-        assert!(
-            entry.is_implemented,
-            "Archetype A language '{}' must be implemented",
-            entry.lang_code
-        );
+    let active_a: Vec<_> = archetype_a_entries
+        .iter()
+        .copied()
+        .filter(|e| e.is_implemented)
+        .collect();
+    assert_eq!(active_a.len(), 32);
 
+    for entry in active_a {
         // Implemented Archetype A entries reject RawSegmenter instantiation with InvalidInput, never O-1.
         let raw_inst_err = match entry.instantiate_enabled() {
             Ok(_) => panic!(
@@ -408,6 +553,7 @@ fn all_25_archetype_a_languages_eliminate_o1_unimplemented_errors() {
                 "deferred entry '{}' must not reference closed O-1",
                 entry.lang_code
             );
+            assert_eq!(entry.deferred_id, "O-5");
         }
     }
 }
@@ -464,11 +610,11 @@ fn all_3_archetype_c_languages_eliminate_o2_unimplemented_errors() {
         }
     }
 
-    // Confirm zero remaining deferred entries anywhere in LANGUAGE_CATALOG carry closed O-1..O-3.
+    // Confirm zero remaining deferred entries anywhere in LANGUAGE_CATALOG carry closed O-1..O-4.
     for entry in LANGUAGE_CATALOG {
         if !entry.is_implemented {
             assert_eq!(
-                entry.deferred_id, "O-4",
+                entry.deferred_id, "O-5",
                 "unexpected deferred_id '{}' on '{}'",
                 entry.deferred_id, entry.lang_code
             );
@@ -1284,12 +1430,13 @@ fn vietnamese_pipeline_covers_compounds_morphemes_stopwords_like_num_rdr_and_nod
 #[test]
 fn all_10_archetype_b_languages_eliminate_o3_unimplemented_errors() {
     let active_b = ["ar", "fa", "fi", "he", "hu", "id", "ms", "tl", "tr", "ur"];
+    let deferred_o5_b = ["kn", "ml", "sa", "ta", "te"];
 
     let all_b: Vec<_> = LANGUAGE_CATALOG
         .iter()
         .filter(|e| e.archetype == EngineArchetype::ArchetypeB)
         .collect();
-    assert_eq!(all_b.len(), 10);
+    assert_eq!(all_b.len(), 15);
 
     for iso in active_b {
         let entry = lookup_catalog_entry(iso).unwrap();
@@ -1327,15 +1474,30 @@ fn all_10_archetype_b_languages_eliminate_o3_unimplemented_errors() {
         }
     }
 
-    // Zero entries remain unimplemented across the entire 40-entry catalog (`O-1`..`O-4` all closed).
-    let unimplemented: Vec<&str> = LANGUAGE_CATALOG
+    for iso in deferred_o5_b {
+        let entry = lookup_catalog_entry(iso).unwrap();
+        assert!(!entry.is_implemented);
+        assert_eq!(entry.deferred_id, "O-5");
+        if entry.is_feature_enabled {
+            let err = blank(iso).unwrap_err();
+            assert!(matches!(
+                err,
+                SpacyError::Unimplemented { deferred_id: "O-5" }
+            ));
+        } else {
+            assert_eq!(blank(iso).unwrap_err().code(), Some("E048"));
+        }
+    }
+
+    // Zero unimplemented entries anywhere in the 60-entry catalog reference closed `O-1`..`O-4`.
+    let non_o5_unimplemented: Vec<&str> = LANGUAGE_CATALOG
         .iter()
-        .filter(|e| !e.is_implemented)
+        .filter(|e| !e.is_implemented && e.deferred_id != "O-5")
         .map(|e| e.lang_code)
         .collect();
     assert!(
-        unimplemented.is_empty(),
-        "expected zero unimplemented catalog entries across 40 ISO codes, found {unimplemented:?}"
+        non_o5_unimplemented.is_empty(),
+        "expected zero unimplemented catalog entries referencing closed O-1..O-4, found {non_o5_unimplemented:?}"
     );
 }
 
@@ -3069,26 +3231,50 @@ fn korean_pipeline_covers_granularities_tags_morphemes_stopwords_like_num_and_ex
 
 #[test]
 fn all_40_catalog_iso_codes_across_39_language_groups_eliminate_all_unimplemented_errors() {
-    assert_eq!(LANGUAGE_CATALOG.len(), 40);
-    for entry in LANGUAGE_CATALOG {
-        assert!(
-            entry.is_implemented,
-            "catalog ISO '{}' ({}) must be active (`is_implemented == true`)",
-            entry.lang_code, entry.language_name
-        );
-        assert!(matches!(entry.deferred_id, "O-1" | "O-2" | "O-3" | "O-4"));
+    assert_eq!(LANGUAGE_CATALOG.len(), 60);
+    let active_entries: Vec<_> = LANGUAGE_CATALOG
+        .iter()
+        .filter(|e| e.is_implemented)
+        .collect();
+    let deferred_entries: Vec<_> = LANGUAGE_CATALOG
+        .iter()
+        .filter(|e| !e.is_implemented)
+        .collect();
+    assert_eq!(active_entries.len(), 47);
+    assert_eq!(deferred_entries.len(), 13);
+
+    for entry in active_entries {
+        assert!(matches!(
+            entry.deferred_id,
+            "O-1" | "O-2" | "O-3" | "O-4" | "O-5"
+        ));
 
         if entry.is_feature_enabled {
             let res = blank(entry.lang_code);
             assert!(
                 !matches!(res, Err(SpacyError::Unimplemented { .. })),
-                "enabled ISO '{}' returned SpacyError::Unimplemented",
+                "enabled active ISO '{}' returned SpacyError::Unimplemented",
                 entry.lang_code
             );
         } else {
             let err = blank(entry.lang_code).unwrap_err();
             assert_eq!(err.code(), Some("E048"));
             assert!(!matches!(err, SpacyError::Unimplemented { .. }));
+        }
+    }
+
+    for entry in deferred_entries {
+        assert_eq!(entry.deferred_id, "O-5");
+        if entry.is_feature_enabled {
+            let err = blank(entry.lang_code).unwrap_err();
+            assert!(
+                matches!(err, SpacyError::Unimplemented { deferred_id: "O-5" }),
+                "expected Unimplemented(O-5) for '{}', got {err:?}",
+                entry.lang_code
+            );
+        } else {
+            let err = blank(entry.lang_code).unwrap_err();
+            assert_eq!(err.code(), Some("E048"));
         }
     }
 }
@@ -3398,18 +3584,22 @@ fn collect_rs_files_under(dir: &std::path::Path, out: &mut Vec<std::path::PathBu
 }
 
 #[test]
-fn catalog_marks_all_40_iso_codes_implemented_with_zero_runtime_unimplemented_branches() {
+fn catalog_marks_active_40_and_deferred_o5_20_iso_codes_without_closed_o1_to_o4_branches() {
     assert_eq!(
         SEGMENTER_TOKENIZER_FACTORY,
         "morpheme_segmentation.SegmenterTokenizer.v1"
     );
-    assert_eq!(LANGUAGE_CATALOG.len(), 40);
+    assert_eq!(LANGUAGE_CATALOG.len(), 60);
     for entry in LANGUAGE_CATALOG {
-        assert!(
-            entry.is_implemented,
-            "expected catalog entry '{}' ({}) to have is_implemented == true",
-            entry.lang_code, entry.language_name
-        );
+        if matches!(entry.deferred_id, "O-1" | "O-2" | "O-3" | "O-4") {
+            assert!(
+                entry.is_implemented,
+                "baseline catalog entry '{}' ({}) carrying {} must have is_implemented == true",
+                entry.lang_code, entry.language_name, entry.deferred_id
+            );
+        } else {
+            assert_eq!(entry.deferred_id, "O-5");
+        }
     }
 
     let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -3417,7 +3607,7 @@ fn catalog_marks_all_40_iso_codes_implemented_with_zero_runtime_unimplemented_br
     collect_rs_files_under(&src_dir, &mut rs_files);
     assert!(!rs_files.is_empty());
 
-    let needle = concat!("SpacyError::", "Unimplemented");
+    let unimpl_token = concat!("SpacyError::", "Unimplemented");
     for file in rs_files {
         let content = std::fs::read_to_string(&file).unwrap();
         for (idx, line) in content.lines().enumerate() {
@@ -3426,13 +3616,17 @@ fn catalog_marks_all_40_iso_codes_implemented_with_zero_runtime_unimplemented_br
                 continue;
             }
             let code_part = trimmed.split("//").next().unwrap_or("");
-            assert!(
-                !code_part.contains(needle),
-                "unexpected runtime {} branch in {}:{}",
-                needle,
-                file.display(),
-                idx + 1
-            );
+            if code_part.contains(unimpl_token) {
+                for closed_id in ["\"O-1\"", "\"O-2\"", "\"O-3\"", "\"O-4\""] {
+                    assert!(
+                        !code_part.contains(closed_id),
+                        "unexpected closed deferred_id {closed_id} in {} branch at {}:{}",
+                        unimpl_token,
+                        file.display(),
+                        idx + 1
+                    );
+                }
+            }
         }
     }
 }
@@ -3473,14 +3667,15 @@ fn all_15_dictionary_backed_languages_return_config_error_when_bundled_dicts_dis
 
 #[cfg(all(feature = "all-languages", feature = "bundled-dicts"))]
 #[test]
-fn all_40_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes_docbin_and_multithread_matrix()
+fn all_47_active_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes_docbin_and_multithread_matrix()
  {
     use spacy_core::tokens::{DEFAULT_DOCBIN_ATTRS, token::Token};
     use spacy_infra::config::ConfigValue;
     use spacy_rules::builtin_factory_registry;
 
-    const SAMPLES: [(&str, &str); 40] = [
+    const SAMPLES: [(&str, &str); 47] = [
         ("ar", "قرأ الطالب الكتاب! ذهب المعلم إلى المدرسة."),
+        ("as", "ড° শইকীয়া গুৱাহাটীলৈ গৈছিল। আমি অসমীয়া কিতাপ পঢ়োঁ॥"),
         ("bg", "Това е първото изречение! Второто изречение работи."),
         ("bn", "বাংলা ভাষা সুন্দর! আমরা বই পড়ি."),
         ("ca", "L'avió vola alt! Avui fa bon dia."),
@@ -3493,7 +3688,9 @@ fn all_40_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes_docbin
         ("fa", "کتاب‌های پدرم اینجاست! فردا به مدرسه می‌روم."),
         ("fi", "Onko talokin jo valmis? Aurinko paistaa tänään."),
         ("fr", "L'avion part aujourd'hui! Il fait beau."),
+        ("gu", "ડૉ. પટેલ અમદાવાદ ગયા છે. ગુજરાત સુંદર રાજ્ય છે।"),
         ("he", "הילדים קראו בבית את הספר! השמש זורחת היום."),
+        ("hi", "डॉ. शर्मा उ॰प्र॰ गए। आज मौसम बहुत सुंदर है॥"),
         ("hr", "Ovo je prva rečenica! Danas je lijep dan."),
         ("hu", "Tudod-e, hogy a víz forr? A könyv az asztalon van."),
         ("id", "Mereka membacakannya di rumah! Hari ini cerah."),
@@ -3509,12 +3706,16 @@ fn all_40_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes_docbin
         ("la", "Senatus populusque Romanus! Alea iacta est."),
         ("lt", "Tai yra pirmas sakinys! Šiandien šviečia saulė."),
         ("mk", "Ова е првата реченица! Денес е убав ден."),
+        ("mr", "प्रा. देशमुख पुण्याला गेले। महाराष्ट्र सुंदर राज्य आहे."),
         (
             "ms",
             "Mereka membacakannya di sekolah! Cuaca hari ini baik.",
         ),
         ("nb", "Dette er den første setningen! Solen skinner i dag."),
+        ("ne", "डा. श्रेष्ठ काठमाडौँ गए। आज मौसम सफा छ॥"),
         ("nl", "Dit is de eerste zin! Vandaag schijnt de zon."),
+        ("or", "ଡଃ. ମହାନ୍ତି ଭୁବନେଶ୍ୱର ଗଲେ। ଆଜି ପାଗ ଭଲ ଅଛି॥"),
+        ("pa", "ਡਾ. ਸਿੰਘ ਅੰਮ੍ਰਿਤਸਰ 'ਚ ਰਹਿੰਦੇ ਹਨ। ਅੱਜ ਮੌਸਮ ਵਧੀਆ ਹੈ॥"),
         ("pl", "To jest pierwsze zdanie! Dzisiaj świeci słońce."),
         ("pt", "O avião parte hoje! Amanhã fará bom tempo."),
         (
@@ -3537,11 +3738,23 @@ fn all_40_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes_docbin
         ("zh", "今天做B超检查100%完成！明天继续努力。"),
     ];
 
-    assert_eq!(SAMPLES.len(), LANGUAGE_CATALOG.len());
-    for ((iso, _), entry) in SAMPLES.iter().zip(LANGUAGE_CATALOG.iter()) {
+    let active_catalog_entries: Vec<_> = LANGUAGE_CATALOG
+        .iter()
+        .filter(|e| e.is_implemented)
+        .collect();
+    assert_eq!(SAMPLES.len(), active_catalog_entries.len());
+    for ((iso, _), entry) in SAMPLES.iter().zip(active_catalog_entries.iter()) {
         assert_eq!(*iso, entry.lang_code);
         assert!(entry.is_feature_enabled);
         assert!(entry.is_implemented);
+    }
+    for entry in LANGUAGE_CATALOG.iter().filter(|e| !e.is_implemented) {
+        assert!(entry.is_feature_enabled);
+        assert_eq!(entry.deferred_id, "O-5");
+        assert!(matches!(
+            blank(entry.lang_code),
+            Err(SpacyError::Unimplemented { deferred_id: "O-5" })
+        ));
     }
 
     let mut lang_reg = LanguageRegistry::new();
@@ -3697,4 +3910,172 @@ fn all_40_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes_docbin
     for handle in handles {
         handle.join().unwrap();
     }
+}
+
+// DD:DQ-89 — Verify HindiMorphOptions nominal, verbal, and derivational lemmatization, UD Morphology, Token._.morphemes, external user lexicons, and limit/config error contracts.
+// DD:DQ-92 — Verify 3-letter Indic aliases (hin, mar, guj, pan, ori, ory, asm, nep, npi, san, tam, mal, tel, kan, snd, kas, kok, dgo) across blank and blank_with_options.
+// DD:DQ-93 — Verify Sentencizer danda (।/॥) sentence splitting and trailing matra punctuation across the 7 Indo-Aryan rule packs.
+#[cfg(feature = "lang-hi")]
+#[test]
+fn hindi_pipeline_covers_morph_options_lemmas_morphology_external_lexicon_and_limits() {
+    use morpheme_segmentation::{HindiMorphAnalyzer, HindiMorphOptions};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    // 1. Baseline blank("hi") and 3-letter alias blank("hin") preserve surface tokens and Sentencizer danda boundaries.
+    let mut base_hi = blank("hin").unwrap();
+    assert_eq!(base_hi.lang(), "hi");
+    base_hi
+        .add_pipe("sentencizer", AddPipeOptions::default())
+        .unwrap();
+    let danda_text = "डॉ. शर्मा उ॰प्र॰ गए। वे कल लौटेंगे॥ आज छुट्टी है.";
+    let base_doc = base_hi.call(danda_text).unwrap();
+    assert_eq!(base_doc.text(), danda_text);
+    assert_eq!(base_doc.sents().unwrap().len(), 3);
+    assert_eq!(base_doc.get(0).unwrap().norm_().unwrap().as_ref(), "डॉक्टर");
+    assert_eq!(
+        base_doc.get(2).unwrap().norm_().unwrap().as_ref(),
+        "उत्तर प्रदेश"
+    );
+
+    // 2. Language mismatch on BlankOptions::hindi_morph_options returns SpacyError::Config.
+    let mismatch_err = match blank_with_options(
+        "zz_non_hi",
+        BlankOptions::new().with_hindi_morph_options(HindiMorphOptions::new()),
+    ) {
+        Ok(_) => panic!("expected SpacyError::Config when hindi_morph_options targets non-Hindi"),
+        Err(e) => e,
+    };
+    assert!(matches!(mismatch_err, SpacyError::Config(_)));
+    assert!(!mismatch_err.to_string().contains("DD:"));
+
+    // 3. HindiMorphOptions writes top-1 lemma + UD Morphology onto Doc tokens AND ranked candidates onto Token._.morphemes without splitting surface spans.
+    let hi_morph_nlp = blank_with_options(
+        "hin",
+        BlankOptions::new().with_hindi_morph_options(HindiMorphOptions::new()),
+    )
+    .unwrap();
+    let morph_text = "लड़के ने कहानियाँ और किताबें पढ़कर सुंदरता देखी। वह दूधवाला करता गया।";
+    let morph_doc = hi_morph_nlp.call(morph_text).unwrap();
+    assert_eq!(morph_doc.text(), morph_text);
+
+    // "लड़के" followed by oblique postposition "ने" -> lemma "लड़का", Case=Acc, Gender=Masc, Number=Sing
+    let t_ladke = morph_doc.get(0).unwrap();
+    assert_eq!(t_ladke.text(), "लड़के");
+    assert_eq!(t_ladke.lemma_().unwrap().as_ref(), "लड़का");
+    let ladke_morph = t_ladke.morph().unwrap().to_string();
+    assert!(
+        ladke_morph.contains("Case=Acc") && ladke_morph.contains("Gender=Masc"),
+        "unexpected morph for लड़के before ने: {ladke_morph}"
+    );
+    let ladke_records = get_token_morphemes(t_ladke).unwrap();
+    assert!(ladke_records.len() >= 2);
+    assert_eq!(ladke_records[0].lemma.as_deref(), Some("लड़का"));
+    assert_eq!(&morph_doc.text()[ladke_records[0].byte_span.clone()], "लड़के");
+
+    // Verify expected lemmas across key inflected and derived tokens in the sentence.
+    let token_lemmas: Vec<(&str, String)> = morph_doc
+        .iter()
+        .map(|t| (t.text(), t.lemma_().unwrap().to_string()))
+        .collect();
+    for (surf, expected_lemma) in [
+        ("लड़के", "लड़का"),
+        ("कहानियाँ", "कहानी"),
+        ("किताबें", "किताब"),
+        ("सुंदरता", "सुंदर"),
+        ("दूधवाला", "दूध"),
+        ("करता", "कर"),
+        ("गया", "जा"),
+    ] {
+        let found = token_lemmas
+            .iter()
+            .find(|(s, _)| *s == surf)
+            .unwrap_or_else(|| panic!("missing token {surf}"));
+        assert_eq!(found.1, expected_lemma, "unexpected lemma for {surf}");
+    }
+
+    // 4. Backward compatibility with BlankOptions::paradigm_analyzer (DQ-28).
+    let compat_nlp = blank_with_options(
+        "hi",
+        BlankOptions::new().with_paradigm_analyzer(Arc::new(HindiMorphAnalyzer::new())),
+    )
+    .unwrap();
+    let compat_doc = compat_nlp.call("बचपन में पढ़ने गया।").unwrap();
+    assert_eq!(compat_doc.text(), "बचपन में पढ़ने गया।");
+    let bachpan_recs = get_token_morphemes(compat_doc.get(0).unwrap()).unwrap();
+    assert_eq!(bachpan_recs[0].lemma.as_deref(), Some("बच्चा"));
+
+    // 5. External temporary user stem lexicon file via BoundedResourceLoader + limit and missing-file errors.
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = std::env::temp_dir().join(format!(
+        "morpheme_seg_hi_stems_{}_{}.txt",
+        std::process::id(),
+        stamp
+    ));
+    fs::write(
+        &tmp_path,
+        "# Custom Hindi stems\nसमोसा\tNOUN_M_AA\nशोधपत्रिका\tNOUN_F\n",
+    )
+    .unwrap();
+
+    let ext_nlp = blank_with_options(
+        "hi",
+        BlankOptions::new().with_hindi_morph_options(
+            HindiMorphOptions::new().with_user_stem_lexicon_path(&tmp_path),
+        ),
+    )
+    .unwrap();
+    let ext_doc = ext_nlp.call("समोसे और शोधपत्रिकाएँ").unwrap();
+    assert_eq!(ext_doc.get(0).unwrap().lemma_().unwrap().as_ref(), "समोसा");
+    assert_eq!(
+        ext_doc.get(2).unwrap().lemma_().unwrap().as_ref(),
+        "शोधपत्रिका"
+    );
+
+    // Entry cap violation returns SpacyError::InvalidInput.
+    let entry_cap_err = match blank_with_options(
+        "hi",
+        BlankOptions::new().with_hindi_morph_options(
+            HindiMorphOptions::new()
+                .with_user_stem_lexicon_path(&tmp_path)
+                .with_limits(SegmenterLimits::new().with_max_lexicon_entries(1)),
+        ),
+    ) {
+        Ok(_) => {
+            panic!("expected InvalidInput when external stem count exceeds max_lexicon_entries")
+        }
+        Err(e) => e,
+    };
+    assert!(matches!(entry_cap_err, SpacyError::InvalidInput(_)));
+
+    // Byte cap violation returns SpacyError::InvalidInput.
+    let byte_cap_err = match blank_with_options(
+        "hi",
+        BlankOptions::new().with_hindi_morph_options(
+            HindiMorphOptions::new()
+                .with_user_stem_lexicon_path(&tmp_path)
+                .with_limits(SegmenterLimits::new().with_max_resource_bytes(8)),
+        ),
+    ) {
+        Ok(_) => panic!("expected InvalidInput when external stem file exceeds max_resource_bytes"),
+        Err(e) => e,
+    };
+    assert!(matches!(byte_cap_err, SpacyError::InvalidInput(_)));
+
+    let _ = fs::remove_file(&tmp_path);
+
+    // Missing file returns SpacyError::Io.
+    let missing_err = match blank_with_options(
+        "hi",
+        BlankOptions::new().with_hindi_morph_options(
+            HindiMorphOptions::new().with_user_stem_lexicon_path(&tmp_path),
+        ),
+    ) {
+        Ok(_) => panic!("expected SpacyError::Io for deleted user stem file"),
+        Err(e) => e,
+    };
+    assert!(matches!(missing_err, SpacyError::Io(_)));
 }
