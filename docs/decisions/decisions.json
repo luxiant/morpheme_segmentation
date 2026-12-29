@@ -897,6 +897,14 @@
       "basis": "인도 22개 지정어 확장 기능을 외부 사용자가 즉시 실행 가능한 자립 예제와 정식 1.1.0 릴리스 문서로 명확히 확인하고 모든 오픈소스 귀속 의무를 누락 없이 충족하기 위함이다.",
       "source": "6-4 (2026-12-30)",
       "status": "active"
+    },
+    {
+      "id": "DQ-113",
+      "title": "6-4 STOP-0·STOP-2 실측 기반 v1.1.0 버전 경계·4종 필수 예제·25종 벤치마크 및 패키징 아카이브 최종 세칙",
+      "statement": "DQ-12, DQ-82, DQ-85, DQ-109, DQ-110, DQ-111, DQ-112의 세부 구현 경계를 다음과 같이 확정한다. 첫째, 워크스페이스 버전 문자열 감사에 따라 루트 Cargo.toml(version = \"1.0.0\" -> \"1.1.0\" 및 Cargo.lock 내 morpheme_segmentation 패키지 행 동기화), crates/xtask/src/main.rs(루트 매니페스트 [package] version 동적 파서 교체 및 단위 테스트 추가), README.md(설치 예시 \"1.0\" -> \"1.1\"), src/lib.rs 루트 Rustdoc, docs/architecture.md만 1.1.0/1.1로 갱신하고 spacy-resf-* 의존성 버전(\"1\" / 1.0.0)·CHANGELOG.md 과거 1.0.0 절·EXPECTED_SCHEMA_VERSION = \"1.0\"·camel_morph_msa_v1.0.db·CC0-1.0은 보존하며, 디스크상의 *_lex.rs 20종(19종 .zlib 대응 + hi_lex.rs 1종)·low_resource_morph.rs·신규 인도어 20종 모듈 전체에서 의도된 공개 API 외 비의도 내부 pub 노출이 0건임을 확인한다. 둘째, 인도 헌법 제8부칙 22개 지정어 및 18개 3자 별칭 전수 오프라인 7대 무결성 프로브 스위트 tests/indic_probes.rs(7건)가 기본 빌드, --no-default-features(69건), 신규 인도 지정어 20종 전수 단독 피처 스윕(lang-hi 87건 및 타 19종 각 85건)에서 경고·실패 0건으로 통과하여 워크스페이스 테스트 총수를 312건(lib 151 + indic_probes 7 + invariants_unicode 30 + parity_harness 62 + pipeline_determinism 35 + xtask 7 + doctests 20; 무사전 전용 계약 테스트 1건 포함 정의 테스트 유니버스 313건)으로 확정한다. 셋째, 4번째 오프라인 자립 예제 examples/indic_languages.rs를 신설하고 crates/xtask/src/main.rs의 EXPECTED_EXAMPLE_FILES로 4종 필수 예제 파일명(basic_segmentation.rs, indic_languages.rs, morpheme_granularity.rs, pipeline_integration.rs)을 공개 위생 감사와 패키징 화이트리스트에서 명시 강제하며, benches/throughput.rs를 en-rule-pack·te-sandhi·kn-sandhi-guesser가 추가된 총 25개 프로파일로 확장·측정하고 CHANGELOG.md(## [1.1.0] - 2026-12-30 정식 절) 및 NOTICE(zenteiq-research/brahmai-tokenizer-eval Apache-2.0 방법론 참조 고지 추가)를 마감한다. 넷째, cargo xtask release-check 5단계에서 19종 resources/*.zlib(합산 비압축 20,278,696B · 압축 5,126,210B), 20개 사전 기반 언어 무사전 SpacyError::Config 계약, ISOLATED_LANG_PROFILES 15종, 공개 문서 3종·예제 4종·105개 src/*.rs 위생 위반 0건, 패키징 포함 파일 136개(내부·테스트 파일 혼입 0개), 그리고 동적 버전 아카이브 target/package/morpheme_segmentation-1.1.0.crate(6,086,695B < 7,864,320B [7.5 MiB] < 10,485,760B [10 MiB]) 검증 통과를 고정한다.",
+      "basis": "6-4 STOP-0·STOP-1·STOP-2에서 실측한 v1.1.0 버전 참조 경계와 20종 *_lex.rs 비공개 가시성, 인도 22개 지정어 7대 무결성 프로브 및 20종 단독 스윕 결과, 25개 프로파일 벤치마크, 그리고 136개 파일 패키징 아카이브 지표가 원장 및 배포 게이트와 1:1로 일치하도록 고정하기 위함이다.",
+      "source": "6-4 (2026-12-30)",
+      "status": "active"
     }
   ]
 }
