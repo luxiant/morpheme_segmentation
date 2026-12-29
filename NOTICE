@@ -26,7 +26,9 @@ Core Runtime Dependencies and Upstream Baseline
   Scope: Language-specific punctuation, tokenizer exception, stop-word,
   LIKE_NUM, IS_CURRENCY, and writing-system tables adapted from `spacy/lang/*`
   (including Bengali `spacy/lang/bn`, Hindi `spacy/lang/hi`, Marathi
-  `spacy/lang/mr`, Gujarati `spacy/lang/gu`, Nepali `spacy/lang/ne`,
+  `spacy/lang/mr`, Gujarati `spacy/lang/gu`, Nepali `spacy/lang/ne`, Sanskrit
+  `spacy/lang/sa`, Tamil `spacy/lang/ta`, Malayalam `spacy/lang/ml`, Telugu
+  `spacy/lang/te`, Kannada `spacy/lang/kn`,
   Indonesian `spacy/lang/id`, Malay `spacy/lang/ms`, Tagalog `spacy/lang/tl`,
   Persian `spacy/lang/fa`, Urdu `spacy/lang/ur`, Hebrew `spacy/lang/he`, Arabic
   `spacy/lang/ar`, Turkish `spacy/lang/tr`, Finnish `spacy/lang/fi`, Hungarian
@@ -261,6 +263,100 @@ Bundled Dictionary Resources (`resources/`, `bundled-dicts` Cargo feature)
   format (`SPJA0001`; 1,156,514 bytes uncompressed), compressed with zlib level
   9 (408,650 bytes).
 
+- `resources/sa_words.zlib` (Sanskrit Devanagari verbal roots, nominal stems,
+  indeclinables, and reverse-sandhi transitions)
+  Sources and Composite Licenses:
+  1. `vidyut-prakriya/data/` (`dhatupatha.tsv`, `extra-dhatu-specs.tsv`,
+     `shabdapatha.tsv`, `subanta-sutras.tsv`) and `vidyut-sandhi` /
+     `create_sandhi_rules.rs` sandhi transitions from Ambuda Vidyut
+     (https://github.com/ambuda-org/vidyut, Copyright (c) Ambuda contributors)
+     — MIT License.
+  2. Sanskrit (`lang_code == "sa"`) Devanagari headword entries from Wiktionary
+     (https://www.wiktionary.org/) extracted by wiktextract / kaikki.org
+     (https://kaikki.org/dictionary/Sanskrit/, Copyright Wiktionary
+     contributors and kaikki.org / Tatu Ylonen) — Creative Commons
+     Attribution-ShareAlike 4.0 International (CC BY-SA 4.0,
+     https://creativecommons.org/licenses/by-sa/4.0/).
+  Preparation and modifications: Stripped leading UTF-8 BOM (`\u{FEFF}`) from
+  `extra-dhatu-specs.tsv`, transliterated SLP1 stems and 1,466 `vidyut-sandhi`
+  rules (`159` vowel `ac`, `1,129` `visarga`, and `178` consonant `hal`)
+  offline directly to Devanagari UTF-8 with explicit `FusedAtomic` vs.
+  `Splittable` boundary markers, excluded Vedic accent rows (`U+0951`–`U+0954`)
+  and `form_of`/`alt_of`-only inflections from Wiktionary, serialized 14,532
+  Devanagari stem pairs and 1,466 sandhi transitions (`#SA_LEX_V1`; 622,035
+  bytes uncompressed), and compressed with zlib level 9 (103,560 bytes).
+
+- `resources/ta_words.zlib` (Tamil root, lemma, and abbreviation lexicon)
+  Sources and Composite Licenses:
+  1. `crates/{tamil-punarchi,tamil-morph,tamil-tokenize,tamil-numerals}/lexicon/*.toml`
+     from `tamil-toolkit` (https://github.com/abishtakan/tamil-toolkit,
+     Copyright `tamil-toolkit` contributors) and authored adjective, adverb,
+     and particle tables (`1,419` entries) from `thamizhi-morph`
+     (https://github.com/sarves/thamizhi-morph, Copyright Kengatharaiyer
+     Sarveswaran) — Apache License, Version 2.0 (Apache-2.0).
+  2. Tamil (`lang_code == "ta"`) non-derived headword entries from Wiktionary
+     (https://www.wiktionary.org/) extracted by wiktextract / kaikki.org
+     (https://kaikki.org/dictionary/Tamil/, Copyright Wiktionary contributors
+     and kaikki.org / Tatu Ylonen) — Creative Commons Attribution-ShareAlike
+     4.0 International (CC BY-SA 4.0,
+     https://creativecommons.org/licenses/by-sa/4.0/).
+  Preparation and modifications: Excluded `crates/tamil-hyphen` from
+  `tamil-toolkit` and excluded all GPL-2.0 `open-tamil`, AU-KBC, `crea.in`, and
+  merged noun/verb archives (`Nouns-Open-Tamil*`, `Nouns-AUKBC`,
+  `Unique-word-list/*`, `ThamizhiMorph-Nouns.zip`, `ThamizhiMorph-Verbs.zip`)
+  from `thamizhi-morph`; merged and deduplicated 10,710 Tamil stem pairs and 6
+  abbreviations (`#TA_LEX_V1`; 542,939 bytes uncompressed), sorted in ascending
+  UTF-8 byte order, and compressed with zlib level 9 (79,190 bytes).
+
+- `resources/ml_words.zlib` (Malayalam front-coded stem and part-of-speech
+  lexicon)
+  Sources and Composite Licenses:
+  1. All 22 `lexicon/*.lex` vocabulary files from `smc/mlmorph`
+     (https://gitlab.com/smc/mlmorph, Copyright (c) 2018-2024 Santhosh
+     Thottingal and Swathanthra Malayalam Computing) — MIT License.
+  2. Malayalam (`lang_code == "ml"`) non-derived headword entries from
+     Wiktionary (https://www.wiktionary.org/) extracted by wiktextract /
+     kaikki.org (https://kaikki.org/dictionary/Malayalam/, Copyright Wiktionary
+     contributors and kaikki.org / Tatu Ylonen) — Creative Commons
+     Attribution-ShareAlike 4.0 International (CC BY-SA 4.0,
+     https://creativecommons.org/licenses/by-sa/4.0/).
+  Preparation and modifications: Excluded `mlmorph/rust` (GPL-2.0 `sfst`
+  wrapper) and `mlmorph/tests/coverage/` (newspaper and Wikipedia word dumps),
+  canonicalized archaic three-codepoint `ZWJ` chillus to atomic Unicode chillus
+  (`U+0D7A`–`U+0D7F`), merged 100% of all 22 `mlmorph` `.lex` tables with
+  non-derived Wiktionary Malayalam stems without truncation (78,200 unique
+  stems), serialized with sorted prefix front-coding (`#ML_FC_V1`; 1,191,914
+  bytes uncompressed), and compressed with zlib level 9 (265,835 bytes).
+
+- `resources/te_words.zlib` (Telugu base stem, irregular oblique stem, and
+  inflected-form lexicon)
+  Source: Telugu (`lang_code == "te"`) headword and inflection entries from
+  Wiktionary (https://www.wiktionary.org/) extracted by wiktextract /
+  kaikki.org (https://kaikki.org/dictionary/Telugu/)
+  Copyright: Wiktionary contributors and kaikki.org / Tatu Ylonen
+  License: Creative Commons Attribution-ShareAlike 4.0 International
+  (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/)
+  Preparation and modifications: Filtered single-word Telugu entries excluding
+  affix, phrase, proverb, and space-contaminated inflection rows, partitioned
+  into 14,357 non-`form_of` base stems (`@STEMS`) and 9,433 direct
+  inflection-to-lemma mappings (`@FORMS`) (23,790 total entries; `#TE_LEX_V1`;
+  1,206,521 bytes uncompressed), sorted in ascending UTF-8 byte order, and
+  compressed with zlib level 9 (171,253 bytes).
+
+- `resources/kn_words.zlib` (Kannada base stem and inflected-form lexicon)
+  Source: Kannada (`lang_code == "kn"`) headword and inflection entries from
+  Wiktionary (https://www.wiktionary.org/) extracted by wiktextract /
+  kaikki.org (https://kaikki.org/dictionary/Kannada/)
+  Copyright: Wiktionary contributors and kaikki.org / Tatu Ylonen
+  License: Creative Commons Attribution-ShareAlike 4.0 International
+  (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/)
+  Preparation and modifications: Filtered single-word Kannada entries excluding
+  affix, phrase, proverb, and space-contaminated inflection rows, partitioned
+  into 2,303 base stems (`@STEMS`, including clean-room Kannada pronoun stems)
+  and 19,997 direct inflection-to-lemma mappings (`@FORMS`) (22,300 total
+  entries; `#KN_LEX_V1`; 1,150,784 bytes uncompressed), sorted in ascending
+  UTF-8 byte order, and compressed with zlib level 9 (123,822 bytes).
+
 ================================================================================
 Permissive Reference Implementations and Eligible Upstream Sources
 ================================================================================
@@ -463,6 +559,41 @@ permissively licensed projects:
   Statistical Morphological Analyzer and its Effect on Hindi Dependency
   Parsing" (arXiv:1207.5409), implemented clean-room without statistical models
   or copyleft FST grammars in `src/langs/a/hi.rs` and `src/langs/a/hi_lex.rs`.
+
+- Ambuda Vidyut (https://github.com/ambuda-org/vidyut)
+  Copyright (c) Ambuda contributors
+  License: MIT License
+  Scope: Paninian verbal root (`dhatupatha`), nominal stem (`shabdapatha`), and
+  vowel/consonant/visarga reverse-sandhi transition tables (`vidyut-sandhi`)
+  transliterated offline to Devanagari UTF-8 and adapted with pure-integer
+  costs in `src/langs/b/sa.rs` and `src/langs/b/sa_lex.rs`.
+
+- tamil-toolkit (https://github.com/abishtakan/tamil-toolkit)
+  Copyright `tamil-toolkit` contributors
+  License: Apache License, Version 2.0 (Apache-2.0)
+  Scope: Tamil Nannool punarchi sandhi rules (`tamil-punarchi`), nominal and
+  verbal suffix tables (`tamil-morph`), abbreviations (`tamil-tokenize`), and
+  traditional numeral rules (`tamil-numerals`) adapted in `src/langs/b/ta.rs`
+  and `src/langs/b/ta_lex.rs` (`crates/tamil-hyphen` is excluded).
+
+- ThamizhiMorph (https://github.com/sarves/thamizhi-morph)
+  Copyright Kengatharaiyer Sarveswaran
+  License: Apache License, Version 2.0 (Apache-2.0)
+  Scope: Authored Tamil morphophonemic and stem-guesser patterns (`*.foma`,
+  `*-guesser.lexc`) and authored adjective, adverb, and particle entries
+  informed clean-room in `src/langs/b/ta_lex.rs` (all third-party GPL-2.0
+  `open-tamil`, AU-KBC, and corpus-derived noun/verb files are excluded).
+
+- mlmorph — Malayalam Morphological Analyzer (https://gitlab.com/smc/mlmorph)
+  Copyright (c) 2018-2024 Santhosh Thottingal and Swathanthra Malayalam Computing
+  License: MIT License
+  Scope: Malayalam 10-case nominal inflection (`ninfl/`), pluralization, 14
+  verbal moods and aspects (`vinfl/`), derivations (`deriv/`), 12
+  morphophonemic chillu/gemination/verb-negation rules (`phon/`), compound
+  numeral grammar (`num.fst`), tagset (`tags.json`), and test cases
+  (`tests/tests.json`) adapted in pure safe Rust in `src/langs/b/ml.rs` and
+  `src/langs/b/ml_lex.rs` without `sfst` (`mlmorph/rust/` and
+  `mlmorph/tests/coverage/` are excluded).
 
 - pragmatic_segmenter (https://github.com/diasks2/pragmatic_segmenter)
   Copyright (c) 2016 Kevin Dias

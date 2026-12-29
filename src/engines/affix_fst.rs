@@ -1,14 +1,16 @@
 //! Archetype B line-level scanner, 3-tier granularity byte projector, bounded affix-stripping
 //! state machine, monotonic RTL normalization builders, Semitic clitic compatibility contracts,
-//! and morphotactic suffix-slot / external `.hfstol` FST integration.
+//! morphotactic suffix-slot / external `.hfstol` FST integration, and Indic reverse-sandhi
+//! agglutinative decomposition (`SandhiAgglutinativeEngine`).
 //!
-//! Provides shared `Send + Sync` Layer 3 infrastructure for the 9 Archetype B agglutinative,
-//! clitic, and FST language families (`id`/`ms`, `tl`, `fa`, `ur`, `he`, `ar`, `tr`, `fi`, `hu`)
-//! without backtracking regular expressions or `spacy_language::Language` dependencies.
+//! Provides shared `Send + Sync` Layer 3 infrastructure for Archetype B agglutinative, clitic,
+//! reverse-sandhi, and FST language families without backtracking regular expressions or
+//! `spacy_language::Language` dependencies.
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
 use std::io::Read;
 use std::ops::Range;
 use std::path::Path;
@@ -42,7 +44,13 @@ use crate::span::{RawMorphemeSpan, RawSubMorpheme, validate_monotonic_spans};
 // DD:DQ-57 — Preserve word-internal Hebrew Gershayim and internal/trailing Unicode Geresh without breaking quote tokens.
 // DD:DQ-58 — Support UD_Arabic-PADT definite-article attachment toggles and fused Lam-Alef norm composition.
 // DD:DQ-62 — Implement Sub-Engine B3 MorphotacticFstEngine uniting root-trie morphotactics and external .hfstol adapters.
+// DD:DQ-90 — Implement clean-room reverse-sandhi engine with bounded depth 6, branch cap 64, and atomic vowel-fusion projection.
+// DD:DQ-95 — Expand Archetype B Layer 3 core for Sanskrit and Dravidian agglutinative language packs.
+// DD:DQ-96 — Preserve abugida combining marks in WordPunctScanner and project FusedAtomic vowel sandhi atomically.
+// DD:DQ-100 — Provide deterministic phonological ending OOV stem guesser hook for agglutinative paradigms.
+// DD:DQ-101 — Enforce bounded external user stem and .hfstol loaders under SegmenterLimits.
 // DD:O-3 — Establish AffixRuleMachine, CliticCompatibilityEngine, and MorphotacticFstEngine contracts for Archetype B.
+// DD:O-5 — Provide shared Layer 3 reverse-sandhi and agglutinative engine infrastructure for scheduled Indic packs.
 
 /// Default maximum sequential affix-stripping depth per word in [`AffixRuleMachine`] (`6`).
 pub const DEFAULT_MAX_AFFIX_STRIP_DEPTH: usize = 6;
@@ -54,6 +62,14 @@ pub const DEFAULT_MAX_AFFIX_BRANCH_CANDIDATES: usize = 64;
 /// [`CliticCompatibilityEngine`] (`64`).
 pub const DEFAULT_MAX_CLITIC_CANDIDATES: usize = 64;
 
+/// Default maximum reverse-sandhi and suffix decomposition depth per word in
+/// [`SandhiAgglutinativeEngine`] (`6`).
+pub const DEFAULT_MAX_SANDHI_DECOMP_DEPTH: usize = 6;
+
+/// Default maximum candidate branches explored per search stage in
+/// [`SandhiAgglutinativeEngine`] (`64`).
+pub const DEFAULT_MAX_SANDHI_BRANCH_CANDIDATES: usize = 64;
+
 const _: fn() = || {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<WordPunctScanner>();
@@ -61,6 +77,8 @@ const _: fn() = || {
     assert_send_sync::<RtlCharNormalizer>();
     assert_send_sync::<CliticCompatibilityEngine>();
     assert_send_sync::<MorphotacticFstEngine>();
+    assert_send_sync::<PhonologicalSuffixGuesser>();
+    assert_send_sync::<SandhiAgglutinativeEngine>();
 };
 
 // ---------------------------------------------------------------------------
@@ -646,6 +664,10 @@ pub struct WordPunctScannerConfig {
     /// Preserve single Hebrew acronym Gershayim (`"` or `\u{05F4}` `״`) between Hebrew letters and
     /// single Unicode Geresh (`\u{05F3}` `׳`) internally or at the end of a Hebrew token.
     pub preserve_hebrew_gershayim_geresh: bool,
+    /// Preserve Indic abugida word-internal abbreviation signs (`॰` `U+0970` in `"डॉ॰"`, `"उ॰प्र॰"`),
+    /// avagrahas (`ऽ` `U+093D`), viramas/pulli, atomic chillus (`ൺ..ൿ`), and ZWNJ/ZWJ while
+    /// detaching single and double dandas (`।` `U+0964`, `॥` `U+0965`) as punctuation.
+    pub preserve_indic_abugida_tokens: bool,
 }
 
 impl Default for WordPunctScannerConfig {
@@ -666,7 +688,15 @@ impl WordPunctScannerConfig {
             group_repeated_end_punct: false,
             group_double_quotes: true,
             preserve_hebrew_gershayim_geresh: false,
+            preserve_indic_abugida_tokens: false,
         }
+    }
+
+    /// Creates an Indic abugida [`WordPunctScannerConfig`] preset enabling
+    /// [`Self::preserve_indic_abugida_tokens`].
+    #[must_use]
+    pub const fn indic_abugida() -> Self {
+        Self::new().with_preserve_indic_abugida_tokens(true)
     }
 
     /// Configures internal hyphen preservation.
@@ -715,6 +745,13 @@ impl WordPunctScannerConfig {
     #[must_use]
     pub const fn with_preserve_hebrew_gershayim_geresh(mut self, flag: bool) -> Self {
         self.preserve_hebrew_gershayim_geresh = flag;
+        self
+    }
+
+    /// Configures Indic abugida abbreviation-sign (`॰` `U+0970`) and token-integrity preservation.
+    #[must_use]
+    pub const fn with_preserve_indic_abugida_tokens(mut self, flag: bool) -> Self {
+        self.preserve_indic_abugida_tokens = flag;
         self
     }
 }
@@ -1148,6 +1185,12 @@ impl WordPunctScanner {
                 }
             }
 
+            if self.config.preserve_indic_abugida_tokens && cursor > start && ch == '\u{0970}' {
+                prev_base_is_hebrew = false;
+                cursor += ch_len;
+                continue;
+            }
+
             break;
         }
 
@@ -1360,7 +1403,7 @@ fn trim_url_trailing_punct(mut url: &str) -> usize {
                 true
             }
             '.' | ',' | ';' | ':' | '!' | '?' | '\u{061F}' | '\u{060C}' | '\u{061B}'
-            | '\u{06D4}' | ']' | '}' | '\'' | '\u{2019}' => true,
+            | '\u{06D4}' | '\u{0964}' | '\u{0965}' | ']' | '}' | '\'' | '\u{2019}' => true,
             _ => false,
         };
         if strip {
@@ -1372,10 +1415,122 @@ fn trim_url_trailing_punct(mut url: &str) -> usize {
     url.len()
 }
 
-/// Returns `true` if `ch` is an ASCII (`0`–`9`), Persian (`۰`–`۹`), or Arabic-Indic (`٠`–`٩`) digit.
+/// Returns `true` if `ch` is a supported decimal or traditional numeral character across ASCII
+/// (`0`–`9`), Persian (`۰`–`۹`), Arabic-Indic (`٠`–`٩`), Brahmi/Ol Chiki/Meetei Mayek decimal
+/// digits, Tamil traditional numeral signs (`௰`, `௱`, `௲`), or Malayalam traditional numeral and
+/// fraction signs (`൰`–`൸`).
 #[must_use]
 pub const fn is_supported_digit(ch: char) -> bool {
-    ch.is_ascii_digit() || matches!(ch, '\u{06F0}'..='\u{06F9}' | '\u{0660}'..='\u{0669}')
+    ch.is_ascii_digit()
+        || matches!(
+            ch as u32,
+            0x0660..=0x0669
+                | 0x06F0..=0x06F9
+                | 0x0966..=0x096F
+                | 0x09E6..=0x09EF
+                | 0x0A66..=0x0A6F
+                | 0x0AE6..=0x0AEF
+                | 0x0B66..=0x0B6F
+                | 0x0BE6..=0x0BF2
+                | 0x0C66..=0x0C6F
+                | 0x0CE6..=0x0CEF
+                | 0x0D66..=0x0D78
+                | 0x1C50..=0x1C59
+                | 0xABF0..=0xABF9
+        )
+}
+
+/// Returns `true` if `ch` is an Indic abugida dependent vowel sign, virama/halant/pulli,
+/// candrabindu, anusvara, visarga, nukta, or Vedic pitch/accent combining mark (`Mn`/`Mc`/`Me`).
+#[must_use]
+pub const fn is_abugida_combining_mark(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        // Devanagari
+        0x0900..=0x0903
+            | 0x093A..=0x093C
+            | 0x093E..=0x094F
+            | 0x0951..=0x0957
+            | 0x0962..=0x0963
+            // Bengali-Assamese
+            | 0x0981..=0x0983
+            | 0x09BC
+            | 0x09BE..=0x09C4
+            | 0x09C7..=0x09C8
+            | 0x09CB..=0x09CD
+            | 0x09D7
+            | 0x09E2..=0x09E3
+            | 0x09FE
+            // Gurmukhi
+            | 0x0A01..=0x0A03
+            | 0x0A3C
+            | 0x0A3E..=0x0A42
+            | 0x0A47..=0x0A48
+            | 0x0A4B..=0x0A4D
+            | 0x0A51
+            | 0x0A70..=0x0A71
+            | 0x0A75
+            // Gujarati
+            | 0x0A81..=0x0A83
+            | 0x0ABC
+            | 0x0ABE..=0x0AC5
+            | 0x0AC7..=0x0AC9
+            | 0x0ACB..=0x0ACD
+            | 0x0AE2..=0x0AE3
+            | 0x0AFA..=0x0AFF
+            // Odia
+            | 0x0B01..=0x0B03
+            | 0x0B3C
+            | 0x0B3E..=0x0B44
+            | 0x0B47..=0x0B48
+            | 0x0B4B..=0x0B4D
+            | 0x0B55..=0x0B57
+            | 0x0B62..=0x0B63
+            // Tamil (including pulli U+0BCD)
+            | 0x0B82
+            | 0x0BBE..=0x0BC2
+            | 0x0BC6..=0x0BC8
+            | 0x0BCA..=0x0BCD
+            | 0x0BD7
+            // Telugu
+            | 0x0C00..=0x0C04
+            | 0x0C3C
+            | 0x0C3E..=0x0C44
+            | 0x0C46..=0x0C48
+            | 0x0C4A..=0x0C4D
+            | 0x0C55..=0x0C56
+            | 0x0C62..=0x0C63
+            // Kannada
+            | 0x0C81..=0x0C83
+            | 0x0CBC
+            | 0x0CBE..=0x0CC4
+            | 0x0CC6..=0x0CC8
+            | 0x0CCA..=0x0CCD
+            | 0x0CD5..=0x0CD6
+            | 0x0CE2..=0x0CE3
+            | 0x0CF3
+            // Malayalam (including vertical/circular viramas U+0D3B..=U+0D3C and chandrakkala U+0D4D)
+            | 0x0D00..=0x0D03
+            | 0x0D3B..=0x0D3C
+            | 0x0D3E..=0x0D44
+            | 0x0D46..=0x0D48
+            | 0x0D4A..=0x0D4D
+            | 0x0D57
+            | 0x0D62..=0x0D63
+            // Vedic Extensions & Devanagari Extended & Meetei Mayek combining marks
+            | 0x1CD0..=0x1CD2
+            | 0x1CD4..=0x1CE8
+            | 0x1CED
+            | 0x1CF4
+            | 0x1CF7..=0x1CF9
+            | 0xA8E0..=0xA8F1
+            | 0xA8FF
+            | 0xAAEB..=0xAAEF
+            | 0xAAF5..=0xAAF6
+            | 0xABE3..=0xABEA
+            | 0xABEC..=0xABED
+    )
 }
 
 fn is_inline_joiner(ch: char) -> bool {
@@ -1400,6 +1555,9 @@ fn next_char_is_word_core(text: &str, idx: usize) -> bool {
 }
 
 fn is_combining_mark(ch: char) -> bool {
+    if is_abugida_combining_mark(ch) {
+        return true;
+    }
     let cp = u32::from(ch);
     matches!(
         cp,
@@ -1433,7 +1591,9 @@ fn is_word_core_char(ch: char) -> bool {
         return true;
     }
     let cp = u32::from(ch);
-    // Include Arabic Tatweel (0x0640), standalone Hamza (0x0621), and presentation letters.
+    // Include Arabic Tatweel (0x0640), standalone Hamza (0x0621), presentation letters,
+    // Indic avagrahas (U+093D, U+09BD, U+0ABD, U+0B3D, U+0C3D, U+0CBD, U+0D3D), and
+    // Malayalam atomic chillus (U+0D7A..=U+0D7F).
     matches!(
         cp,
         0x05D0..=0x05F2
@@ -1446,6 +1606,14 @@ fn is_word_core_char(ch: char) -> bool {
             | 0x06FF
             | 0x0750..=0x077F
             | 0x08A0..=0x08CE
+            | 0x093D
+            | 0x09BD
+            | 0x0ABD
+            | 0x0B3D
+            | 0x0C3D
+            | 0x0CBD
+            | 0x0D3D
+            | 0x0D7A..=0x0D7F
             | 0xFB1D..=0xFB4F
             | 0xFB50..=0xFD3D
             | 0xFD50..=0xFDF9
@@ -1485,9 +1653,17 @@ fn is_punct_char(ch: char) -> bool {
             | '\u{061F}'
             | '\u{066A}'..='\u{066D}'
             | '\u{06D4}'
+            | '\u{0964}'
+            | '\u{0965}'
+            | '\u{0970}'
+            | '\u{1C7E}'
+            | '\u{1C7F}'
             | '\u{2010}'..='\u{2027}'
             | '\u{2030}'..='\u{205E}'
             | '\u{3001}'..='\u{301F}'
+            | '\u{AAF0}'
+            | '\u{AAF1}'
+            | '\u{ABEB}'
             | '\u{FD3E}'
             | '\u{FD3F}'
     )
@@ -4742,16 +4918,16 @@ fn map_fst_coarse_pos_tag(tag: &str) -> Option<Pos> {
         "NP" | "PROP" | "PROPN" => Some(Pos::Propn),
         "V" | "VERB" => Some(Pos::Verb),
         "AUX" => Some(Pos::Aux),
-        "A" | "ADJ" => Some(Pos::Adj),
-        "ADV" => Some(Pos::Adv),
-        "PRN" | "PRON" => Some(Pos::Pron),
-        "NUM" => Some(Pos::Num),
-        "ADP" | "POSTP" | "PREP" => Some(Pos::Adp),
-        "CNJ" | "CONJ" | "CCONJ" => Some(Pos::Cconj),
+        "A" | "ADJ" | "ADJECTIVE" => Some(Pos::Adj),
+        "ADV" | "ADVERB" => Some(Pos::Adv),
+        "PRN" | "PRON" | "PRONOUN" => Some(Pos::Pron),
+        "NUM" | "CARDINAL" | "ORDINAL" => Some(Pos::Num),
+        "ADP" | "POSTP" | "PREP" | "POSTPOSITION" => Some(Pos::Adp),
+        "CNJ" | "CONJ" | "CCONJ" | "CONJUNCTION" => Some(Pos::Cconj),
         "SCONJ" => Some(Pos::Sconj),
-        "DET" => Some(Pos::Det),
-        "PART" | "QUES" => Some(Pos::Part),
-        "IJ" | "INTJ" | "INTERJ" => Some(Pos::Intj),
+        "DET" | "DEM" => Some(Pos::Det),
+        "PART" | "QUES" | "QN" => Some(Pos::Part),
+        "IJ" | "INTJ" | "INTERJ" | "INTERJECTION" => Some(Pos::Intj),
         "PUNC" | "PUNCT" => Some(Pos::Punct),
         "SYM" => Some(Pos::Sym),
         _ => None,
@@ -4761,30 +4937,32 @@ fn map_fst_coarse_pos_tag(tag: &str) -> Option<Pos> {
 fn map_number_value(val: &str) -> Option<&'static str> {
     match val.to_ascii_uppercase().as_str() {
         "SG" | "SING" | "1S" | "2S" | "3S" | "SG1" | "SG2" | "SG3" => Some("Sing"),
-        "PL" | "PLUR" | "1P" | "2P" | "3P" | "PL1" | "PL2" | "PL3" => Some("Plur"),
+        "DU" | "DUAL" => Some("Dual"),
+        "PL" | "PLUR" | "PLURAL" | "1P" | "2P" | "3P" | "PL1" | "PL2" | "PL3" => Some("Plur"),
         _ => None,
     }
 }
 
 fn map_case_value(val: &str) -> Option<&'static str> {
     match val.to_ascii_uppercase().as_str() {
-        "NOM" => Some("Nom"),
-        "ACC" => Some("Acc"),
-        "DAT" => Some("Dat"),
-        "GEN" => Some("Gen"),
-        "LOC" => Some("Loc"),
-        "ABL" => Some("Abl"),
-        "INS" | "INST" => Some("Ins"),
+        "NOM" | "NOMINATIVE" => Some("Nom"),
+        "ACC" | "ACCUSATIVE" => Some("Acc"),
+        "DAT" | "DATIVE" => Some("Dat"),
+        "GEN" | "GENITIVE" => Some("Gen"),
+        "LOC" | "LOCATIVE" => Some("Loc"),
+        "ABL" | "ABLATIVE" => Some("Abl"),
+        "INS" | "INST" | "INSTRUMENTAL" => Some("Ins"),
+        "VOC" | "VOCATIVE" => Some("Voc"),
         "INE" => Some("Ine"),
         "ELA" => Some("Ela"),
         "ILL" => Some("Ill"),
         "ADE" => Some("Ade"),
-        "ALL" => Some("All"),
+        "ALL" | "ALLATIVE" => Some("All"),
         "PAR" | "PTV" => Some("Par"),
         "ESS" => Some("Ess"),
         "TRA" | "TRANSL" => Some("Tra"),
         "ABE" => Some("Abe"),
-        "COM" => Some("Com"),
+        "COM" | "SOC" | "SOCIATIVE" => Some("Com"),
         "SUP" | "SUPE" => Some("Sup"),
         "SUB" | "SUBL" => Some("Sub"),
         "DEL" => Some("Del"),
@@ -5712,6 +5890,2143 @@ impl MorphotacticFstEngine {
         let surface = &chunk_text[word_span.clone()];
         self.analyze_word_with_lookup(chunk_text, word_span, surface)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Sub-Engine B4: SandhiAgglutinativeEngine & Atomic Vowel-Coalescence Projector
+// ---------------------------------------------------------------------------
+
+/// Surface detachability of a reverse-sandhi or morphophonemic affix junction during Stage 3
+/// [`SegmentationGranularity`] projection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SandhiBoundaryKind {
+    /// Junction aligns with a clean UTF-8 base-character boundary and may split into independent
+    /// surface tokens when licensed by the active [`SegmentationGranularity`].
+    Splittable,
+    /// Junction fuses two morphemes inside a single abugida akshara or dependent vowel sign
+    /// (for example Sanskrit `"चेति"` = `"च"` + `"इति"`), requiring atomic single-span preservation
+    /// with decomposed `lemma`, UD `feats`, and `sub_morphemes` metadata.
+    FusedAtomic,
+}
+
+/// Lexical stem or root entry indexed inside [`SandhiAgglutinativeEngine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandhiStemEntry {
+    /// Surface stem string matched in target Indic UTF-8 script.
+    pub surface_stem: Box<str>,
+    /// Canonical dictionary lemma emitted when this stem matches.
+    pub lemma: Box<str>,
+    /// Optional Universal Dependencies coarse part-of-speech tag.
+    pub upos: Option<Pos>,
+    /// Bitmask of inflectional paradigm and sandhi categories licensed by this stem.
+    pub category_mask: u32,
+    /// Bitmask of morphophonemic stem properties.
+    pub phon_flags: u32,
+    /// Fixed-point integer base cost (`0` by default; lower values rank higher).
+    pub base_cost: i64,
+    /// When `true`, marks a bound oblique or combining stem that requires at least one suffix.
+    pub is_bound: bool,
+    /// Inherent morphological features contributed by this stem entry.
+    pub feats: BTreeMap<Box<str>, Box<str>>,
+    /// Static diagnostic identifier of the lexicon source.
+    pub rule_tag: &'static str,
+}
+
+impl SandhiStemEntry {
+    /// Creates a [`SandhiStemEntry`] with default category mask (`1`) and zero cost.
+    #[must_use]
+    pub fn new(
+        surface_stem: impl Into<Box<str>>,
+        lemma: impl Into<Box<str>>,
+        rule_tag: &'static str,
+    ) -> Self {
+        Self {
+            surface_stem: surface_stem.into(),
+            lemma: lemma.into(),
+            upos: None,
+            category_mask: 1,
+            phon_flags: 0,
+            base_cost: 0,
+            is_bound: false,
+            feats: BTreeMap::new(),
+            rule_tag,
+        }
+    }
+
+    /// Sets the Universal Dependencies coarse part-of-speech tag.
+    #[must_use]
+    pub const fn with_upos(mut self, upos: Pos) -> Self {
+        self.upos = Some(upos);
+        self
+    }
+
+    /// Sets the inflectional/sandhi paradigm category bitmask.
+    #[must_use]
+    pub const fn with_category_mask(mut self, category_mask: u32) -> Self {
+        self.category_mask = category_mask;
+        self
+    }
+
+    /// Sets the morphophonemic property bitmask.
+    #[must_use]
+    pub const fn with_phon_flags(mut self, phon_flags: u32) -> Self {
+        self.phon_flags = phon_flags;
+        self
+    }
+
+    /// Overrides the fixed-point `i64` base cost.
+    #[must_use]
+    pub const fn with_base_cost(mut self, base_cost: i64) -> Self {
+        self.base_cost = base_cost;
+        self
+    }
+
+    /// Marks whether this stem is a bound oblique stem requiring at least one suffix.
+    #[must_use]
+    pub const fn with_bound(mut self, is_bound: bool) -> Self {
+        self.is_bound = is_bound;
+        self
+    }
+
+    /// Inserts an inherent morphological feature `key=value` pair.
+    #[must_use]
+    pub fn with_feat(mut self, key: impl Into<Box<str>>, value: impl Into<Box<str>>) -> Self {
+        self.feats.insert(key.into(), value.into());
+        self
+    }
+}
+
+/// Post-stem agglutinative inflectional suffix or discourse enclitic transition rule evaluated by
+/// [`SandhiAgglutinativeEngine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandhiAffixRule {
+    /// Morphotactic slot index (outer enclitics carry larger values than inner case/plural/tense slots).
+    pub slot: u16,
+    /// When `true`, allows another affix in the same `slot` to strip sequentially.
+    pub allow_same_slot: bool,
+    /// Non-empty surface suffix stripped from the right edge of the working stem.
+    pub surface_suffix: Box<str>,
+    /// Number of trailing Unicode scalars on the remaining stem replaced by [`Self::stem_restoration`].
+    pub stem_drop_chars: usize,
+    /// Stem-final allomorph restoration characters substituted during inner lookup.
+    pub stem_restoration: Box<str>,
+    /// Minimum Unicode scalar count required in the restored stem after stripping.
+    pub min_stem_chars: usize,
+    /// Structural [`MorphemeRole`] (`Suffix` or `Enclitic`) governing Stage 3 detachment.
+    pub role: MorphemeRole,
+    /// Whether this affix boundary is [`SandhiBoundaryKind::Splittable`] or [`SandhiBoundaryKind::FusedAtomic`].
+    pub boundary_kind: SandhiBoundaryKind,
+    /// Optional canonical lemma recorded for this suffix or detached enclitic.
+    pub canonical_lemma: Option<Box<str>>,
+    /// Optional normalized surface override (`NORM`) when detached as an independent token.
+    pub norm_override: Option<Box<str>>,
+    /// Bitmask requiring `(stem.category_mask & required_category_mask) != 0`.
+    pub required_category_mask: u32,
+    /// Bitmask requiring `(stem.phon_flags & required_phon_mask) == required_phon_mask`.
+    pub required_phon_mask: u32,
+    /// Bitmask requiring `(stem.phon_flags & forbidden_phon_mask) == 0` at direct stem contact.
+    pub forbidden_phon_mask: u32,
+    /// Morphological feature `key=value` annotations contributed by this affix.
+    pub feats: BTreeMap<Box<str>, Box<str>>,
+    /// Fixed-point `i64` transition cost added when this affix is stripped (default `1_000`).
+    pub cost: i64,
+    /// Static diagnostic identifier of this affix rule.
+    pub rule_tag: &'static str,
+}
+
+impl SandhiAffixRule {
+    /// Creates a [`SandhiAffixRule`] at `slot` stripping `surface_suffix` with `role`.
+    #[must_use]
+    pub fn new(
+        slot: u16,
+        surface_suffix: impl Into<Box<str>>,
+        role: MorphemeRole,
+        required_category_mask: u32,
+        rule_tag: &'static str,
+    ) -> Self {
+        let suffix_box: Box<str> = surface_suffix.into();
+        let default_boundary = if suffix_box
+            .chars()
+            .next()
+            .is_some_and(|c| is_combining_mark(c) || is_inline_joiner(c))
+        {
+            SandhiBoundaryKind::FusedAtomic
+        } else {
+            SandhiBoundaryKind::Splittable
+        };
+        Self {
+            slot,
+            allow_same_slot: false,
+            surface_suffix: suffix_box,
+            stem_drop_chars: 0,
+            stem_restoration: Box::from(""),
+            min_stem_chars: 1,
+            role,
+            boundary_kind: default_boundary,
+            canonical_lemma: None,
+            norm_override: None,
+            required_category_mask,
+            required_phon_mask: 0,
+            forbidden_phon_mask: 0,
+            feats: BTreeMap::new(),
+            cost: 1_000,
+            rule_tag,
+        }
+    }
+
+    /// Configures stem-final allomorph restoration (`stem_drop_chars` trailing scalars replaced by
+    /// `stem_restoration` during inner stem lookup).
+    #[must_use]
+    pub fn with_allomorph(
+        mut self,
+        stem_drop_chars: usize,
+        stem_restoration: impl Into<Box<str>>,
+    ) -> Self {
+        self.stem_drop_chars = stem_drop_chars;
+        self.stem_restoration = stem_restoration.into();
+        self
+    }
+
+    /// Allows recursive stacking within the same morphotactic `slot`.
+    #[must_use]
+    pub const fn with_allow_same_slot(mut self, allow: bool) -> Self {
+        self.allow_same_slot = allow;
+        self
+    }
+
+    /// Overrides the minimum Unicode scalar count required in the restored stem.
+    #[must_use]
+    pub const fn with_min_stem_chars(mut self, min_stem_chars: usize) -> Self {
+        self.min_stem_chars = min_stem_chars;
+        self
+    }
+
+    /// Overrides the [`SandhiBoundaryKind`] of this affix junction.
+    #[must_use]
+    pub const fn with_boundary_kind(mut self, boundary_kind: SandhiBoundaryKind) -> Self {
+        self.boundary_kind = boundary_kind;
+        self
+    }
+
+    /// Sets the canonical lemma recorded for this suffix or detached enclitic.
+    #[must_use]
+    pub fn with_canonical_lemma(mut self, lemma: impl Into<Box<str>>) -> Self {
+        self.canonical_lemma = Some(lemma.into());
+        self
+    }
+
+    /// Sets an optional `NORM` override for detached enclitic/suffix projection.
+    #[must_use]
+    pub fn with_norm_override(mut self, norm_override: impl Into<Box<str>>) -> Self {
+        self.norm_override = Some(norm_override.into());
+        self
+    }
+
+    /// Sets required and forbidden `phon_flags` masks verified against matched stems.
+    #[must_use]
+    pub const fn with_phon_constraints(
+        mut self,
+        required_phon_mask: u32,
+        forbidden_phon_mask: u32,
+    ) -> Self {
+        self.required_phon_mask = required_phon_mask;
+        self.forbidden_phon_mask = forbidden_phon_mask;
+        self
+    }
+
+    /// Inserts a morphological feature `key=value` pair contributed by this affix.
+    #[must_use]
+    pub fn with_feat(mut self, key: impl Into<Box<str>>, value: impl Into<Box<str>>) -> Self {
+        self.feats.insert(key.into(), value.into());
+        self
+    }
+
+    /// Overrides the fixed-point `i64` transition cost.
+    #[must_use]
+    pub const fn with_cost(mut self, cost: i64) -> Self {
+        self.cost = cost;
+        self
+    }
+}
+
+/// Reverse-sandhi boundary transition rule decomposing a surface junction into restored left and
+/// right constituents inside [`SandhiAgglutinativeEngine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandhiRewriteRule {
+    /// Non-empty surface junction substring matched inside a working word (for example `"े"`, `"ोऽ"`, `"स्ते"`).
+    pub surface_pattern: Box<str>,
+    /// Number of leading Unicode scalars of [`Self::surface_pattern`] assigned to the left
+    /// constituent's surface span when [`Self::boundary_kind`] is [`SandhiBoundaryKind::Splittable`].
+    pub left_surface_chars: usize,
+    /// Suffix appended to the slice preceding [`Self::surface_pattern`] to restore the left constituent.
+    pub left_restoration: Box<str>,
+    /// Prefix prepended to the slice following [`Self::surface_pattern`] to restore the right constituent.
+    pub right_restoration: Box<str>,
+    /// Whether the surface junction can split cleanly ([`SandhiBoundaryKind::Splittable`]) or
+    /// coalesces inside a single akshara/matra ([`SandhiBoundaryKind::FusedAtomic`]).
+    pub boundary_kind: SandhiBoundaryKind,
+    /// When `true` (default), [`SandhiBoundaryKind::Splittable`] detaches in both `CliticSplit`
+    /// and `MorphemeSplit`; when `false` (for lexical stem-stem compounds), detaches only in `MorphemeSplit`.
+    pub split_in_clitic_mode: bool,
+    /// Required category bitmask on the resolved left constituent.
+    pub left_category_mask: u32,
+    /// Required category bitmask on the resolved right constituent.
+    pub right_category_mask: u32,
+    /// Minimum Unicode scalar length of the restored left constituent.
+    pub min_left_chars: usize,
+    /// Minimum Unicode scalar length of the restored right constituent.
+    pub min_right_chars: usize,
+    /// Fixed-point `i64` sandhi transition cost (default `2_000`).
+    pub cost: i64,
+    /// Static diagnostic identifier of this sandhi rule.
+    pub rule_tag: &'static str,
+}
+
+impl SandhiRewriteRule {
+    /// Creates a [`SandhiRewriteRule`] matching `surface_pattern` and restoring
+    /// `(left_restoration, right_restoration)` with `boundary_kind`.
+    #[must_use]
+    pub fn new(
+        surface_pattern: impl Into<Box<str>>,
+        left_surface_chars: usize,
+        left_restoration: impl Into<Box<str>>,
+        right_restoration: impl Into<Box<str>>,
+        boundary_kind: SandhiBoundaryKind,
+        rule_tag: &'static str,
+    ) -> Self {
+        Self {
+            surface_pattern: surface_pattern.into(),
+            left_surface_chars,
+            left_restoration: left_restoration.into(),
+            right_restoration: right_restoration.into(),
+            boundary_kind,
+            split_in_clitic_mode: true,
+            left_category_mask: u32::MAX,
+            right_category_mask: u32::MAX,
+            min_left_chars: 1,
+            min_right_chars: 1,
+            cost: 2_000,
+            rule_tag,
+        }
+    }
+
+    /// Configures whether a [`SandhiBoundaryKind::Splittable`] junction detaches in `CliticSplit`
+    /// (`true`, inter-word sandhi) or only in `MorphemeSplit` (`false`, lexical compound sandhi).
+    #[must_use]
+    pub const fn with_split_in_clitic_mode(mut self, split_in_clitic_mode: bool) -> Self {
+        self.split_in_clitic_mode = split_in_clitic_mode;
+        self
+    }
+
+    /// Restricts left and right constituent category bitmasks.
+    #[must_use]
+    pub const fn with_category_masks(
+        mut self,
+        left_category_mask: u32,
+        right_category_mask: u32,
+    ) -> Self {
+        self.left_category_mask = left_category_mask;
+        self.right_category_mask = right_category_mask;
+        self
+    }
+
+    /// Overrides the minimum restored character lengths for left and right constituents.
+    #[must_use]
+    pub const fn with_min_chars(mut self, min_left_chars: usize, min_right_chars: usize) -> Self {
+        self.min_left_chars = min_left_chars;
+        self.min_right_chars = min_right_chars;
+        self
+    }
+
+    /// Overrides the fixed-point `i64` sandhi transition cost.
+    #[must_use]
+    pub const fn with_cost(mut self, cost: i64) -> Self {
+        self.cost = cost;
+        self
+    }
+}
+
+/// Candidate stem hypothesis synthesized by a [`SandhiOovGuesser`] after stripping at least one
+/// licensed inflectional suffix or enclitic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandhiOovCandidate {
+    /// Hypothesized canonical dictionary lemma.
+    pub lemma: Box<str>,
+    /// Optional coarse Universal Dependencies part-of-speech tag.
+    pub upos: Option<Pos>,
+    /// Category bitmask assigned to the guessed stem.
+    pub category_mask: u32,
+    /// Fixed-point `i64` OOV penalty cost (must exceed dictionary stem base costs so verified
+    /// lexical roots always outrank guessed stems).
+    pub cost_penalty: i64,
+    /// Static diagnostic identifier of the guesser pattern.
+    pub rule_tag: &'static str,
+}
+
+/// Deterministic phonological ending OOV stem guesser hook invoked by [`SandhiAgglutinativeEngine`]
+/// when an inflected word's stripped stem is absent from the core dictionary.
+pub trait SandhiOovGuesser: fmt::Debug + Send + Sync {
+    /// Returns zero or more [`SandhiOovCandidate`] hypotheses for `candidate_stem` satisfying
+    /// `required_category_mask`.
+    fn guess_stems(
+        &self,
+        candidate_stem: &str,
+        required_category_mask: u32,
+    ) -> Vec<SandhiOovCandidate>;
+}
+
+/// Phonological stem-ending criterion used by [`SuffixEndingGuesserRule`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EndingMatchKind {
+    /// Stem ends with the exact UTF-8 suffix string (for example Kannada `"-ಇ"`, `"-ಉ"`, `"-ಎ"`, `"್"`).
+    ExactSuffix(Box<str>),
+    /// Stem ends with an inherent-vowel abugida base consonant inside `start_cp..=end_cp`
+    /// (for example Kannada `0x0C95..=0x0CB9` carrying inherent `-ಅ`).
+    InherentBaseConsonantRange(u32, u32),
+}
+
+/// Declarative stem-ending pattern inside [`PhonologicalSuffixGuesser`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuffixEndingGuesserRule {
+    /// Phonological stem-final match criterion.
+    pub matcher: EndingMatchKind,
+    /// Minimum Unicode scalar count required in the candidate stem.
+    pub min_stem_chars: usize,
+    /// Number of trailing Unicode scalars dropped from the stem when forming its base `lemma`.
+    pub lemma_drop_chars: usize,
+    /// Characters appended after dropping `lemma_drop_chars` when forming the base `lemma`.
+    pub lemma_restoration: Box<str>,
+    /// Optional coarse Universal Dependencies part-of-speech tag.
+    pub upos: Option<Pos>,
+    /// Paradigm category bitmask licensed by this ending class.
+    pub category_mask: u32,
+    /// Fixed-point `i64` OOV penalty cost (default `25_000`).
+    pub cost_penalty: i64,
+    /// Static diagnostic identifier of this guesser rule.
+    pub rule_tag: &'static str,
+}
+
+impl SuffixEndingGuesserRule {
+    /// Creates an exact-suffix [`SuffixEndingGuesserRule`].
+    #[must_use]
+    pub fn exact_suffix(
+        suffix: impl Into<Box<str>>,
+        min_stem_chars: usize,
+        category_mask: u32,
+        rule_tag: &'static str,
+    ) -> Self {
+        Self {
+            matcher: EndingMatchKind::ExactSuffix(suffix.into()),
+            min_stem_chars,
+            lemma_drop_chars: 0,
+            lemma_restoration: Box::from(""),
+            upos: None,
+            category_mask,
+            cost_penalty: 25_000,
+            rule_tag,
+        }
+    }
+
+    /// Creates an inherent-vowel base-consonant range [`SuffixEndingGuesserRule`].
+    #[must_use]
+    pub fn inherent_consonant_range(
+        start_cp: u32,
+        end_cp: u32,
+        min_stem_chars: usize,
+        category_mask: u32,
+        rule_tag: &'static str,
+    ) -> Self {
+        Self {
+            matcher: EndingMatchKind::InherentBaseConsonantRange(start_cp, end_cp),
+            min_stem_chars,
+            lemma_drop_chars: 0,
+            lemma_restoration: Box::from(""),
+            upos: None,
+            category_mask,
+            cost_penalty: 25_000,
+            rule_tag,
+        }
+    }
+
+    /// Configures trailing lemma restoration (`lemma_drop_chars` replaced by `lemma_restoration`).
+    #[must_use]
+    pub fn with_lemma_restoration(
+        mut self,
+        lemma_drop_chars: usize,
+        lemma_restoration: impl Into<Box<str>>,
+    ) -> Self {
+        self.lemma_drop_chars = lemma_drop_chars;
+        self.lemma_restoration = lemma_restoration.into();
+        self
+    }
+
+    /// Sets the coarse Universal Dependencies part-of-speech tag.
+    #[must_use]
+    pub const fn with_upos(mut self, upos: Pos) -> Self {
+        self.upos = Some(upos);
+        self
+    }
+
+    /// Overrides the fixed-point `i64` OOV penalty cost.
+    #[must_use]
+    pub const fn with_cost_penalty(mut self, cost_penalty: i64) -> Self {
+        self.cost_penalty = cost_penalty;
+        self
+    }
+}
+
+/// Table-driven [`SandhiOovGuesser`] classifying unseen stems by their final phonological ending.
+#[derive(Debug, Clone)]
+pub struct PhonologicalSuffixGuesser {
+    rules: Arc<[SuffixEndingGuesserRule]>,
+}
+
+impl PhonologicalSuffixGuesser {
+    /// Constructs a [`PhonologicalSuffixGuesser`] from ordered [`SuffixEndingGuesserRule`] entries.
+    #[must_use]
+    pub fn new(rules: Vec<SuffixEndingGuesserRule>) -> Self {
+        Self {
+            rules: Arc::from(rules),
+        }
+    }
+
+    /// Returns the configured [`SuffixEndingGuesserRule`] slice.
+    #[must_use]
+    pub fn rules(&self) -> &[SuffixEndingGuesserRule] {
+        &self.rules
+    }
+}
+
+impl SandhiOovGuesser for PhonologicalSuffixGuesser {
+    fn guess_stems(
+        &self,
+        candidate_stem: &str,
+        required_category_mask: u32,
+    ) -> Vec<SandhiOovCandidate> {
+        let chars: Vec<char> = candidate_stem.chars().collect();
+        let Some(&last_ch) = chars.last() else {
+            return Vec::new();
+        };
+
+        let mut out = Vec::new();
+        for rule in self.rules.iter() {
+            if (rule.category_mask & required_category_mask) == 0
+                || chars.len() < rule.min_stem_chars
+                || chars.len() < rule.lemma_drop_chars
+            {
+                continue;
+            }
+            let matched = match &rule.matcher {
+                EndingMatchKind::ExactSuffix(sfx) => candidate_stem.ends_with(sfx.as_ref()),
+                EndingMatchKind::InherentBaseConsonantRange(lo, hi) => {
+                    let cp = u32::from(last_ch);
+                    cp >= *lo && cp <= *hi
+                }
+            };
+            if !matched {
+                continue;
+            }
+
+            let keep = chars.len() - rule.lemma_drop_chars;
+            let mut lemma =
+                String::with_capacity(candidate_stem.len() + rule.lemma_restoration.len());
+            for &ch in &chars[..keep] {
+                lemma.push(ch);
+            }
+            lemma.push_str(&rule.lemma_restoration);
+            if lemma.is_empty() {
+                continue;
+            }
+
+            out.push(SandhiOovCandidate {
+                lemma: lemma.into_boxed_str(),
+                upos: rule.upos,
+                category_mask: rule.category_mask,
+                cost_penalty: rule.cost_penalty,
+                rule_tag: rule.rule_tag,
+            });
+        }
+        out
+    }
+}
+
+/// Decomposed constituent morpheme inside a [`SandhiAnalysisCandidate`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandhiConstituent {
+    /// Structural [`MorphemeRole`] (`Stem`, `Suffix`, `Enclitic`, `Proclitic`, etc.).
+    pub role: MorphemeRole,
+    /// Half-open UTF-8 byte range (`start..end`) in `view.as_str()` (may be zero-length at word
+    /// tail only when fused onto a shared final vowel sign).
+    pub norm_span: Range<usize>,
+    /// Boundary detachability between the preceding constituent and this constituent.
+    pub boundary_from_prev: SandhiBoundaryKind,
+    /// Whether a [`SandhiBoundaryKind::Splittable`] boundary detaches in `CliticSplit` (`true`)
+    /// or only in `MorphemeSplit` (`false`).
+    pub detach_in_clitic_split: bool,
+    /// Canonical base lemma or morpheme gloss.
+    pub lemma: Option<Box<str>>,
+    /// Optional normalized surface string (`NORM`) when detached as an independent token.
+    pub norm_form: Option<Box<str>>,
+    /// Optional coarse Universal Dependencies part-of-speech tag.
+    pub upos: Option<Pos>,
+    /// Morphological feature `key=value` annotations contributed by this constituent.
+    pub feats: BTreeMap<Box<str>, Box<str>>,
+    /// Static diagnostic identifier of the rule or stem entry that produced this constituent.
+    pub rule_tag: &'static str,
+}
+
+impl SandhiConstituent {
+    #[must_use]
+    const fn can_detach_from_prev(&self, granularity: SegmentationGranularity) -> bool {
+        if matches!(self.boundary_from_prev, SandhiBoundaryKind::FusedAtomic) {
+            return false;
+        }
+        match granularity {
+            SegmentationGranularity::WordWithMorph => false,
+            SegmentationGranularity::CliticSplit => self.detach_in_clitic_split,
+            SegmentationGranularity::MorphemeSplit => true,
+        }
+    }
+}
+
+/// Ranked reverse-sandhi and agglutinative decomposition produced by [`SandhiAgglutinativeEngine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandhiAnalysisCandidate {
+    /// Cumulative fixed-point `i64` cost across all matched stems, affixes, sandhi rules, and OOV penalties.
+    pub total_cost: i64,
+    /// Total number of constituent morpheme pieces (`1..=max_decomp_depth`).
+    pub piece_count: usize,
+    /// UTF-8 byte length of the leftmost resolved stem (used in deterministic tie-breaking).
+    pub leftmost_stem_bytes: usize,
+    /// Normalized canonical lemma sequence across constituents (used in deterministic tie-breaking).
+    pub lemma_sequence: Vec<Box<str>>,
+    /// Left-to-right ordered constituent morphemes covering the normalized word span.
+    pub constituents: Vec<SandhiConstituent>,
+    /// Primary diagnostic rule tag.
+    pub rule_tag: &'static str,
+}
+
+fn compare_sandhi_candidates(a: &SandhiAnalysisCandidate, b: &SandhiAnalysisCandidate) -> Ordering {
+    // Total-order tie-break (DQ-96):
+    // 1. Cumulative fixed-point i64 cost ascending
+    // 2. Fewest decomposed pieces ascending
+    // 3. Longest leftmost stem UTF-8 byte length descending
+    // 4. Normalized lemma sequence lexicographic ascending
+    // 5. Rule tag ascending
+    a.total_cost
+        .cmp(&b.total_cost)
+        .then_with(|| a.piece_count.cmp(&b.piece_count))
+        .then_with(|| b.leftmost_stem_bytes.cmp(&a.leftmost_stem_bytes))
+        .then_with(|| a.lemma_sequence.cmp(&b.lemma_sequence))
+        .then_with(|| a.rule_tag.cmp(b.rule_tag))
+}
+
+#[derive(Clone)]
+struct SingleUnitResolution {
+    cost: i64,
+    leftmost_stem_bytes: usize,
+    constituents: Vec<SandhiConstituent>,
+    lemmas: Vec<Box<str>>,
+    rule_tag: &'static str,
+}
+
+/// Sub-Engine B4 uniting [`SafeDoubleArrayTrie`] stem lookup, right-to-left agglutinative affix
+/// stripping, bounded reverse-sandhi junction decomposition, optional [`SandhiOovGuesser`]
+/// inference, and [`BoundedResourceLoader`] external user stem / `.hfstol` overrides.
+#[derive(Debug, Clone)]
+pub struct SandhiAgglutinativeEngine {
+    lang_code: &'static str,
+    stem_trie: SafeDoubleArrayTrie,
+    stem_groups: Arc<[Box<[SandhiStemEntry]>]>,
+    user_stem_trie: SafeDoubleArrayTrie,
+    user_stem_groups: Arc<[Box<[SandhiStemEntry]>]>,
+    affix_rules: Arc<[SandhiAffixRule]>,
+    sandhi_rules: Arc<[SandhiRewriteRule]>,
+    sandhi_buckets: Arc<BTreeMap<char, Box<[usize]>>>,
+    oov_guesser: Option<Arc<dyn SandhiOovGuesser>>,
+    enable_oov_guesser: bool,
+    external_fst: Option<(FstRuntime, FstAnalysisFormat)>,
+    max_decomp_depth: usize,
+    max_branch_candidates: usize,
+}
+
+impl SandhiAgglutinativeEngine {
+    /// Compiles a [`SandhiAgglutinativeEngine`] for `lang_code` from immutable `stems`,
+    /// `affix_rules`, and `sandhi_rules`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if any stem has an empty `surface_stem` or `lemma`,
+    /// if any affix rule has an empty `surface_suffix` or non-suffix/enclitic role, or if any
+    /// sandhi rule has an empty `surface_pattern` or `left_surface_chars` exceeding its pattern
+    /// character length.
+    pub fn new(
+        lang_code: &'static str,
+        stems: Vec<SandhiStemEntry>,
+        mut affix_rules: Vec<SandhiAffixRule>,
+        mut sandhi_rules: Vec<SandhiRewriteRule>,
+    ) -> Result<Self> {
+        let (stem_trie, stem_groups) = compile_sandhi_stem_trie(lang_code, stems)?;
+
+        for (idx, rule) in affix_rules.iter().enumerate() {
+            if rule.surface_suffix.is_empty() {
+                return Err(SpacyError::InvalidInput(format!(
+                    "SandhiAffixRule[{idx}] in '{lang_code}' must have a non-empty surface_suffix"
+                )));
+            }
+            if !matches!(rule.role, MorphemeRole::Suffix | MorphemeRole::Enclitic) {
+                return Err(SpacyError::InvalidInput(format!(
+                    "SandhiAffixRule[{idx}] in '{lang_code}' must use Suffix or Enclitic role"
+                )));
+            }
+        }
+
+        // Deterministic evaluation order: outer slots first, longest suffix first, lowest cost, then rule_tag.
+        affix_rules.sort_by(|a, b| {
+            b.slot
+                .cmp(&a.slot)
+                .then_with(|| b.surface_suffix.len().cmp(&a.surface_suffix.len()))
+                .then_with(|| a.cost.cmp(&b.cost))
+                .then_with(|| a.surface_suffix.cmp(&b.surface_suffix))
+                .then_with(|| a.rule_tag.cmp(b.rule_tag))
+        });
+
+        for (idx, rule) in sandhi_rules.iter().enumerate() {
+            let pat_chars = rule.surface_pattern.chars().count();
+            if pat_chars == 0 {
+                return Err(SpacyError::InvalidInput(format!(
+                    "SandhiRewriteRule[{idx}] in '{lang_code}' must have a non-empty surface_pattern"
+                )));
+            }
+            if rule.left_surface_chars > pat_chars {
+                return Err(SpacyError::InvalidInput(format!(
+                    "SandhiRewriteRule[{idx}] in '{lang_code}' left_surface_chars ({}) exceeds surface_pattern char count ({pat_chars})",
+                    rule.left_surface_chars
+                )));
+            }
+        }
+
+        // Deterministic sandhi rule ordering: lowest cost first, longest junction pattern first, then restorations.
+        sandhi_rules.sort_by(|a, b| {
+            a.cost
+                .cmp(&b.cost)
+                .then_with(|| b.surface_pattern.len().cmp(&a.surface_pattern.len()))
+                .then_with(|| a.surface_pattern.cmp(&b.surface_pattern))
+                .then_with(|| a.left_restoration.cmp(&b.left_restoration))
+                .then_with(|| a.right_restoration.cmp(&b.right_restoration))
+                .then_with(|| a.rule_tag.cmp(b.rule_tag))
+        });
+
+        let mut raw_buckets: BTreeMap<char, Vec<usize>> = BTreeMap::new();
+        for (idx, rule) in sandhi_rules.iter().enumerate() {
+            if let Some(first_ch) = rule.surface_pattern.chars().next() {
+                raw_buckets.entry(first_ch).or_default().push(idx);
+            }
+        }
+        let buckets: BTreeMap<char, Box<[usize]>> = raw_buckets
+            .into_iter()
+            .map(|(ch, vec)| (ch, vec.into_boxed_slice()))
+            .collect();
+
+        Ok(Self {
+            lang_code,
+            stem_trie,
+            stem_groups,
+            user_stem_trie: SafeDoubleArrayTrie::empty(),
+            user_stem_groups: Arc::from([]),
+            affix_rules: Arc::from(affix_rules),
+            sandhi_rules: Arc::from(sandhi_rules),
+            sandhi_buckets: Arc::new(buckets),
+            oov_guesser: None,
+            enable_oov_guesser: false,
+            external_fst: None,
+            max_decomp_depth: DEFAULT_MAX_SANDHI_DECOMP_DEPTH,
+            max_branch_candidates: DEFAULT_MAX_SANDHI_BRANCH_CANDIDATES,
+        })
+    }
+
+    /// Overrides the maximum decomposition depth per word (default `6`).
+    #[must_use]
+    pub const fn with_max_decomp_depth(mut self, max_decomp_depth: usize) -> Self {
+        self.max_decomp_depth = max_decomp_depth;
+        self
+    }
+
+    /// Overrides the maximum candidate branches explored per search stage (default `64`).
+    #[must_use]
+    pub const fn with_max_branch_candidates(mut self, max_branch_candidates: usize) -> Self {
+        self.max_branch_candidates = max_branch_candidates;
+        self
+    }
+
+    /// Attaches a phonological [`SandhiOovGuesser`] and enables OOV stem inference.
+    #[must_use]
+    pub fn with_oov_guesser(mut self, guesser: Arc<dyn SandhiOovGuesser>) -> Self {
+        self.oov_guesser = Some(guesser);
+        self.enable_oov_guesser = true;
+        self
+    }
+
+    /// Enables or disables an attached [`SandhiOovGuesser`].
+    #[must_use]
+    pub const fn with_enable_oov_guesser(mut self, enable: bool) -> Self {
+        self.enable_oov_guesser = enable;
+        self
+    }
+
+    /// Attaches in-memory user stem entries overlaid ahead of the core stem dictionary.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if any user stem has an empty `surface_stem` or `lemma`.
+    pub fn with_user_stems(mut self, user_stems: Vec<SandhiStemEntry>) -> Result<Self> {
+        let (trie, groups) = compile_sandhi_stem_trie(self.lang_code, user_stems)?;
+        self.user_stem_trie = trie;
+        self.user_stem_groups = groups;
+        Ok(self)
+    }
+
+    /// Streams and parses tab-separated UTF-8 user stems (`surface[\tlemma[\tupos[\tcategory_mask]]]`)
+    /// from `reader` under [`BoundedResourceLoader`] byte and entry limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::Io`] on stream read failure or [`SpacyError::InvalidInput`] if resource
+    /// byte caps, entry caps, or column formats are violated.
+    pub fn with_user_stems_reader<R: Read>(
+        self,
+        reader: R,
+        limits: &SegmenterLimits,
+    ) -> Result<Self> {
+        let loader = BoundedResourceLoader::new(*limits);
+        let bytes = loader.read_bytes_from_reader(reader)?;
+        let text = std::str::from_utf8(&bytes).map_err(|e| {
+            SpacyError::InvalidInput(format!(
+                "external user stem lexicon for '{}' is not valid UTF-8: {e}",
+                self.lang_code
+            ))
+        })?;
+        let parsed = parse_user_sandhi_stems_tsv(self.lang_code, text, limits)?;
+        self.with_user_stems(parsed)
+    }
+
+    /// Loads and parses a tab-separated UTF-8 user stem lexicon file from `path` under `limits`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::Io`] if `path` cannot be read or [`SpacyError::InvalidInput`] if
+    /// `limits` byte/entry bounds or UTF-8/TSV rules are violated.
+    pub fn with_user_stems_file(
+        self,
+        path: impl AsRef<Path>,
+        limits: &SegmenterLimits,
+    ) -> Result<Self> {
+        let loader = BoundedResourceLoader::new(*limits);
+        let bytes = loader.read_file_bytes(path)?;
+        let text = std::str::from_utf8(&bytes).map_err(|e| {
+            SpacyError::InvalidInput(format!(
+                "external user stem lexicon for '{}' is not valid UTF-8: {e}",
+                self.lang_code
+            ))
+        })?;
+        let parsed = parse_user_sandhi_stems_tsv(self.lang_code, text, limits)?;
+        self.with_user_stems(parsed)
+    }
+
+    /// Attaches a pre-loaded external `.hfstol` [`FstRuntime`] and its [`FstAnalysisFormat`].
+    #[must_use]
+    pub fn with_external_fst(mut self, fst: FstRuntime, format: FstAnalysisFormat) -> Self {
+        self.external_fst = Some((fst, format));
+        self
+    }
+
+    /// Streams and attaches an external `.hfstol` transducer from `reader` under `limits`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`FstRuntime::from_hfstol_reader`] errors.
+    pub fn with_external_hfstol_reader<R: Read>(
+        mut self,
+        reader: R,
+        format: FstAnalysisFormat,
+        limits: &SegmenterLimits,
+    ) -> Result<Self> {
+        let fst = FstRuntime::from_hfstol_reader(reader, limits)?;
+        self.external_fst = Some((fst, format));
+        Ok(self)
+    }
+
+    /// Loads and attaches an external `.hfstol` transducer from `path` under `limits`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`FstRuntime::from_hfstol_file`] errors.
+    pub fn with_external_hfstol_file(
+        mut self,
+        path: impl AsRef<Path>,
+        format: FstAnalysisFormat,
+        limits: &SegmenterLimits,
+    ) -> Result<Self> {
+        let fst = FstRuntime::from_hfstol_file(path, limits)?;
+        self.external_fst = Some((fst, format));
+        Ok(self)
+    }
+
+    /// Returns the canonical ISO language code of this engine.
+    #[must_use]
+    pub const fn lang_code(&self) -> &'static str {
+        self.lang_code
+    }
+
+    /// Returns the maximum decomposition depth permitted per word.
+    #[must_use]
+    pub const fn max_decomp_depth(&self) -> usize {
+        self.max_decomp_depth
+    }
+
+    /// Returns the maximum candidate branches explored per search stage.
+    #[must_use]
+    pub const fn max_branch_candidates(&self) -> usize {
+        self.max_branch_candidates
+    }
+
+    /// Returns `true` when an external `.hfstol` [`FstRuntime`] is attached.
+    #[must_use]
+    pub const fn has_external_fst(&self) -> bool {
+        self.external_fst.is_some()
+    }
+
+    /// Borrows the attached external `.hfstol` [`FstRuntime`], if present.
+    #[must_use]
+    pub fn external_fst(&self) -> Option<&FstRuntime> {
+        self.external_fst.as_ref().map(|(fst, _)| fst)
+    }
+
+    /// Returns `true` when an [`SandhiOovGuesser`] is attached and enabled.
+    #[must_use]
+    pub fn is_oov_guesser_enabled(&self) -> bool {
+        self.enable_oov_guesser && self.oov_guesser.is_some()
+    }
+
+    /// Looks up core dictionary [`SandhiStemEntry`] records matching `stem` exactly.
+    #[must_use]
+    pub fn lookup_stems(&self, stem: &str) -> &[SandhiStemEntry] {
+        let Some(gid) = self.stem_trie.exact_match(stem) else {
+            return &[];
+        };
+        self.stem_groups.get(gid as usize).map_or(&[], Box::as_ref)
+    }
+
+    fn lookup_user_stems(&self, stem: &str) -> &[SandhiStemEntry] {
+        let Some(gid) = self.user_stem_trie.exact_match(stem) else {
+            return &[];
+        };
+        self.user_stem_groups
+            .get(gid as usize)
+            .map_or(&[], Box::as_ref)
+    }
+
+    fn collect_matching_stems<'a>(&'a self, stem: &str) -> Vec<&'a SandhiStemEntry> {
+        let user = self.lookup_user_stems(stem);
+        let core = self.lookup_stems(stem);
+        let mut out = Vec::with_capacity(user.len() + core.len());
+        out.extend(user.iter());
+        out.extend(core.iter());
+        out
+    }
+
+    /// Explores bounded reverse-sandhi and agglutinative suffix decompositions for
+    /// `&view.as_str()[norm_word_span]`, returning all valid [`SandhiAnalysisCandidate`] items
+    /// sorted by total-order tie-break rules.
+    ///
+    /// When an external `.hfstol` [`FstRuntime`] is attached and produces a valid analysis, its
+    /// highest-ranked transduction takes precedence.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if `norm_word_span` is empty or misaligned with UTF-8
+    /// boundaries in `view.as_str()`, or if an attached external `.hfstol` query exceeds visit bounds.
+    pub fn search_candidates(
+        &self,
+        view: &NormalizedView<'_>,
+        norm_word_span: Range<usize>,
+    ) -> Result<Vec<SandhiAnalysisCandidate>> {
+        let norm_text = view.as_str();
+        validate_non_empty_utf8_range(norm_text, &norm_word_span, "sandhi norm_word_span")?;
+        let orig_word_span = view.project_to_original(norm_word_span.clone())?;
+        let norm_word = &norm_text[norm_word_span.clone()];
+        let orig_word = &view.original()[orig_word_span];
+
+        if let Some((ref fst, format)) = self.external_fst {
+            let mut hits = fst.lookup_surface(orig_word)?;
+            if hits.is_empty() && norm_word != orig_word {
+                hits = fst.lookup_surface(norm_word)?;
+            }
+            for (raw_analysis, weight) in hits {
+                let eff_fmt = if matches!(format, FstAnalysisFormat::PlusSeparated)
+                    && !raw_analysis.contains('+')
+                {
+                    FstAnalysisFormat::detect(&raw_analysis)
+                } else {
+                    format
+                };
+                if let Some(parsed) = parse_fst_analysis(&raw_analysis, eff_fmt, weight) {
+                    let constituent = SandhiConstituent {
+                        role: MorphemeRole::Stem,
+                        norm_span: norm_word_span.clone(),
+                        boundary_from_prev: SandhiBoundaryKind::Splittable,
+                        detach_in_clitic_split: false,
+                        lemma: Some(parsed.lemma.clone()),
+                        norm_form: None,
+                        upos: parsed.upos,
+                        feats: parsed.feats,
+                        rule_tag: "EXTERNAL_HFSTOL",
+                    };
+                    return Ok(vec![SandhiAnalysisCandidate {
+                        total_cost: parsed.weight,
+                        piece_count: 1,
+                        leftmost_stem_bytes: norm_word.len(),
+                        lemma_sequence: vec![parsed.lemma],
+                        constituents: vec![constituent],
+                        rule_tag: "EXTERNAL_HFSTOL",
+                    }]);
+                }
+            }
+        }
+
+        if self.max_decomp_depth == 0 {
+            return Ok(Vec::new());
+        }
+
+        let init_bounds: Vec<(usize, usize)> = norm_word
+            .char_indices()
+            .map(|(rel, ch)| {
+                let s = norm_word_span.start + rel;
+                (s, s + ch.len_utf8())
+            })
+            .collect();
+
+        let mut candidates: Vec<SandhiAnalysisCandidate> = Vec::new();
+
+        // 1. Direct stem + right-to-left suffix/enclitic analyses of the full word.
+        for unit in self.analyze_single_unit(
+            norm_word,
+            &init_bounds,
+            u32::MAX,
+            self.max_decomp_depth,
+            SandhiBoundaryKind::Splittable,
+            false,
+        ) {
+            candidates.push(SandhiAnalysisCandidate {
+                total_cost: unit.cost,
+                piece_count: unit.constituents.len(),
+                leftmost_stem_bytes: unit.leftmost_stem_bytes,
+                lemma_sequence: unit.lemmas,
+                constituents: unit.constituents,
+                rule_tag: unit.rule_tag,
+            });
+        }
+
+        if self.max_decomp_depth <= 1
+            || self.max_branch_candidates == 0
+            || self.sandhi_rules.is_empty()
+        {
+            candidates.sort_by(compare_sandhi_candidates);
+            return Ok(candidates);
+        }
+
+        // 2. Bounded multi-constituent reverse-sandhi decomposition search.
+        #[derive(Clone)]
+        struct SandhiSearchState {
+            prefix_constituents: Vec<SandhiConstituent>,
+            prefix_lemmas: Vec<Box<str>>,
+            leftmost_stem_bytes: usize,
+            accum_cost: i64,
+            next_boundary: SandhiBoundaryKind,
+            next_detach_in_clitic: bool,
+            required_right_cat_mask: u32,
+            rem_text: String,
+            rem_bounds: Vec<(usize, usize)>,
+            lead_tag: &'static str,
+        }
+
+        let mut queue: VecDeque<SandhiSearchState> = VecDeque::new();
+        let mut visited: BTreeSet<(usize, usize, String)> = BTreeSet::new();
+        queue.push_back(SandhiSearchState {
+            prefix_constituents: Vec::new(),
+            prefix_lemmas: Vec::new(),
+            leftmost_stem_bytes: 0,
+            accum_cost: 0,
+            next_boundary: SandhiBoundaryKind::Splittable,
+            next_detach_in_clitic: false,
+            required_right_cat_mask: u32::MAX,
+            rem_text: String::from(norm_word),
+            rem_bounds: init_bounds,
+            lead_tag: "SANDHI_SPLIT",
+        });
+
+        let mut explored_branches = 0usize;
+
+        'sandhi_bfs: while let Some(state) = queue.pop_front() {
+            let used_pieces = state.prefix_constituents.len();
+            if used_pieces > 0 {
+                let remaining_depth = self.max_decomp_depth.saturating_sub(used_pieces);
+                if remaining_depth > 0 {
+                    for right_unit in self.analyze_single_unit(
+                        &state.rem_text,
+                        &state.rem_bounds,
+                        state.required_right_cat_mask,
+                        remaining_depth,
+                        state.next_boundary,
+                        state.next_detach_in_clitic,
+                    ) {
+                        let mut full_consts =
+                            Vec::with_capacity(used_pieces + right_unit.constituents.len());
+                        full_consts.extend_from_slice(&state.prefix_constituents);
+                        full_consts.extend(right_unit.constituents);
+
+                        let mut full_lemmas =
+                            Vec::with_capacity(state.prefix_lemmas.len() + right_unit.lemmas.len());
+                        full_lemmas.extend_from_slice(&state.prefix_lemmas);
+                        full_lemmas.extend(right_unit.lemmas);
+
+                        candidates.push(SandhiAnalysisCandidate {
+                            total_cost: state.accum_cost.saturating_add(right_unit.cost),
+                            piece_count: full_consts.len(),
+                            leftmost_stem_bytes: state.leftmost_stem_bytes,
+                            lemma_sequence: full_lemmas,
+                            constituents: full_consts,
+                            rule_tag: state.lead_tag,
+                        });
+                    }
+                }
+            }
+
+            if used_pieces + 1 >= self.max_decomp_depth || state.rem_bounds.is_empty() {
+                continue;
+            }
+
+            let rem_chars: Vec<(usize, char)> = state.rem_text.char_indices().collect();
+            for (char_pos, &(byte_pos, ch)) in rem_chars.iter().enumerate() {
+                let Some(rule_indices) = self.sandhi_buckets.get(&ch) else {
+                    continue;
+                };
+                let tail_at_pos = &state.rem_text[byte_pos..];
+
+                for &rule_idx in rule_indices.iter() {
+                    let rule = &self.sandhi_rules[rule_idx];
+                    if !tail_at_pos.starts_with(rule.surface_pattern.as_ref()) {
+                        continue;
+                    }
+                    let pat_char_len = rule.surface_pattern.chars().count();
+                    let after_pat_char = char_pos + pat_char_len;
+                    if after_pat_char > rem_chars.len() {
+                        continue;
+                    }
+                    let after_pat_byte = byte_pos + rule.surface_pattern.len();
+
+                    // Reconstruct left and right strings.
+                    let left_prefix = &state.rem_text[..byte_pos];
+                    let right_suffix = &state.rem_text[after_pat_byte..];
+
+                    let mut left_restored =
+                        String::with_capacity(left_prefix.len() + rule.left_restoration.len());
+                    left_restored.push_str(left_prefix);
+                    left_restored.push_str(&rule.left_restoration);
+
+                    let mut right_restored =
+                        String::with_capacity(rule.right_restoration.len() + right_suffix.len());
+                    right_restored.push_str(&rule.right_restoration);
+                    right_restored.push_str(right_suffix);
+
+                    // Guard against empty or self-recursive splits.
+                    if left_restored.is_empty()
+                        || right_restored.is_empty()
+                        || right_restored == state.rem_text
+                    {
+                        continue;
+                    }
+                    let left_char_count = left_restored.chars().count();
+                    let right_char_count = right_restored.chars().count();
+                    if left_char_count < rule.min_left_chars
+                        || right_char_count < rule.min_right_chars
+                    {
+                        continue;
+                    }
+
+                    // Build aligned character-to-normalized-byte bounds for left_restored and right_restored.
+                    let split_surface_char = char_pos + rule.left_surface_chars;
+                    let effective_boundary = if rule.boundary_kind == SandhiBoundaryKind::Splittable
+                        && split_surface_char > 0
+                        && split_surface_char < state.rem_bounds.len()
+                    {
+                        SandhiBoundaryKind::Splittable
+                    } else {
+                        SandhiBoundaryKind::FusedAtomic
+                    };
+
+                    let (left_bounds, right_bounds) = match effective_boundary {
+                        SandhiBoundaryKind::Splittable => {
+                            let left_end_b = state.rem_bounds[split_surface_char - 1].1;
+                            let left_start_b = state.rem_bounds[0].0;
+                            let mut lb: Vec<(usize, usize)> = state.rem_bounds[..char_pos].to_vec();
+                            let left_anchor = if char_pos < split_surface_char {
+                                (state.rem_bounds[char_pos].0, left_end_b)
+                            } else {
+                                (left_end_b, left_end_b)
+                            };
+                            let l_rest_chars: Vec<char> = rule.left_restoration.chars().collect();
+                            if l_rest_chars.is_empty() {
+                                if let Some(last) = lb.last_mut() {
+                                    last.1 = left_end_b;
+                                } else {
+                                    lb.push((left_start_b, left_end_b));
+                                }
+                            } else {
+                                for _ in l_rest_chars {
+                                    lb.push(left_anchor);
+                                }
+                            }
+                            if lb.len() != left_char_count {
+                                continue;
+                            }
+
+                            let right_start_b = state.rem_bounds[split_surface_char].0;
+                            let right_pat_end_b = if after_pat_char > split_surface_char {
+                                state.rem_bounds[after_pat_char - 1].1
+                            } else {
+                                right_start_b
+                            };
+                            let mut rb: Vec<(usize, usize)> = Vec::with_capacity(right_char_count);
+                            let r_rest_chars: Vec<char> = rule.right_restoration.chars().collect();
+                            if r_rest_chars.is_empty() {
+                                rb.extend_from_slice(&state.rem_bounds[after_pat_char..]);
+                                if let Some(first) = rb.first_mut() {
+                                    first.0 = right_start_b;
+                                }
+                            } else {
+                                for _ in r_rest_chars {
+                                    rb.push((right_start_b, right_pat_end_b));
+                                }
+                                rb.extend_from_slice(&state.rem_bounds[after_pat_char..]);
+                            }
+                            if rb.len() != right_char_count {
+                                continue;
+                            }
+                            (lb, rb)
+                        }
+                        SandhiBoundaryKind::FusedAtomic => {
+                            let fused_end_idx = after_pat_char.saturating_sub(1);
+                            let fused_end_b = state.rem_bounds[fused_end_idx].1;
+                            let left_start_b = state.rem_bounds[0].0;
+                            let mut lb: Vec<(usize, usize)> = state.rem_bounds[..char_pos].to_vec();
+                            let left_anchor = (state.rem_bounds[char_pos].0, fused_end_b);
+                            let l_rest_chars: Vec<char> = rule.left_restoration.chars().collect();
+                            if l_rest_chars.is_empty() {
+                                if let Some(last) = lb.last_mut() {
+                                    last.1 = fused_end_b;
+                                } else {
+                                    lb.push((left_start_b, fused_end_b));
+                                }
+                            } else {
+                                for _ in l_rest_chars {
+                                    lb.push(left_anchor);
+                                }
+                            }
+                            if lb.len() != left_char_count {
+                                continue;
+                            }
+
+                            let tail_bounds = &state.rem_bounds[after_pat_char..];
+                            let right_anchor = match tail_bounds.first() {
+                                Some(&(ts, _)) => (ts, ts),
+                                None => (fused_end_b, fused_end_b),
+                            };
+                            let mut rb: Vec<(usize, usize)> = Vec::with_capacity(right_char_count);
+                            for _ in rule.right_restoration.chars() {
+                                rb.push(right_anchor);
+                            }
+                            rb.extend_from_slice(tail_bounds);
+                            if rb.len() != right_char_count {
+                                continue;
+                            }
+                            (lb, rb)
+                        }
+                    };
+
+                    // Verify restored left constituent immediately against dictionary + affix budget.
+                    let max_left_pieces = self.max_decomp_depth.saturating_sub(used_pieces + 1);
+                    if max_left_pieces == 0 {
+                        continue;
+                    }
+                    let left_units = self.analyze_single_unit(
+                        &left_restored,
+                        &left_bounds,
+                        rule.left_category_mask,
+                        max_left_pieces,
+                        state.next_boundary,
+                        state.next_detach_in_clitic,
+                    );
+                    let Some(best_left) = left_units.into_iter().next() else {
+                        continue;
+                    };
+
+                    let next_used = used_pieces + best_left.constituents.len();
+                    if next_used >= self.max_decomp_depth {
+                        continue;
+                    }
+                    let right_start_anchor = right_bounds.first().map_or(0, |b| b.0);
+                    let visit_key = (next_used, right_start_anchor, right_restored.clone());
+                    if !visited.insert(visit_key) {
+                        continue;
+                    }
+
+                    explored_branches += 1;
+                    let mut next_consts = Vec::with_capacity(
+                        state.prefix_constituents.len() + best_left.constituents.len(),
+                    );
+                    next_consts.extend_from_slice(&state.prefix_constituents);
+                    next_consts.extend(best_left.constituents);
+
+                    let mut next_lemmas =
+                        Vec::with_capacity(state.prefix_lemmas.len() + best_left.lemmas.len());
+                    next_lemmas.extend_from_slice(&state.prefix_lemmas);
+                    next_lemmas.extend(best_left.lemmas);
+
+                    let leftmost_bytes = if used_pieces == 0 {
+                        best_left.leftmost_stem_bytes
+                    } else {
+                        state.leftmost_stem_bytes
+                    };
+
+                    queue.push_back(SandhiSearchState {
+                        prefix_constituents: next_consts,
+                        prefix_lemmas: next_lemmas,
+                        leftmost_stem_bytes: leftmost_bytes,
+                        accum_cost: state
+                            .accum_cost
+                            .saturating_add(best_left.cost)
+                            .saturating_add(rule.cost),
+                        next_boundary: effective_boundary,
+                        next_detach_in_clitic: rule.split_in_clitic_mode,
+                        required_right_cat_mask: rule.right_category_mask,
+                        rem_text: right_restored,
+                        rem_bounds: right_bounds,
+                        lead_tag: if used_pieces == 0 {
+                            rule.rule_tag
+                        } else {
+                            state.lead_tag
+                        },
+                    });
+
+                    if explored_branches >= self.max_branch_candidates {
+                        break 'sandhi_bfs;
+                    }
+                }
+            }
+        }
+
+        candidates.sort_by(compare_sandhi_candidates);
+        Ok(candidates)
+    }
+
+    /// Analyzes `&view.as_str()[norm_word_span]` and projects the winning decomposition (or a
+    /// lossless unanalyzed single-word fallback when OOV) back onto `view.original()` under
+    /// `granularity`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpacyError::InvalidInput`] if `norm_word_span` is empty or misaligned with UTF-8
+    /// boundaries, or if an attached external `.hfstol` query exceeds visit bounds.
+    pub fn analyze_and_project(
+        &self,
+        view: &NormalizedView<'_>,
+        norm_word_span: Range<usize>,
+        granularity: SegmentationGranularity,
+    ) -> Result<Vec<RawMorphemeSpan>> {
+        let orig_word_span = view.project_to_original(norm_word_span.clone())?;
+        let candidates = self.search_candidates(view, norm_word_span.clone())?;
+        if let Some(best) = candidates.first() {
+            return project_sandhi_candidate_atomically(view, norm_word_span, best, granularity);
+        }
+
+        let orig_slice = &view.original()[orig_word_span.clone()];
+        let norm_slice = &view.as_str()[norm_word_span];
+        let mut fallback =
+            RawMorphemeSpan::new(orig_word_span, "SANDHI_OOV_WORD").with_lemma(norm_slice);
+        if norm_slice != orig_slice {
+            fallback = fallback.with_norm_form(norm_slice);
+        }
+        let spans = vec![fallback];
+        validate_monotonic_spans(view.original(), &spans)?;
+        Ok(spans)
+    }
+
+    fn analyze_single_unit(
+        &self,
+        unit_text: &str,
+        char_bounds: &[(usize, usize)],
+        outer_category_mask: u32,
+        max_pieces: usize,
+        leading_boundary: SandhiBoundaryKind,
+        leading_detach_in_clitic: bool,
+    ) -> Vec<SingleUnitResolution> {
+        if unit_text.is_empty() || char_bounds.is_empty() || max_pieces == 0 {
+            return Vec::new();
+        }
+
+        let unit_start = char_bounds[0].0;
+        let unit_end = char_bounds[char_bounds.len() - 1].1;
+        let mut resolutions: Vec<SingleUnitResolution> = Vec::new();
+
+        // 1. Direct stem match (requires `!is_bound`).
+        for stem in self.collect_matching_stems(unit_text) {
+            if stem.is_bound || (stem.category_mask & outer_category_mask) == 0 {
+                continue;
+            }
+            let stem_bytes = unit_end.saturating_sub(unit_start);
+            resolutions.push(SingleUnitResolution {
+                cost: stem.base_cost,
+                leftmost_stem_bytes: stem_bytes,
+                constituents: vec![SandhiConstituent {
+                    role: MorphemeRole::Stem,
+                    norm_span: unit_start..unit_end,
+                    boundary_from_prev: leading_boundary,
+                    detach_in_clitic_split: leading_detach_in_clitic,
+                    lemma: Some(stem.lemma.clone()),
+                    norm_form: None,
+                    upos: stem.upos,
+                    feats: stem.feats.clone(),
+                    rule_tag: stem.rule_tag,
+                }],
+                lemmas: vec![stem.lemma.clone()],
+                rule_tag: stem.rule_tag,
+            });
+        }
+
+        if max_pieces <= 1 || self.max_branch_candidates == 0 || self.affix_rules.is_empty() {
+            resolutions.sort_by(compare_unit_resolutions);
+            return resolutions;
+        }
+
+        #[derive(Clone)]
+        struct AffixStripFrame {
+            working_stem: String,
+            bounds: Vec<(usize, usize)>,
+            last_slot: u16,
+            req_cat_mask: u32,
+            req_phon_mask: u32,
+            forb_phon_mask: u32,
+            accum_cost: i64,
+            outer_to_inner_affixes: Vec<SandhiConstituent>,
+        }
+
+        let max_affix_depth = max_pieces - 1;
+        let mut queue: VecDeque<AffixStripFrame> = VecDeque::new();
+        let mut visited: BTreeSet<(usize, u16, String)> = BTreeSet::new();
+        queue.push_back(AffixStripFrame {
+            working_stem: String::from(unit_text),
+            bounds: char_bounds.to_vec(),
+            last_slot: u16::MAX,
+            req_cat_mask: outer_category_mask,
+            req_phon_mask: 0,
+            forb_phon_mask: 0,
+            accum_cost: 0,
+            outer_to_inner_affixes: Vec::new(),
+        });
+
+        let mut explored = 0usize;
+
+        'affix_bfs: while let Some(frame) = queue.pop_front() {
+            if frame.outer_to_inner_affixes.len() >= max_affix_depth {
+                continue;
+            }
+            let next_depth = frame.outer_to_inner_affixes.len() + 1;
+
+            for rule in self.affix_rules.iter() {
+                let slot_ok = if rule.allow_same_slot {
+                    rule.slot <= frame.last_slot
+                } else {
+                    rule.slot < frame.last_slot
+                };
+                if !slot_ok {
+                    continue;
+                }
+
+                let next_cat_mask = frame.req_cat_mask & rule.required_category_mask;
+                if next_cat_mask == 0 {
+                    continue;
+                }
+                let next_req_phon = frame.req_phon_mask | rule.required_phon_mask;
+                let next_forb_phon = frame.forb_phon_mask | rule.forbidden_phon_mask;
+                if (next_req_phon & next_forb_phon) != 0 {
+                    continue;
+                }
+
+                let Some(stem_before_restore) = frame
+                    .working_stem
+                    .strip_suffix(rule.surface_suffix.as_ref())
+                else {
+                    continue;
+                };
+
+                let suffix_chars = rule.surface_suffix.chars().count();
+                if frame.bounds.len() <= suffix_chars {
+                    continue;
+                }
+                let split_idx = frame.bounds.len() - suffix_chars;
+                if split_idx < rule.stem_drop_chars {
+                    continue;
+                }
+
+                let suffix_start_b = frame.bounds[split_idx].0;
+                let suffix_end_b = frame.bounds[frame.bounds.len() - 1].1;
+
+                let mut next_bounds = frame.bounds[..split_idx].to_vec();
+                let mut restored_stem =
+                    String::with_capacity(stem_before_restore.len() + rule.stem_restoration.len());
+
+                if rule.stem_drop_chars == 0 && rule.stem_restoration.is_empty() {
+                    restored_stem.push_str(stem_before_restore);
+                } else {
+                    let keep_chars = split_idx - rule.stem_drop_chars;
+                    for ch in stem_before_restore.chars().take(keep_chars) {
+                        restored_stem.push(ch);
+                    }
+                    let anchor = if rule.stem_drop_chars > 0 {
+                        let first_d = frame.bounds[keep_chars].0;
+                        let last_d = frame.bounds[split_idx - 1].1;
+                        next_bounds.truncate(keep_chars);
+                        (first_d, last_d)
+                    } else if let Some(&last_b) = next_bounds.last() {
+                        last_b
+                    } else {
+                        continue;
+                    };
+
+                    let rest_chars: Vec<char> = rule.stem_restoration.chars().collect();
+                    if rest_chars.is_empty() {
+                        if let Some(last_b) = next_bounds.last_mut() {
+                            last_b.1 = anchor.1;
+                        } else {
+                            continue;
+                        }
+                    } else {
+                        for _ in rest_chars {
+                            next_bounds.push(anchor);
+                        }
+                        restored_stem.push_str(&rule.stem_restoration);
+                    }
+                }
+
+                if next_bounds.len() < rule.min_stem_chars || next_bounds.is_empty() {
+                    continue;
+                }
+                let stem_start_b = next_bounds[0].0;
+                let stem_end_b = next_bounds[next_bounds.len() - 1].1;
+
+                let affix_lemma = rule
+                    .canonical_lemma
+                    .clone()
+                    .unwrap_or_else(|| rule.surface_suffix.clone());
+                let affix_const = SandhiConstituent {
+                    role: rule.role,
+                    norm_span: suffix_start_b..suffix_end_b,
+                    boundary_from_prev: rule.boundary_kind,
+                    detach_in_clitic_split: rule.role == MorphemeRole::Enclitic,
+                    lemma: Some(affix_lemma),
+                    norm_form: rule.norm_override.clone(),
+                    upos: None,
+                    feats: rule.feats.clone(),
+                    rule_tag: rule.rule_tag,
+                };
+
+                let mut next_affixes = frame.outer_to_inner_affixes.clone();
+                next_affixes.push(affix_const);
+                let next_cost = frame.accum_cost.saturating_add(rule.cost);
+
+                let mut matched_dict_stem = false;
+                for stem in self.collect_matching_stems(&restored_stem) {
+                    if (stem.category_mask & next_cat_mask) == 0 {
+                        continue;
+                    }
+                    if (stem.phon_flags & next_req_phon) != next_req_phon {
+                        continue;
+                    }
+                    if (stem.phon_flags & rule.forbidden_phon_mask) != 0 {
+                        continue;
+                    }
+                    matched_dict_stem = true;
+
+                    let mut consts = Vec::with_capacity(1 + next_affixes.len());
+                    consts.push(SandhiConstituent {
+                        role: MorphemeRole::Stem,
+                        norm_span: stem_start_b..stem_end_b,
+                        boundary_from_prev: leading_boundary,
+                        detach_in_clitic_split: leading_detach_in_clitic,
+                        lemma: Some(stem.lemma.clone()),
+                        norm_form: None,
+                        upos: stem.upos,
+                        feats: stem.feats.clone(),
+                        rule_tag: stem.rule_tag,
+                    });
+                    let mut lemmas = Vec::with_capacity(1 + next_affixes.len());
+                    lemmas.push(stem.lemma.clone());
+                    for aff in next_affixes.iter().rev() {
+                        if let Some(ref l) = aff.lemma {
+                            lemmas.push(l.clone());
+                        }
+                        consts.push(aff.clone());
+                    }
+
+                    resolutions.push(SingleUnitResolution {
+                        cost: stem.base_cost.saturating_add(next_cost),
+                        leftmost_stem_bytes: stem_end_b.saturating_sub(stem_start_b),
+                        constituents: consts,
+                        lemmas,
+                        rule_tag: stem.rule_tag,
+                    });
+                }
+
+                if !matched_dict_stem
+                    && self.enable_oov_guesser
+                    && let Some(ref guesser) = self.oov_guesser
+                {
+                    for guess in guesser.guess_stems(&restored_stem, next_cat_mask) {
+                        let mut consts = Vec::with_capacity(1 + next_affixes.len());
+                        consts.push(SandhiConstituent {
+                            role: MorphemeRole::Stem,
+                            norm_span: stem_start_b..stem_end_b,
+                            boundary_from_prev: leading_boundary,
+                            detach_in_clitic_split: leading_detach_in_clitic,
+                            lemma: Some(guess.lemma.clone()),
+                            norm_form: None,
+                            upos: guess.upos,
+                            feats: BTreeMap::new(),
+                            rule_tag: guess.rule_tag,
+                        });
+                        let mut lemmas = Vec::with_capacity(1 + next_affixes.len());
+                        lemmas.push(guess.lemma.clone());
+                        for aff in next_affixes.iter().rev() {
+                            if let Some(ref l) = aff.lemma {
+                                lemmas.push(l.clone());
+                            }
+                            consts.push(aff.clone());
+                        }
+
+                        resolutions.push(SingleUnitResolution {
+                            cost: next_cost.saturating_add(guess.cost_penalty),
+                            leftmost_stem_bytes: stem_end_b.saturating_sub(stem_start_b),
+                            constituents: consts,
+                            lemmas,
+                            rule_tag: guess.rule_tag,
+                        });
+                    }
+                }
+
+                let visit_key = (next_depth, rule.slot, restored_stem.clone());
+                if visited.insert(visit_key) {
+                    explored += 1;
+                    queue.push_back(AffixStripFrame {
+                        working_stem: restored_stem,
+                        bounds: next_bounds,
+                        last_slot: rule.slot,
+                        req_cat_mask: next_cat_mask,
+                        req_phon_mask: next_req_phon,
+                        forb_phon_mask: next_forb_phon,
+                        accum_cost: next_cost,
+                        outer_to_inner_affixes: next_affixes,
+                    });
+                    if explored >= self.max_branch_candidates {
+                        break 'affix_bfs;
+                    }
+                }
+            }
+        }
+
+        resolutions.sort_by(compare_unit_resolutions);
+        resolutions
+    }
+}
+
+fn compare_unit_resolutions(a: &SingleUnitResolution, b: &SingleUnitResolution) -> Ordering {
+    a.cost
+        .cmp(&b.cost)
+        .then_with(|| a.constituents.len().cmp(&b.constituents.len()))
+        .then_with(|| b.leftmost_stem_bytes.cmp(&a.leftmost_stem_bytes))
+        .then_with(|| a.lemmas.cmp(&b.lemmas))
+        .then_with(|| a.rule_tag.cmp(b.rule_tag))
+}
+
+type CompiledSandhiStemTable = (SafeDoubleArrayTrie, Arc<[Box<[SandhiStemEntry]>]>);
+
+fn compile_sandhi_stem_trie(
+    lang_code: &'static str,
+    stems: Vec<SandhiStemEntry>,
+) -> Result<CompiledSandhiStemTable> {
+    if stems.is_empty() {
+        return Ok((SafeDoubleArrayTrie::empty(), Arc::from([])));
+    }
+    let mut grouped: BTreeMap<Box<str>, Vec<SandhiStemEntry>> = BTreeMap::new();
+    for stem in stems {
+        if stem.surface_stem.is_empty() || stem.lemma.is_empty() {
+            return Err(SpacyError::InvalidInput(format!(
+                "SandhiAgglutinativeEngine ({lang_code}) stem surface_stem and lemma must be non-empty"
+            )));
+        }
+        grouped
+            .entry(stem.surface_stem.clone())
+            .or_default()
+            .push(stem);
+    }
+
+    let mut group_vec: Vec<Box<[SandhiStemEntry]>> = Vec::with_capacity(grouped.len());
+    for (_key, mut bucket) in grouped {
+        bucket.sort_by(|a, b| {
+            a.base_cost
+                .cmp(&b.base_cost)
+                .then_with(|| a.lemma.cmp(&b.lemma))
+                .then_with(|| a.category_mask.cmp(&b.category_mask))
+                .then_with(|| a.rule_tag.cmp(b.rule_tag))
+        });
+        group_vec.push(bucket.into_boxed_slice());
+    }
+
+    let mut trie_pairs: Vec<(&str, u32)> = Vec::with_capacity(group_vec.len());
+    for (idx, grp) in group_vec.iter().enumerate() {
+        let id = u32::try_from(idx).map_err(|_| {
+            SpacyError::InvalidInput(String::from(
+                "SandhiAgglutinativeEngine stem group count exceeds u32::MAX",
+            ))
+        })?;
+        trie_pairs.push((grp[0].surface_stem.as_ref(), id));
+    }
+    let trie = SafeDoubleArrayTrie::from_sorted_entries(&trie_pairs)?;
+    Ok((trie, Arc::from(group_vec)))
+}
+
+fn parse_user_sandhi_stems_tsv(
+    lang_code: &'static str,
+    raw_text: &str,
+    limits: &SegmenterLimits,
+) -> Result<Vec<SandhiStemEntry>> {
+    let text = raw_text.strip_prefix('\u{FEFF}').unwrap_or(raw_text);
+    let mut entries = Vec::new();
+    let mut count = 0usize;
+
+    for (line_idx, raw_line) in text.lines().enumerate() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        count += 1;
+        limits.validate_entry_count(count)?;
+
+        let cols: Vec<&str> = trimmed.split('\t').collect();
+        let surf = cols[0].trim();
+        if surf.is_empty() || surf.chars().any(char::is_whitespace) {
+            return Err(SpacyError::InvalidInput(format!(
+                "user stem lexicon ({lang_code}) line {} has empty or whitespace-containing surface stem",
+                line_idx + 1
+            )));
+        }
+        let lemma = cols
+            .get(1)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(surf);
+        let upos = cols
+            .get(2)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .and_then(map_fst_coarse_pos_tag);
+        let cat_mask = match cols.get(3).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            Some(raw_mask) => raw_mask.parse::<u32>().map_err(|_| {
+                SpacyError::InvalidInput(format!(
+                    "user stem lexicon ({lang_code}) line {} invalid u32 category_mask '{raw_mask}'",
+                    line_idx + 1
+                ))
+            })?,
+            None => u32::MAX,
+        };
+
+        let mut entry = SandhiStemEntry::new(surf, lemma, "USER_STEM")
+            .with_category_mask(cat_mask)
+            .with_base_cost(-500);
+        if let Some(pos) = upos {
+            entry = entry.with_upos(pos);
+        }
+        entries.push(entry);
+    }
+
+    Ok(entries)
+}
+
+/// Projects a [`SandhiAnalysisCandidate`] over `&view.as_str()[norm_word_span]` atomically onto
+/// valid, non-empty, non-overlapping UTF-8 base-character spans in `view.original()` according to
+/// `granularity`.
+///
+/// - [`SegmentationGranularity::WordWithMorph`] always emits a single span covering the full
+///   original word while populating `lemma`, UD `feats`, and `sub_morphemes`.
+/// - [`SegmentationGranularity::CliticSplit`] detaches only [`SandhiBoundaryKind::Splittable`]
+///   junctions marked for clitic-level splitting (inter-word consonant/visarga/avagraha sandhi and
+///   outer discourse enclitics) whose right-hand slice begins on a non-combining base character.
+/// - [`SegmentationGranularity::MorphemeSplit`] additionally detaches [`SandhiBoundaryKind::Splittable`]
+///   inflectional suffixes and compound constituents, while the abugida syllable integrity guard
+///   keeps [`SandhiBoundaryKind::FusedAtomic`] vowel coalescences (such as `"चेति"` = `"च"` + `"इति"`)
+///   and dependent-vowel (`Mn`/`Mc`/`Me`) boundaries fused on atomic original byte spans without
+///   empty tokens (`E031`).
+///
+/// # Errors
+///
+/// Returns [`SpacyError::InvalidInput`] if `norm_word_span` or constituent normalized offsets fall
+/// outside `view.as_str()` or fail UTF-8 boundary checks.
+pub fn project_sandhi_candidate_atomically(
+    view: &NormalizedView<'_>,
+    norm_word_span: Range<usize>,
+    candidate: &SandhiAnalysisCandidate,
+    granularity: SegmentationGranularity,
+) -> Result<Vec<RawMorphemeSpan>> {
+    let norm_text = view.as_str();
+    let orig_text = view.original();
+    validate_non_empty_utf8_range(norm_text, &norm_word_span, "sandhi norm_word_span")?;
+    let orig_word_span = view.project_to_original(norm_word_span)?;
+
+    if candidate.constituents.is_empty() {
+        let single = vec![RawMorphemeSpan::new(orig_word_span, candidate.rule_tag)];
+        validate_monotonic_spans(orig_text, &single)?;
+        return Ok(single);
+    }
+
+    // Map each constituent's normalized byte range onto original word bounds monotonically.
+    let mut mapped_constituents: Vec<(&SandhiConstituent, Range<usize>)> =
+        Vec::with_capacity(candidate.constituents.len());
+    for c in &candidate.constituents {
+        if c.norm_span.start > c.norm_span.end || c.norm_span.end > norm_text.len() {
+            return Err(SpacyError::InvalidInput(format!(
+                "SandhiConstituent norm_span ({}..{}) is inverted or exceeds normalized length {}",
+                c.norm_span.start,
+                c.norm_span.end,
+                norm_text.len()
+            )));
+        }
+        if !norm_text.is_char_boundary(c.norm_span.start)
+            || !norm_text.is_char_boundary(c.norm_span.end)
+        {
+            return Err(SpacyError::InvalidInput(format!(
+                "SandhiConstituent norm_span ({}..{}) is misaligned with UTF-8 boundaries",
+                c.norm_span.start, c.norm_span.end
+            )));
+        }
+        let raw_s = map_sandhi_norm_floor(view, c.norm_span.start)
+            .clamp(orig_word_span.start, orig_word_span.end);
+        let raw_e = map_sandhi_norm_ceil(view, c.norm_span.end).clamp(raw_s, orig_word_span.end);
+        mapped_constituents.push((c, raw_s..raw_e));
+    }
+
+    struct AtomicGroup<'a> {
+        orig_span: Range<usize>,
+        members: Vec<(&'a SandhiConstituent, Range<usize>)>,
+    }
+
+    let mut groups: Vec<AtomicGroup<'_>> = Vec::new();
+    let mut claimed_orig_end = orig_word_span.start;
+
+    for (idx, (c, mapped_range)) in mapped_constituents.into_iter().enumerate() {
+        let prev_group_start = groups
+            .last()
+            .map_or(orig_word_span.start, |g| g.orig_span.start);
+        let split_candidate_start = mapped_range.start.max(claimed_orig_end);
+        let can_start_new_group = if idx == 0 {
+            true
+        } else if !c.can_detach_from_prev(granularity)
+            || split_candidate_start <= prev_group_start
+            || split_candidate_start >= orig_word_span.end
+            || mapped_range.end <= split_candidate_start
+        {
+            false
+        } else {
+            // Abugida syllable integrity & whitespace guard: never detach a slice starting with
+            // an abugida combining mark (`Mn`/`Mc`/`Me`) or zero-width joiner, or containing spaces.
+            let right_tail = &orig_text[split_candidate_start..orig_word_span.end];
+            right_tail.chars().next().is_some_and(|first_ch| {
+                !is_combining_mark(first_ch)
+                    && !is_inline_joiner(first_ch)
+                    && !first_ch.is_whitespace()
+            })
+        };
+
+        if idx == 0 {
+            let first_end = mapped_range
+                .end
+                .max(next_utf8_boundary(orig_text, orig_word_span.start))
+                .min(orig_word_span.end);
+            claimed_orig_end = first_end;
+            groups.push(AtomicGroup {
+                orig_span: orig_word_span.start..first_end,
+                members: vec![(c, orig_word_span.start..first_end)],
+            });
+        } else if can_start_new_group {
+            // Close previous group cleanly right at `split_candidate_start` so surface tokens
+            // partition `orig_word_span` contiguously without dropped characters.
+            if let Some(prev_grp) = groups.last_mut() {
+                prev_grp.orig_span.end = split_candidate_start;
+                if let Some(last_mem) = prev_grp.members.last_mut()
+                    && last_mem.1.end < split_candidate_start
+                {
+                    last_mem.1.end = split_candidate_start;
+                }
+            }
+            let grp_end = mapped_range
+                .end
+                .max(next_utf8_boundary(orig_text, split_candidate_start))
+                .min(orig_word_span.end);
+            claimed_orig_end = grp_end;
+            groups.push(AtomicGroup {
+                orig_span: split_candidate_start..grp_end,
+                members: vec![(c, split_candidate_start..grp_end)],
+            });
+        } else if let Some(prev_grp) = groups.last_mut() {
+            let new_end = prev_grp
+                .orig_span
+                .end
+                .max(mapped_range.end)
+                .min(orig_word_span.end);
+            let mem_start = mapped_range
+                .start
+                .max(prev_grp.orig_span.start)
+                .min(new_end);
+            prev_grp.orig_span.end = new_end;
+            claimed_orig_end = new_end;
+            prev_grp.members.push((c, mem_start..new_end));
+        }
+    }
+
+    // Ensure the final group covers up to `orig_word_span.end` contiguously.
+    if let Some(last_grp) = groups.last_mut() {
+        last_grp.orig_span.end = orig_word_span.end;
+        if let Some(last_mem) = last_grp.members.last_mut()
+            && last_mem.1.end < orig_word_span.end
+        {
+            last_mem.1.end = orig_word_span.end;
+        }
+    }
+
+    let mut out: Vec<RawMorphemeSpan> = Vec::with_capacity(groups.len());
+    for grp in groups {
+        let orig_slice = &orig_text[grp.orig_span.clone()];
+        if orig_slice.is_empty() || orig_slice.chars().any(char::is_whitespace) {
+            return Err(SpacyError::InvalidInput(format!(
+                "projected sandhi span ({}..{}) must be non-empty and free of whitespace",
+                grp.orig_span.start, grp.orig_span.end
+            )));
+        }
+
+        if grp.members.len() == 1 {
+            let (m, _) = grp.members[0];
+            let mut span = RawMorphemeSpan::new(grp.orig_span.clone(), m.rule_tag);
+            span.lemma.clone_from(&m.lemma);
+            span.upos = m.upos;
+            span.feats.clone_from(&m.feats);
+            if let Some(ref nf) = m.norm_form {
+                if nf.as_ref() != orig_slice {
+                    span.norm_form = Some(nf.clone());
+                }
+            } else if let Some(ref lem) = m.lemma
+                && matches!(m.role, MorphemeRole::Proclitic | MorphemeRole::Enclitic)
+                && lem.as_ref() != orig_slice
+            {
+                span.norm_form = Some(lem.clone());
+            }
+            out.push(span);
+            continue;
+        }
+
+        // Multi-constituent fused or stem+suffix group.
+        let head = grp.members[0].0;
+        let mut span = RawMorphemeSpan::new(grp.orig_span.clone(), candidate.rule_tag);
+
+        // Distinguish multi-word/clitic vowel-coalescence fusions (e.g. "चेति" = "च" + "इति")
+        // from single-stem + inflectional suffix groups (e.g. "रामस्य" = "राम" + "स्य").
+        let non_suffix_lemmas: Vec<&str> = grp
+            .members
+            .iter()
+            .filter(|(m, _)| m.role != MorphemeRole::Suffix)
+            .filter_map(|(m, _)| m.lemma.as_deref())
+            .collect();
+        let has_fused_atomic_junction = grp.members.iter().skip(1).any(|(m, _)| {
+            m.boundary_from_prev == SandhiBoundaryKind::FusedAtomic
+                && m.role != MorphemeRole::Suffix
+        });
+
+        if non_suffix_lemmas.len() >= 2 || has_fused_atomic_junction {
+            let joined = if non_suffix_lemmas.is_empty() {
+                grp.members
+                    .iter()
+                    .filter_map(|(m, _)| m.lemma.as_deref())
+                    .collect::<Vec<_>>()
+                    .join("+")
+            } else {
+                non_suffix_lemmas.join("+")
+            }
+            .into_boxed_str();
+            span.lemma = Some(joined.clone());
+            span.feats.insert(Box::from("FusedMorphemes"), joined);
+        } else {
+            span.lemma = grp
+                .members
+                .iter()
+                .find(|(m, _)| m.role == MorphemeRole::Stem && m.lemma.is_some())
+                .and_then(|(m, _)| m.lemma.clone())
+                .or_else(|| head.lemma.clone());
+        }
+
+        span.upos = grp
+            .members
+            .iter()
+            .rev()
+            .find(|(m, _)| m.role == MorphemeRole::Stem && m.upos.is_some())
+            .and_then(|(m, _)| m.upos)
+            .or(head.upos);
+
+        for &(m, _) in &grp.members {
+            for (k, v) in &m.feats {
+                span.feats.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+        }
+
+        // Build monotonic, contiguous, non-empty `RawSubMorpheme` slices across `grp.orig_span`.
+        let mut subs: Vec<RawSubMorpheme> = Vec::with_capacity(grp.members.len());
+        let mut sub_cursor = grp.orig_span.start;
+
+        for (mem_idx, &(m, ref mem_range)) in grp.members.iter().enumerate() {
+            let eff_start = if mem_idx == 0 {
+                grp.orig_span.start
+            } else {
+                mem_range.start.max(sub_cursor)
+            };
+            let eff_end = if mem_idx + 1 == grp.members.len() {
+                grp.orig_span.end
+            } else {
+                mem_range.end.min(grp.orig_span.end)
+            };
+
+            if eff_end > eff_start {
+                if let Some(prev) = subs.last_mut()
+                    && prev.orig_span.end < eff_start
+                {
+                    prev.orig_span.end = eff_start;
+                }
+                let mut sub = RawSubMorpheme::new(eff_start..eff_end, m.rule_tag);
+                sub.lemma.clone_from(&m.lemma);
+                sub.upos = m.upos;
+                sub.feats.clone_from(&m.feats);
+                sub_cursor = eff_end;
+                subs.push(sub);
+            } else if let Some(prev) = subs.last_mut() {
+                // Coalesce onto preceding atomic original codepoint slice so `sub_morphemes`
+                // never contains empty or overlapping spans.
+                if let Some(ref next_lem) = m.lemma {
+                    let combined = match &prev.lemma {
+                        Some(existing) => format!("{existing}+{next_lem}"),
+                        None => next_lem.to_string(),
+                    };
+                    prev.lemma = Some(combined.into_boxed_str());
+                }
+                for (k, v) in &m.feats {
+                    prev.feats.entry(k.clone()).or_insert_with(|| v.clone());
+                }
+            }
+        }
+
+        if let Some(last_sub) = subs.last_mut()
+            && last_sub.orig_span.end < grp.orig_span.end
+        {
+            last_sub.orig_span.end = grp.orig_span.end;
+        }
+        span.sub_morphemes = subs;
+        out.push(span);
+    }
+
+    validate_monotonic_spans(orig_text, &out)?;
+    Ok(out)
+}
+
+fn map_sandhi_norm_floor(view: &NormalizedView<'_>, norm_pos: usize) -> usize {
+    if !view.is_modified() {
+        return norm_pos;
+    }
+    let norm_len = view.as_str().len();
+    let orig = view.original();
+    if norm_pos == 0 {
+        return 0;
+    }
+    if norm_pos >= norm_len {
+        return orig.len();
+    }
+    for seg in view.edits() {
+        if norm_pos == seg.norm_range.start {
+            return seg.orig_range.start;
+        }
+        if seg.norm_range.start < norm_pos && norm_pos < seg.norm_range.end {
+            if seg.orig_range.len() == seg.norm_range.len() {
+                let candidate = seg.orig_range.start + (norm_pos - seg.norm_range.start);
+                if orig.is_char_boundary(candidate) {
+                    return candidate;
+                }
+            }
+            return seg.orig_range.start;
+        }
+    }
+    orig.len()
+}
+
+fn map_sandhi_norm_ceil(view: &NormalizedView<'_>, norm_pos: usize) -> usize {
+    if !view.is_modified() {
+        return norm_pos;
+    }
+    let norm_len = view.as_str().len();
+    let orig = view.original();
+    if norm_pos == 0 {
+        return 0;
+    }
+    if norm_pos >= norm_len {
+        return orig.len();
+    }
+    let mut last_exact_end: Option<usize> = None;
+    for seg in view.edits() {
+        if seg.norm_range.end == norm_pos {
+            last_exact_end = Some(seg.orig_range.end);
+        } else if seg.norm_range.start > norm_pos {
+            break;
+        }
+    }
+    if let Some(end_pos) = last_exact_end {
+        return end_pos;
+    }
+    for seg in view.edits() {
+        if seg.norm_range.start < norm_pos && norm_pos < seg.norm_range.end {
+            if seg.orig_range.len() == seg.norm_range.len() {
+                let candidate = seg.orig_range.start + (norm_pos - seg.norm_range.start);
+                if orig.is_char_boundary(candidate) {
+                    return candidate;
+                }
+            }
+            return seg.orig_range.end;
+        }
+    }
+    orig.len()
+}
+
+fn next_utf8_boundary(text: &str, pos: usize) -> usize {
+    if pos >= text.len() {
+        return text.len();
+    }
+    let mut idx = pos + 1;
+    while idx < text.len() && !text.is_char_boundary(idx) {
+        idx += 1;
+    }
+    idx
 }
 
 #[cfg(test)]
@@ -6686,5 +9001,386 @@ P002 S001
         assert_eq!(kasi_word.lemma.as_deref(), Some("käsi"));
         assert_eq!(kasi_word.upos, Some(Pos::Noun));
         assert_eq!(kasi_word.feats.get("Clitic").map(Box::as_ref), Some("Kin"));
+    }
+
+    #[test]
+    fn word_punct_scanner_preserves_indic_abugida_marks_avagraha_pulli_chillus_numerals_and_splits_dandas()
+     {
+        let scanner = WordPunctScanner::with_config(WordPunctScannerConfig::indic_abugida());
+        let line = "धर्म தமிழ் വിദ്യാലയം कोऽहम् उ॰प्र॰ चेति। औषधम्॥ २५० ௨௱௫௰ ൲൰ ൳ रೋಬೋಟ್\u{200c}ಗಳನ್ನು";
+        let tokens = scanner.scan_line(line);
+        let pairs: Vec<(&str, ScannedTokenKind)> = tokens
+            .iter()
+            .map(|t| (&line[t.span.clone()], t.kind))
+            .collect();
+
+        assert_eq!(
+            pairs,
+            vec![
+                ("धर्म", ScannedTokenKind::Word),
+                ("தமிழ்", ScannedTokenKind::Word),
+                ("വിദ്യാലയം", ScannedTokenKind::Word),
+                ("कोऽहम्", ScannedTokenKind::Word),
+                ("उ॰प्र॰", ScannedTokenKind::Word),
+                ("चेति", ScannedTokenKind::Word),
+                ("।", ScannedTokenKind::Punct),
+                ("औषधम्", ScannedTokenKind::Word),
+                ("॥", ScannedTokenKind::Punct),
+                ("२५०", ScannedTokenKind::Numeric),
+                ("௨௱௫௰", ScannedTokenKind::Numeric),
+                ("൲൰", ScannedTokenKind::Numeric),
+                ("൳", ScannedTokenKind::Numeric),
+                ("रೋಬೋಟ್\u{200c}ಗಳನ್ನು", ScannedTokenKind::Word),
+            ]
+        );
+    }
+
+    #[test]
+    fn sandhi_agglutinative_engine_projects_fused_atomic_vs_splittable_across_three_granularities()
+    {
+        use crate::norm::{IndicNormOptions, IndicScript, indic_normalize_view};
+
+        const CAT_PART: u32 = 1 << 0;
+        const CAT_NOUN: u32 = 1 << 1;
+        const CAT_PRON: u32 = 1 << 2;
+
+        let stems = vec![
+            SandhiStemEntry::new("च", "च", "SA_PART")
+                .with_upos(Pos::Cconj)
+                .with_category_mask(CAT_PART),
+            SandhiStemEntry::new("इति", "इति", "SA_PART")
+                .with_upos(Pos::Part)
+                .with_category_mask(CAT_PART),
+            SandhiStemEntry::new("कः", "किम्", "SA_PRON")
+                .with_upos(Pos::Pron)
+                .with_category_mask(CAT_PRON)
+                .with_feat("Case", "Nom"),
+            SandhiStemEntry::new("अहम्", "अस्मद्", "SA_PRON")
+                .with_upos(Pos::Pron)
+                .with_category_mask(CAT_PRON)
+                .with_feat("Person", "1"),
+            SandhiStemEntry::new("राम", "राम", "SA_NOUN")
+                .with_upos(Pos::Noun)
+                .with_category_mask(CAT_NOUN),
+            SandhiStemEntry::new("ആന", "ആന", "ML_NOUN")
+                .with_upos(Pos::Noun)
+                .with_category_mask(CAT_NOUN),
+            SandhiStemEntry::new("അവൻ", "അവൻ", "ML_PRON")
+                .with_upos(Pos::Pron)
+                .with_category_mask(CAT_PRON),
+        ];
+
+        let affixes = vec![
+            // Enclitic `-ഉം` after glide insertion (`ആനയും` -> `ആന` + `യും`, lemma `ഉം`).
+            SandhiAffixRule::new(
+                40,
+                "യും",
+                MorphemeRole::Enclitic,
+                CAT_NOUN | CAT_PRON,
+                "ML_CLIT_UM",
+            )
+            .with_canonical_lemma("ഉം")
+            .with_feat("Clitic", "Um"),
+            // Plural `-കൾ` (`ആനകൾ`) and accusative `-യെ` (`ആനകളെ` -> `-കളെ` or `-കൾ` + `-എ`).
+            SandhiAffixRule::new(20, "स्य", MorphemeRole::Suffix, CAT_NOUN, "SA_GEN_SG")
+                .with_feat("Case", "Gen")
+                .with_feat("Number", "Sing"),
+            // Dependent-vowel-initial instrumental `-ेण` (`रामेण`): starts with `े` (`U+0947` Mc),
+            // so even in `MorphemeSplit` the abugida syllable integrity guard keeps it atomic!
+            SandhiAffixRule::new(20, "ेण", MorphemeRole::Suffix, CAT_NOUN, "SA_INS_SG")
+                .with_boundary_kind(SandhiBoundaryKind::Splittable)
+                .with_feat("Case", "Ins")
+                .with_feat("Number", "Sing"),
+        ];
+
+        let sandhi_rules = vec![
+            // FusedAtomic vowel sandhi: `"चेति"` (`"च"` + `"इति"`, `a + i -> e` matra `े` U+0947).
+            SandhiRewriteRule::new(
+                "े",
+                1,
+                "",
+                "इ",
+                SandhiBoundaryKind::FusedAtomic,
+                "SA_AC_GUNA_E",
+            ),
+            // Splittable visarga + avagraha sandhi: `"कोऽहम्"` -> `"को"` (`"कः"`) + `"ऽहम्"` (`"अहम्"`).
+            SandhiRewriteRule::new(
+                "ोऽ",
+                1,
+                "ः",
+                "अ",
+                SandhiBoundaryKind::Splittable,
+                "SA_VISARGA_AVAGRAHA",
+            ),
+        ];
+
+        let engine = SandhiAgglutinativeEngine::new("sa", stems, affixes, sandhi_rules).unwrap();
+
+        // 1. `"चेति"` (`FusedAtomic`): remains a SINGLE surface token `"चेति"` across ALL 3
+        //    granularities, with `lemma = "च+इति"`, `FusedMorphemes = "च+इति"`, and 2 sub_morphemes.
+        let ceti = "चेति";
+        let ceti_view = NormalizedView::identity(ceti);
+        for gran in [
+            SegmentationGranularity::WordWithMorph,
+            SegmentationGranularity::CliticSplit,
+            SegmentationGranularity::MorphemeSplit,
+        ] {
+            let spans = engine
+                .analyze_and_project(&ceti_view, 0..ceti.len(), gran)
+                .unwrap();
+            assert_eq!(
+                spans.len(),
+                1,
+                "FusedAtomic must stay atomic under {gran:?}"
+            );
+            assert_eq!(&ceti[spans[0].orig_span.clone()], "चेति");
+            assert_eq!(spans[0].lemma.as_deref(), Some("च+इति"));
+            assert_eq!(
+                spans[0].feats.get("FusedMorphemes").map(Box::as_ref),
+                Some("च+इति")
+            );
+            assert_eq!(spans[0].sub_morphemes.len(), 2);
+            assert_eq!(spans[0].sub_morphemes[0].lemma.as_deref(), Some("च"));
+            assert_eq!(spans[0].sub_morphemes[1].lemma.as_deref(), Some("इति"));
+        }
+
+        // 2. `"कोऽहम्"` (`Splittable`): single in `WordWithMorph`, splits into `"को"` + `"ऽहम्"`
+        //    in `CliticSplit` and `MorphemeSplit`.
+        let koham = "कोऽहम्";
+        let koham_view = NormalizedView::identity(koham);
+        let koham_wwm = engine
+            .analyze_and_project(
+                &koham_view,
+                0..koham.len(),
+                SegmentationGranularity::WordWithMorph,
+            )
+            .unwrap();
+        assert_eq!(koham_wwm.len(), 1);
+        assert_eq!(koham_wwm[0].sub_morphemes.len(), 2);
+
+        let koham_cs = engine
+            .analyze_and_project(
+                &koham_view,
+                0..koham.len(),
+                SegmentationGranularity::CliticSplit,
+            )
+            .unwrap();
+        let koham_surfaces: Vec<&str> = koham_cs
+            .iter()
+            .map(|s| &koham[s.orig_span.clone()])
+            .collect();
+        assert_eq!(koham_surfaces, vec!["को", "ऽहम्"]);
+        assert_eq!(koham_cs[0].lemma.as_deref(), Some("किम्"));
+        assert_eq!(koham_cs[1].lemma.as_deref(), Some("अस्मद्"));
+
+        // 3. `"रामस्य"` vs `"रामेण"` in `CliticSplit` and `MorphemeSplit`:
+        //    - `"रामस्य"` keeps suffix attached in `CliticSplit` (`lemma = "राम"`) and splits
+        //      `["राम", "स्य"]` in `MorphemeSplit`.
+        //    - `"रामेण"` keeps dependent-vowel-initial `ेण` attached even in `MorphemeSplit`!
+        let ramasya = "रामस्य";
+        let ramasya_view = NormalizedView::identity(ramasya);
+        let rs_cs = engine
+            .analyze_and_project(
+                &ramasya_view,
+                0..ramasya.len(),
+                SegmentationGranularity::CliticSplit,
+            )
+            .unwrap();
+        assert_eq!(rs_cs.len(), 1);
+        assert_eq!(rs_cs[0].lemma.as_deref(), Some("राम"));
+        assert_eq!(rs_cs[0].feats.get("Case").map(Box::as_ref), Some("Gen"));
+
+        let rs_ms = engine
+            .analyze_and_project(
+                &ramasya_view,
+                0..ramasya.len(),
+                SegmentationGranularity::MorphemeSplit,
+            )
+            .unwrap();
+        let rs_ms_surfaces: Vec<&str> = rs_ms
+            .iter()
+            .map(|s| &ramasya[s.orig_span.clone()])
+            .collect();
+        assert_eq!(rs_ms_surfaces, vec!["राम", "स्य"]);
+
+        let ramena = "रामेण";
+        let ramena_view = NormalizedView::identity(ramena);
+        let rn_ms = engine
+            .analyze_and_project(
+                &ramena_view,
+                0..ramena.len(),
+                SegmentationGranularity::MorphemeSplit,
+            )
+            .unwrap();
+        assert_eq!(
+            rn_ms.len(),
+            1,
+            "dependent vowel matra must never detach alone"
+        );
+        assert_eq!(&ramena[rn_ms[0].orig_span.clone()], "रामेण");
+        assert_eq!(rn_ms[0].lemma.as_deref(), Some("राम"));
+        assert_eq!(rn_ms[0].feats.get("Case").map(Box::as_ref), Some("Ins"));
+        assert_eq!(rn_ms[0].sub_morphemes.len(), 2);
+
+        // 4. Malayalam archaic 9-byte ZWJ chillu (`"അവൻ\u{200D}"` = `\u{0D05}\u{0D35}\u{0D28}\u{0D4D}\u{200D}`)
+        //    normalized to 3-byte atomic chillu (`"അവൻ"`) reverse-projects onto full 15 original bytes!
+        let archaic_avan = "\u{0D05}\u{0D35}\u{0D28}\u{0D4D}\u{200D}";
+        let ml_view = indic_normalize_view(
+            archaic_avan,
+            IndicScript::Malayalam,
+            &IndicNormOptions::default(),
+        );
+        assert!(ml_view.is_modified());
+        assert_eq!(ml_view.as_str(), "അവൻ");
+        let ml_spans = engine
+            .analyze_and_project(
+                &ml_view,
+                0..ml_view.as_str().len(),
+                SegmentationGranularity::CliticSplit,
+            )
+            .unwrap();
+        assert_eq!(ml_spans.len(), 1);
+        assert_eq!(ml_spans[0].orig_span, 0..archaic_avan.len());
+        assert_eq!(ml_spans[0].lemma.as_deref(), Some("അവൻ"));
+    }
+
+    #[test]
+    fn sandhi_agglutinative_engine_enforces_bounds_tie_breaks_oov_guesser_user_stems_and_hfstol() {
+        const CAT_NOUN: u32 = 1;
+
+        // Homograph / equal-cost tie-break + depth/branch caps + OOV guesser + external overrides:
+        let stems = vec![
+            SandhiStemEntry::new("ಮನೆ", "ಮನೆ", "KN_NOUN")
+                .with_upos(Pos::Noun)
+                .with_category_mask(CAT_NOUN),
+            // Two equal-cost stems of identical length to test lexicographic lemma tie-break:
+            SandhiStemEntry::new("ಕರ", "ಕರ_b", "KN_B")
+                .with_upos(Pos::Noun)
+                .with_category_mask(CAT_NOUN),
+            SandhiStemEntry::new("ಕರ", "ಕರ_a", "KN_A")
+                .with_upos(Pos::Noun)
+                .with_category_mask(CAT_NOUN),
+        ];
+
+        let affixes = vec![
+            SandhiAffixRule::new(30, "ಗಳನ್ನು", MorphemeRole::Suffix, CAT_NOUN, "KN_PL_ACC")
+                .with_feat("Case", "Acc")
+                .with_feat("Number", "Plur")
+                .with_cost(1_200),
+            SandhiAffixRule::new(20, "ಯಲ್ಲಿ", MorphemeRole::Suffix, CAT_NOUN, "KN_LOC_GLIDE")
+                .with_feat("Case", "Loc")
+                .with_cost(1_000),
+            SandhiAffixRule::new(10, "ಗಳು", MorphemeRole::Suffix, CAT_NOUN, "KN_PL")
+                .with_feat("Number", "Plur")
+                .with_cost(1_000),
+        ];
+
+        // Kannada phonological ending OOV stem guesser (`-ಎ` and inherent `-ಅ` base consonants).
+        let guesser = Arc::new(PhonologicalSuffixGuesser::new(vec![
+            SuffixEndingGuesserRule::exact_suffix("ೆ", 2, CAT_NOUN, "KN_GUESS_E")
+                .with_upos(Pos::Noun)
+                .with_cost_penalty(20_000),
+            SuffixEndingGuesserRule::inherent_consonant_range(
+                0x0C95,
+                0x0CB9,
+                2,
+                CAT_NOUN,
+                "KN_GUESS_A",
+            )
+            .with_upos(Pos::Noun)
+            .with_cost_penalty(20_000),
+        ]));
+
+        let engine = SandhiAgglutinativeEngine::new("kn", stems, affixes, Vec::new())
+            .unwrap()
+            .with_oov_guesser(guesser);
+        assert!(engine.is_oov_guesser_enabled());
+
+        // 1. Lexicographic lemma tie-break (`"ಕರ_a"` beats `"ಕರ_b"` at equal cost/pieces/bytes).
+        let kara_view = NormalizedView::identity("ಕರಗಳು");
+        let kara_cands = engine
+            .search_candidates(&kara_view, 0.."ಕರಗಳು".len())
+            .unwrap();
+        assert!(kara_cands.len() >= 2);
+        assert_eq!(kara_cands[0].lemma_sequence[0].as_ref(), "ಕರ_a");
+
+        // 2. Unseen stem `"ಶಾಲೆ"` in `"ಶಾಲೆಯಲ್ಲಿ"` is inferred by `PhonologicalSuffixGuesser`!
+        let oov_word = "ಶಾಲೆಯಲ್ಲಿ";
+        let oov_view = NormalizedView::identity(oov_word);
+        let oov_cs = engine
+            .analyze_and_project(
+                &oov_view,
+                0..oov_word.len(),
+                SegmentationGranularity::CliticSplit,
+            )
+            .unwrap();
+        assert_eq!(oov_cs.len(), 1);
+        assert_eq!(oov_cs[0].lemma.as_deref(), Some("ಶಾಲೆ"));
+        assert_eq!(oov_cs[0].upos, Some(Pos::Noun));
+        assert_eq!(oov_cs[0].feats.get("Case").map(Box::as_ref), Some("Loc"));
+
+        // Disabling OOV guesser falls back cleanly without error.
+        let no_guess = engine.clone().with_enable_oov_guesser(false);
+        assert!(!no_guess.is_oov_guesser_enabled());
+        assert!(
+            no_guess
+                .search_candidates(&oov_view, 0..oov_word.len())
+                .unwrap()
+                .is_empty()
+        );
+
+        // 3. Depth cap `max_decomp_depth = 1` blocks 2-piece suffix stripping.
+        let depth_1 = engine.clone().with_max_decomp_depth(1);
+        assert!(
+            depth_1
+                .search_candidates(&NormalizedView::identity("ಮನೆಗಳು"), 0.."ಮನೆಗಳು".len())
+                .unwrap()
+                .is_empty()
+        );
+
+        // 4. Bounded user stem TSV loader (with UTF-8 BOM!) overrides OOV guesser and enforces caps.
+        let user_tsv = "\u{FEFF}# Custom Kannada user stems\nಶಾಲೆ\tಶಾಲೆ_ಕಸ್ಟಮ್\tNOUN\t1\n";
+        let with_user = engine
+            .clone()
+            .with_user_stems_reader(user_tsv.as_bytes(), &SegmenterLimits::default())
+            .unwrap();
+        let user_cs = with_user
+            .analyze_and_project(
+                &oov_view,
+                0..oov_word.len(),
+                SegmentationGranularity::CliticSplit,
+            )
+            .unwrap();
+        assert_eq!(user_cs[0].lemma.as_deref(), Some("ಶಾಲೆ_ಕಸ್ಟಮ್"));
+
+        let cap_err = engine.clone().with_user_stems_reader(
+            user_tsv.as_bytes(),
+            &SegmenterLimits::new().with_max_lexicon_entries(0),
+        );
+        assert!(matches!(cap_err, Err(SpacyError::InvalidInput(_))));
+
+        // 5. External synthetic `.hfstol` (`TrMorphTagged` / `mlmorph` `<n><accusative>` style) override.
+        let hfst_bytes =
+            build_minimal_hfstol_bytes(true, &[(&["ആ", "ന", "യ", "െ"], "ആന<n><accusative>", 0.25)]);
+        let hfst_engine = engine
+            .with_external_hfstol_reader(
+                hfst_bytes.as_slice(),
+                FstAnalysisFormat::TrMorphTagged,
+                &SegmenterLimits::default(),
+            )
+            .unwrap();
+        assert!(hfst_engine.has_external_fst());
+        let ml_word = "ആനയെ";
+        let ml_spans = hfst_engine
+            .analyze_and_project(
+                &NormalizedView::identity(ml_word),
+                0..ml_word.len(),
+                SegmentationGranularity::CliticSplit,
+            )
+            .unwrap();
+        assert_eq!(ml_spans.len(), 1);
+        assert_eq!(ml_spans[0].lemma.as_deref(), Some("ആന"));
+        assert_eq!(ml_spans[0].upos, Some(Pos::Noun));
+        assert_eq!(ml_spans[0].feats.get("Case").map(Box::as_ref), Some("Acc"));
     }
 }

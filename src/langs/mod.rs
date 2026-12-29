@@ -1,4 +1,4 @@
-//! Layer 4 catalog and router across all 59 cataloged language groups (60 ISO codes).
+//! Layer 4 catalog and router across all 59 cataloged language groups (60 ISO codes, 52 active).
 //!
 //! Maps every target ISO language code and ISO 639-2/3 alias ([`resolve_segmenter_lang_alias`]) to
 //! its [`EngineArchetype`], Cargo feature gate, implementation status, and explicit error routing
@@ -32,6 +32,7 @@ use crate::engines::{EngineArchetype, RawSegmenter};
 // DD:DQ-87 — Expand LANGUAGE_CATALOG to 59 language groups (60 ISO features) and route unimplemented Indic packs to SpacyError::Unimplemented { deferred_id: "O-5" }.
 // DD:DQ-92 — Resolve ISO 639-2/3 three-letter aliases for all 20 scheduled Indic languages to canonical catalog codes.
 // DD:DQ-93 — Activate 7 Indo-Aryan rule-pack languages (as, gu, hi, mr, ne, or, pa) in LANGUAGE_CATALOG (47 active ISO codes, 13 deferred O-5).
+// DD:DQ-95 — Activate 5 Archetype B Indic languages (kn, ml, sa, ta, te) in LANGUAGE_CATALOG (52 active ISO codes, 8 deferred O-5).
 // DD:O-4 — Preserve historical deferred_id metadata on Korean (ko) and Japanese (ja) catalog entries after O-4 closure.
 // DD:O-5 — Track deferred scheduled Indic language packs in LANGUAGE_CATALOG.
 
@@ -372,7 +373,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-5",
         feature_name: "lang-kn",
         is_feature_enabled: cfg!(feature = "lang-kn"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "ko",
@@ -435,7 +436,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-5",
         feature_name: "lang-ml",
         is_feature_enabled: cfg!(feature = "lang-ml"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "mni",
@@ -552,7 +553,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-5",
         feature_name: "lang-sa",
         is_feature_enabled: cfg!(feature = "lang-sa"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "sat",
@@ -606,7 +607,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-5",
         feature_name: "lang-ta",
         is_feature_enabled: cfg!(feature = "lang-ta"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "te",
@@ -615,7 +616,7 @@ pub const LANGUAGE_CATALOG: &[LanguageCatalogEntry] = &[
         deferred_id: "O-5",
         feature_name: "lang-te",
         is_feature_enabled: cfg!(feature = "lang-te"),
-        is_implemented: false,
+        is_implemented: true,
     },
     LanguageCatalogEntry {
         lang_code: "th",
@@ -804,8 +805,8 @@ mod tests {
             .iter()
             .filter(|e| !e.is_implemented && e.deferred_id == "O-5")
             .count();
-        assert_eq!(active_count, 47);
-        assert_eq!(deferred_o5_count, 13);
+        assert_eq!(active_count, 52);
+        assert_eq!(deferred_o5_count, 8);
 
         let indic_aliases = [
             ("hin", "hi"),

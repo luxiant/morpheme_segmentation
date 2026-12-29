@@ -1,10 +1,11 @@
-//! Archetype B agglutinative, affix/clitic, RTL, and FST language packs (`ar`, `fa`, `fi`,
-//! `he`, `hu`, `id`/`ms`, `tl`, `tr`, and `ur`).
+//! Archetype B agglutinative, affix/clitic, reverse-sandhi, RTL, and FST language packs (`ar`,
+//! `fa`, `fi`, `he`, `hu`, `id`/`ms`, `kn`, `ml`, `sa`, `ta`, `te`, `tl`, `tr`, and `ur`).
 //!
-//! Routes all ten active Archetype B ISO language codes across nine language groups — Arabic
-//! (`ar`), Persian (`fa`), Finnish (`fi`), Hebrew (`he`), Hungarian (`hu`), Indonesian (`id`),
-//! Malay (`ms`), Tagalog (`tl`), Turkish (`tr`), and Urdu (`ur`) — and binds `STOP_WORDS`,
-//! `LIKE_NUM`, `IS_CURRENCY`, and right-to-left `WritingSystem` metadata onto [`LanguageDefaults`].
+//! Routes all fifteen active Archetype B ISO language codes across fourteen language groups —
+//! Arabic (`ar`), Persian (`fa`), Finnish (`fi`), Hebrew (`he`), Hungarian (`hu`), Indonesian
+//! (`id`), Kannada (`kn`), Malayalam (`ml`), Malay (`ms`), Sanskrit (`sa`), Tamil (`ta`), Telugu
+//! (`te`), Tagalog (`tl`), Turkish (`tr`), and Urdu (`ur`) — and binds `STOP_WORDS`, `LIKE_NUM`,
+//! `IS_CURRENCY`, and right-to-left `WritingSystem` metadata onto [`LanguageDefaults`].
 
 use std::sync::Arc;
 
@@ -15,6 +16,11 @@ use std::sync::Arc;
     feature = "lang-he",
     feature = "lang-hu",
     feature = "lang-id",
+    feature = "lang-kn",
+    feature = "lang-ml",
+    feature = "lang-sa",
+    feature = "lang-ta",
+    feature = "lang-te",
     feature = "lang-tl",
     feature = "lang-tr",
     feature = "lang-ur"
@@ -42,7 +48,14 @@ use crate::engines::RawSegmenter;
 // DD:DQ-64 — Bind clean-room Finnish Kotus segmenter, STOP_WORDS, and LIKE_NUM defaults.
 // DD:DQ-65 — Bind clean-room Hungarian Wiktionary segmenter, STOP_WORDS, and LIKE_NUM defaults.
 // DD:DQ-66 — Propagate SpacyError::Config for Uralic/Turkic segmenters without bundled-dicts and eliminate runtime O-3 branches.
-// DD:O-3 — Complete and close all ten Archetype B ISO language packs.
+// DD:DQ-95 — Activate Sanskrit (sa) and four Dravidian languages (ta, ml, te, kn) under Archetype B.
+// DD:DQ-97 — Bind Sanskrit Devanagari reverse-sandhi segmenter, STOP_WORDS, and LIKE_NUM defaults.
+// DD:DQ-98 — Bind Tamil Nannool reverse-punarchi segmenter, STOP_WORDS, and LIKE_NUM defaults.
+// DD:DQ-99 — Bind Malayalam mlmorph segmenter, STOP_WORDS, and LIKE_NUM defaults.
+// DD:DQ-100 — Bind Telugu and Kannada reverse-sandhi/guesser segmenters, STOP_WORDS, and LIKE_NUM defaults.
+// DD:DQ-101 — Isolate *_lex.rs internals and enforce SpacyError::Config without bundled-dicts across all 15 Archetype B ISO codes.
+// DD:O-3 — Complete and close all ten baseline Archetype B ISO language packs.
+// DD:O-5 — Track scheduled Indic language packs activated in Archetype B.
 
 #[cfg(feature = "lang-ar")]
 pub mod ar;
@@ -73,6 +86,31 @@ mod hu_lex;
 pub mod id;
 #[cfg(feature = "lang-id")]
 mod id_lex;
+
+#[cfg(feature = "lang-kn")]
+pub mod kn;
+#[cfg(feature = "lang-kn")]
+mod kn_lex;
+
+#[cfg(feature = "lang-ml")]
+pub mod ml;
+#[cfg(feature = "lang-ml")]
+mod ml_lex;
+
+#[cfg(feature = "lang-sa")]
+pub mod sa;
+#[cfg(feature = "lang-sa")]
+mod sa_lex;
+
+#[cfg(feature = "lang-ta")]
+pub mod ta;
+#[cfg(feature = "lang-ta")]
+mod ta_lex;
+
+#[cfg(feature = "lang-te")]
+pub mod te;
+#[cfg(feature = "lang-te")]
+mod te_lex;
 
 #[cfg(feature = "lang-tl")]
 pub mod tl;
@@ -110,8 +148,18 @@ pub fn create_archetype_b_segmenter(lang_code: &str) -> Result<Arc<dyn RawSegmen
         "hu" => Ok(Arc::new(hu::HungarianSegmenter::new()?)),
         #[cfg(feature = "lang-id")]
         "id" => Ok(Arc::new(id::MalayIndonesianSegmenter::new()?)),
+        #[cfg(feature = "lang-kn")]
+        "kn" => Ok(Arc::new(kn::KannadaSegmenter::new()?)),
+        #[cfg(feature = "lang-ml")]
+        "ml" => Ok(Arc::new(ml::MalayalamSegmenter::new()?)),
         #[cfg(feature = "lang-ms")]
         "ms" => Ok(Arc::new(id::MalayIndonesianSegmenter::new_malay()?)),
+        #[cfg(feature = "lang-sa")]
+        "sa" => Ok(Arc::new(sa::SanskritSegmenter::new()?)),
+        #[cfg(feature = "lang-ta")]
+        "ta" => Ok(Arc::new(ta::TamilSegmenter::new()?)),
+        #[cfg(feature = "lang-te")]
+        "te" => Ok(Arc::new(te::TeluguSegmenter::new()?)),
         #[cfg(feature = "lang-tl")]
         "tl" => Ok(Arc::new(tl::TagalogAffixSegmenter::new()?)),
         #[cfg(feature = "lang-tr")]
@@ -134,6 +182,11 @@ pub fn create_archetype_b_segmenter(lang_code: &str) -> Result<Arc<dyn RawSegmen
     feature = "lang-he",
     feature = "lang-hu",
     feature = "lang-id",
+    feature = "lang-kn",
+    feature = "lang-ml",
+    feature = "lang-sa",
+    feature = "lang-ta",
+    feature = "lang-te",
     feature = "lang-tl",
     feature = "lang-tr",
     feature = "lang-ur"
@@ -222,6 +275,51 @@ pub(crate) fn configure_archetype_b_defaults(lang_code: &str, defaults: &mut Lan
                 .set_bool_getter(AttrId::IsCurrency, id::ms_is_currency)
                 .expect("AttrId::IsCurrency is a valid boolean lexical attribute");
         }
+        #[cfg(feature = "lang-kn")]
+        "kn" => {
+            defaults.stop_words = kn::KN_STOP_WORDS.iter().map(|&w| String::from(w)).collect();
+            // INVARIANT: `AttrId::LikeNum` is a compile-time boolean lexical flag (`flag_bit().is_some()`).
+            defaults
+                .lex_attr_getters
+                .set_bool_getter(AttrId::LikeNum, kn::kn_like_num)
+                .expect("AttrId::LikeNum is a valid boolean lexical attribute");
+        }
+        #[cfg(feature = "lang-ml")]
+        "ml" => {
+            defaults.stop_words = ml::ML_STOP_WORDS.iter().map(|&w| String::from(w)).collect();
+            // INVARIANT: `AttrId::LikeNum` is a compile-time boolean lexical flag (`flag_bit().is_some()`).
+            defaults
+                .lex_attr_getters
+                .set_bool_getter(AttrId::LikeNum, ml::ml_like_num)
+                .expect("AttrId::LikeNum is a valid boolean lexical attribute");
+        }
+        #[cfg(feature = "lang-sa")]
+        "sa" => {
+            defaults.stop_words = sa::SA_STOP_WORDS.iter().map(|&w| String::from(w)).collect();
+            // INVARIANT: `AttrId::LikeNum` is a compile-time boolean lexical flag (`flag_bit().is_some()`).
+            defaults
+                .lex_attr_getters
+                .set_bool_getter(AttrId::LikeNum, sa::sa_like_num)
+                .expect("AttrId::LikeNum is a valid boolean lexical attribute");
+        }
+        #[cfg(feature = "lang-ta")]
+        "ta" => {
+            defaults.stop_words = ta::TA_STOP_WORDS.iter().map(|&w| String::from(w)).collect();
+            // INVARIANT: `AttrId::LikeNum` is a compile-time boolean lexical flag (`flag_bit().is_some()`).
+            defaults
+                .lex_attr_getters
+                .set_bool_getter(AttrId::LikeNum, ta::ta_like_num)
+                .expect("AttrId::LikeNum is a valid boolean lexical attribute");
+        }
+        #[cfg(feature = "lang-te")]
+        "te" => {
+            defaults.stop_words = te::TE_STOP_WORDS.iter().map(|&w| String::from(w)).collect();
+            // INVARIANT: `AttrId::LikeNum` is a compile-time boolean lexical flag (`flag_bit().is_some()`).
+            defaults
+                .lex_attr_getters
+                .set_bool_getter(AttrId::LikeNum, te::te_like_num)
+                .expect("AttrId::LikeNum is a valid boolean lexical attribute");
+        }
         #[cfg(feature = "lang-tl")]
         "tl" => {
             defaults.stop_words = tl::TL_STOP_WORDS.iter().map(|&w| String::from(w)).collect();
@@ -263,6 +361,11 @@ pub(crate) fn configure_archetype_b_defaults(lang_code: &str, defaults: &mut Lan
     feature = "lang-he",
     feature = "lang-hu",
     feature = "lang-id",
+    feature = "lang-kn",
+    feature = "lang-ml",
+    feature = "lang-sa",
+    feature = "lang-ta",
+    feature = "lang-te",
     feature = "lang-tl",
     feature = "lang-tr",
     feature = "lang-ur"

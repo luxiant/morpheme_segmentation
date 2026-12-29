@@ -47,6 +47,16 @@ use crate::langs::b::he::{HebrewOptions, HebrewSegmenter};
 use crate::langs::b::hu::{HungarianOptions, HungarianSegmenter};
 #[cfg(feature = "lang-id")]
 use crate::langs::b::id::{MalayIndonesianOptions, MalayIndonesianSegmenter};
+#[cfg(feature = "lang-kn")]
+use crate::langs::b::kn::{KannadaOptions, KannadaSegmenter};
+#[cfg(feature = "lang-ml")]
+use crate::langs::b::ml::{MalayalamOptions, MalayalamSegmenter};
+#[cfg(feature = "lang-sa")]
+use crate::langs::b::sa::{SanskritOptions, SanskritSegmenter};
+#[cfg(feature = "lang-ta")]
+use crate::langs::b::ta::{TamilOptions, TamilSegmenter};
+#[cfg(feature = "lang-te")]
+use crate::langs::b::te::{TeluguOptions, TeluguSegmenter};
 #[cfg(feature = "lang-tl")]
 use crate::langs::b::tl::{TagalogAffixOptions, TagalogAffixSegmenter};
 #[cfg(feature = "lang-tr")]
@@ -97,6 +107,8 @@ use crate::limits::SegmenterLimits;
 // DD:DQ-89 — Attach optional HindiMorphOptions post-tokenization lemma, UD Morphology, and Token._.morphemes annotation in blank_with_options.
 // DD:DQ-92 — Resolve ISO 639-2/3 three-letter Indic aliases consistently across blank, LanguageRegistry, and SegmenterTokenizer.v1.
 // DD:DQ-93 — Register all 32 active Archetype A LanguageSpec implementations directly including the 7 new Indo-Aryan rule packs.
+// DD:DQ-95 — Route active Sanskrit and Dravidian Archetype B languages (sa, ta, ml, te, kn) through SegmenterLanguageSpec and BlankOptions.
+// DD:DQ-101 — Bind sanskrit_options, tamil_options, malayalam_options, telugu_options, and kannada_options on BlankOptions with SpacyError::Config on mismatch or missing dicts.
 
 /// Canonical `@tokenizers` factory identifier registered in [`RegistryHub`].
 pub const SEGMENTER_TOKENIZER_FACTORY: &str = "morpheme_segmentation.SegmenterTokenizer.v1";
@@ -314,6 +326,21 @@ pub struct BlankOptions<'a> {
     /// Optional Hungarian (`hu`) Wiktionary / external `.hfstol` configuration and lexicon overrides.
     #[cfg(feature = "lang-hu")]
     pub hungarian_options: Option<HungarianOptions>,
+    /// Optional Sanskrit (`sa`) Devanagari reverse-sandhi / external `.hfstol` configuration and lexicon overrides.
+    #[cfg(feature = "lang-sa")]
+    pub sanskrit_options: Option<SanskritOptions>,
+    /// Optional Tamil (`ta`) Nannool reverse-punarchi / external `.hfstol` configuration and lexicon overrides.
+    #[cfg(feature = "lang-ta")]
+    pub tamil_options: Option<TamilOptions>,
+    /// Optional Malayalam (`ml`) `mlmorph` / external `.hfstol` configuration and lexicon overrides.
+    #[cfg(feature = "lang-ml")]
+    pub malayalam_options: Option<MalayalamOptions>,
+    /// Optional Telugu (`te`) Dravidian reverse-sandhi / external `.hfstol` configuration and lexicon overrides.
+    #[cfg(feature = "lang-te")]
+    pub telugu_options: Option<TeluguOptions>,
+    /// Optional Kannada (`kn`) Dravidian reverse-sandhi, OOV guesser, and external `.hfstol` configuration.
+    #[cfg(feature = "lang-kn")]
+    pub kannada_options: Option<KannadaOptions>,
     /// Optional Korean (`ko`) `Open Korean Text` / external `mecab-ko` configuration and lexicon overrides.
     #[cfg(feature = "lang-ko")]
     pub korean_options: Option<KoreanOptions>,
@@ -393,6 +420,26 @@ impl fmt::Debug for BlankOptions<'_> {
         #[cfg(feature = "lang-hu")]
         {
             s.field("hungarian_options", &self.hungarian_options);
+        }
+        #[cfg(feature = "lang-sa")]
+        {
+            s.field("sanskrit_options", &self.sanskrit_options);
+        }
+        #[cfg(feature = "lang-ta")]
+        {
+            s.field("tamil_options", &self.tamil_options);
+        }
+        #[cfg(feature = "lang-ml")]
+        {
+            s.field("malayalam_options", &self.malayalam_options);
+        }
+        #[cfg(feature = "lang-te")]
+        {
+            s.field("telugu_options", &self.telugu_options);
+        }
+        #[cfg(feature = "lang-kn")]
+        {
+            s.field("kannada_options", &self.kannada_options);
         }
         #[cfg(feature = "lang-ko")]
         {
@@ -550,6 +597,46 @@ impl<'a> BlankOptions<'a> {
     #[must_use]
     pub fn with_hungarian_options(mut self, hungarian_options: HungarianOptions) -> Self {
         self.hungarian_options = Some(hungarian_options);
+        self
+    }
+
+    /// Configures Sanskrit (`sa`) Devanagari reverse-sandhi and custom/external lexicon or `.hfstol` options.
+    #[cfg(feature = "lang-sa")]
+    #[must_use]
+    pub fn with_sanskrit_options(mut self, sanskrit_options: SanskritOptions) -> Self {
+        self.sanskrit_options = Some(sanskrit_options);
+        self
+    }
+
+    /// Configures Tamil (`ta`) Nannool reverse-punarchi and custom/external lexicon or `.hfstol` options.
+    #[cfg(feature = "lang-ta")]
+    #[must_use]
+    pub fn with_tamil_options(mut self, tamil_options: TamilOptions) -> Self {
+        self.tamil_options = Some(tamil_options);
+        self
+    }
+
+    /// Configures Malayalam (`ml`) `mlmorph` and custom/external lexicon or `.hfstol` options.
+    #[cfg(feature = "lang-ml")]
+    #[must_use]
+    pub fn with_malayalam_options(mut self, malayalam_options: MalayalamOptions) -> Self {
+        self.malayalam_options = Some(malayalam_options);
+        self
+    }
+
+    /// Configures Telugu (`te`) Dravidian reverse-sandhi and custom/external lexicon or `.hfstol` options.
+    #[cfg(feature = "lang-te")]
+    #[must_use]
+    pub fn with_telugu_options(mut self, telugu_options: TeluguOptions) -> Self {
+        self.telugu_options = Some(telugu_options);
+        self
+    }
+
+    /// Configures Kannada (`kn`) Dravidian reverse-sandhi, OOV guesser, and custom/external lexicon or `.hfstol` options.
+    #[cfg(feature = "lang-kn")]
+    #[must_use]
+    pub fn with_kannada_options(mut self, kannada_options: KannadaOptions) -> Self {
+        self.kannada_options = Some(kannada_options);
         self
     }
 
@@ -849,6 +936,11 @@ type DirectSegmenterTriple = (&'static str, Arc<dyn RawSegmenter>, bool);
     feature = "lang-tr",
     feature = "lang-fi",
     feature = "lang-hu",
+    feature = "lang-sa",
+    feature = "lang-ta",
+    feature = "lang-ml",
+    feature = "lang-te",
+    feature = "lang-kn",
     feature = "lang-ko",
     feature = "lang-ja"
 ))]
@@ -1020,6 +1112,86 @@ fn extract_custom_direct_segmenter(
             out = Some(("hu", Arc::new(seg), serializable));
         }
     }
+    #[cfg(feature = "lang-sa")]
+    if let Some(mut sa_opts) = options.sanskrit_options.take() {
+        if canonical_target != "sa" {
+            return Err(SpacyError::Config(format!(
+                "BlankOptions::sanskrit_options is only valid for Sanskrit ('sa' / 'san'), found '{lang}'"
+            )));
+        }
+        if sa_opts.limits == SegmenterLimits::new() && options.limits != SegmenterLimits::new() {
+            sa_opts.limits = options.limits;
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !sa_opts.uses_external_resources();
+            let seg = SanskritSegmenter::with_options(sa_opts)?;
+            out = Some(("sa", Arc::new(seg), serializable));
+        }
+    }
+    #[cfg(feature = "lang-ta")]
+    if let Some(mut ta_opts) = options.tamil_options.take() {
+        if canonical_target != "ta" {
+            return Err(SpacyError::Config(format!(
+                "BlankOptions::tamil_options is only valid for Tamil ('ta' / 'tam'), found '{lang}'"
+            )));
+        }
+        if ta_opts.limits == SegmenterLimits::new() && options.limits != SegmenterLimits::new() {
+            ta_opts.limits = options.limits;
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !ta_opts.uses_external_resources();
+            let seg = TamilSegmenter::with_options(ta_opts)?;
+            out = Some(("ta", Arc::new(seg), serializable));
+        }
+    }
+    #[cfg(feature = "lang-ml")]
+    if let Some(mut ml_opts) = options.malayalam_options.take() {
+        if canonical_target != "ml" {
+            return Err(SpacyError::Config(format!(
+                "BlankOptions::malayalam_options is only valid for Malayalam ('ml' / 'mal'), found '{lang}'"
+            )));
+        }
+        if ml_opts.limits == SegmenterLimits::new() && options.limits != SegmenterLimits::new() {
+            ml_opts.limits = options.limits;
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !ml_opts.uses_external_resources();
+            let seg = MalayalamSegmenter::with_options(ml_opts)?;
+            out = Some(("ml", Arc::new(seg), serializable));
+        }
+    }
+    #[cfg(feature = "lang-te")]
+    if let Some(mut te_opts) = options.telugu_options.take() {
+        if canonical_target != "te" {
+            return Err(SpacyError::Config(format!(
+                "BlankOptions::telugu_options is only valid for Telugu ('te' / 'tel'), found '{lang}'"
+            )));
+        }
+        if te_opts.limits == SegmenterLimits::new() && options.limits != SegmenterLimits::new() {
+            te_opts.limits = options.limits;
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !te_opts.uses_external_resources();
+            let seg = TeluguSegmenter::with_options(te_opts)?;
+            out = Some(("te", Arc::new(seg), serializable));
+        }
+    }
+    #[cfg(feature = "lang-kn")]
+    if let Some(mut kn_opts) = options.kannada_options.take() {
+        if canonical_target != "kn" {
+            return Err(SpacyError::Config(format!(
+                "BlankOptions::kannada_options is only valid for Kannada ('kn' / 'kan'), found '{lang}'"
+            )));
+        }
+        if kn_opts.limits == SegmenterLimits::new() && options.limits != SegmenterLimits::new() {
+            kn_opts.limits = options.limits;
+        }
+        if effective_lang_reg.contains(effective_lang) {
+            let serializable = !kn_opts.uses_external_resources();
+            let seg = KannadaSegmenter::with_options(kn_opts)?;
+            out = Some(("kn", Arc::new(seg), serializable));
+        }
+    }
     #[cfg(feature = "lang-ko")]
     if let Some(ko_opts) = options.korean_options.take() {
         if canonical_target != "ko" {
@@ -1062,6 +1234,11 @@ fn extract_custom_direct_segmenter(
     feature = "lang-tr",
     feature = "lang-fi",
     feature = "lang-hu",
+    feature = "lang-sa",
+    feature = "lang-ta",
+    feature = "lang-ml",
+    feature = "lang-te",
+    feature = "lang-kn",
     feature = "lang-ko",
     feature = "lang-ja"
 )))]

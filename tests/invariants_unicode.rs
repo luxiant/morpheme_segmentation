@@ -33,6 +33,11 @@ use spacy_language::tokenizer::DocTokenizer;
 // DD:DQ-90 — Verify ScriptChunker preserves Brahmi 9-block, Ol Chiki, and Meetei Mayek U+ABEC/U+ABED combining clusters without mid-grapheme splits.
 // DD:DQ-91 — Verify IndicScriptNormalizer monotonic projection, Malayalam old ZWJ chillus, Assamese ৰ/ৱ, Odia U+0B48 fix, Sindhi/Kashmiri RTL presets, and lossless orthographic_syllabify.
 // DD:DQ-93 — Verify Doc::text() == input across all 7 new Indo-Aryan rule-pack languages on dandas, matras, nuktas, CRLF, and emojis.
+// DD:DQ-96 — Verify atomic vowel-fusion sandhi projection emits zero empty tokens and preserves Doc::text() == input across all 3 granularities.
+// DD:DQ-97 — Verify Sanskrit Devanagari ac/hal/visarga/avagraha sandhi, dandas, and numerals reconstruct losslessly across all 3 granularities.
+// DD:DQ-98 — Verify Tamil pulli, Nannool reverse-punarchi, clitics, and traditional numerals ௰/௱/௲ reconstruct losslessly across all 3 granularities.
+// DD:DQ-99 — Verify Malayalam archaic 9B -> 3B ZWJ chillu contractions, 10 cases, and traditional numerals ൰..൸ reconstruct losslessly across all 3 granularities.
+// DD:DQ-100 — Verify Telugu and Kannada sandhi, irregular obliques, ZWNJ loanword plurals, and OOV stem guesser reconstruct losslessly across all 3 granularities.
 
 #[test]
 fn empty_and_whitespace_only_inputs_preserve_exact_text() {
@@ -1361,4 +1366,281 @@ fn indic_multiscript_normalizer_syllabifier_chunker_and_indo_aryan_packs_preserv
     }
     let projected_doc = build_lossless_doc(Arc::new(Vocab::new()), hi_mixed, &spans).unwrap();
     assert_eq!(projected_doc.text(), hi_mixed);
+}
+
+#[cfg(feature = "lang-sa")]
+#[test]
+fn sanskrit_sandhi_and_avagraha_preserve_lossless_text_across_all_three_granularities() {
+    use morpheme_segmentation::{BlankOptions, SanskritOptions, blank_with_options};
+
+    let custom_stems = ["च", "इति", "किम्", "अस्मद्", "को", "अहम्", "धर्म", "बल", "बुद्धि"];
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  चेति कोऽहम् । यस्य बुद्धिर्बलं तस्य निर्बुद्धेस्तु कुतो बलम्? 👨‍👩‍👧‍👦🦀\r\n\tउ॰प्र॰ १०८ ॥  ",
+        "मनसि व्याकुले चक्षुः पश्यन्नपि न पश्यति । हितम् आरण्यं औषधम् ॥",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        let custom_nlp = blank_with_options(
+            "sa",
+            BlankOptions::new()
+                .with_granularity(gran)
+                .with_register_extensions(true)
+                .with_sanskrit_options(SanskritOptions::new().with_replace_stems(custom_stems)),
+        )
+        .unwrap();
+        for &input in &cases {
+            let doc = custom_nlp.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+
+        #[cfg(feature = "bundled-dicts")]
+        {
+            let bundled_nlp = blank_with_options(
+                "sa",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_register_extensions(true),
+            )
+            .unwrap();
+            for &input in &cases {
+                let doc = bundled_nlp.call(input).unwrap();
+                assert_eq!(doc.text(), input);
+                for tok in doc.iter() {
+                    assert!(!tok.text().is_empty());
+                }
+            }
+            // Vowel-fusion ac-sandhi "चेति" must never split mid-akshara into an empty or unaligned span.
+            let cheti = bundled_nlp.call("चेति").unwrap();
+            assert_eq!(cheti.text(), "चेति");
+            assert_eq!(cheti.len(), 1);
+            assert_eq!(cheti.get(0).unwrap().text(), "चेति");
+        }
+    }
+}
+
+#[cfg(feature = "lang-ta")]
+#[test]
+fn tamil_pulli_punarchi_and_traditional_numerals_preserve_lossless_text_across_all_granularities() {
+    use morpheme_segmentation::{BlankOptions, TamilOptions, blank_with_options};
+
+    let custom_stems = ["மரம்", "மலை", "வீடு", "குழந்தை", "பார்", "படி"];
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  திரு. குமார் மரத்தில் மலையும் பார்த்தார்! ௰ ௱ ௲ ௨௰ 👨‍👩‍👧‍👦🦀\r\n\tபத்தெ\u{0BBE}ன்பது யு.கே.  ",
+        "வீட்டில் குழந்தைகள் புத்தகங்களைப் படிக்கிறார்கள்.",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        let custom_nlp = blank_with_options(
+            "ta",
+            BlankOptions::new()
+                .with_granularity(gran)
+                .with_register_extensions(true)
+                .with_tamil_options(TamilOptions::new().with_replace_stems(custom_stems)),
+        )
+        .unwrap();
+        for &input in &cases {
+            let doc = custom_nlp.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+
+        #[cfg(feature = "bundled-dicts")]
+        {
+            let bundled_nlp = blank_with_options(
+                "ta",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_register_extensions(true),
+            )
+            .unwrap();
+            for &input in &cases {
+                let doc = bundled_nlp.call(input).unwrap();
+                assert_eq!(doc.text(), input);
+                for tok in doc.iter() {
+                    assert!(!tok.text().is_empty());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "lang-ml")]
+#[test]
+fn malayalam_archaic_chillus_and_traditional_numerals_preserve_lossless_text_across_all_granularities()
+ {
+    use morpheme_segmentation::{BlankOptions, MalayalamOptions, blank_with_options};
+
+    let custom_stems = ["കേരളം", "ആന", "മരം", "കുട്ടി", "ആടുക", "പഠിക്കുക"];
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  കേരളത്തി\u{0D32}\u{0D4D}\u{200D} ആനയും മരങ്ങളും ഉണ്ട്! ൰ ൱ ൲ ൳ 👨‍👩‍👧‍👦🦀\r\n\tഒ\u{0D28}\u{0D4D}\u{200D}പത് എന്താണ്\u{200C}?  ",
+        "കുട്ടികൾക്ക് ആടിക്കൊണ്ടിരിക്കുന്നു; നീലത്താമര പൂത്തു.",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        let custom_nlp = blank_with_options(
+            "ml",
+            BlankOptions::new()
+                .with_granularity(gran)
+                .with_register_extensions(true)
+                .with_malayalam_options(MalayalamOptions::new().with_replace_stems(custom_stems)),
+        )
+        .unwrap();
+        for &input in &cases {
+            let doc = custom_nlp.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+
+        #[cfg(feature = "bundled-dicts")]
+        {
+            let bundled_nlp = blank_with_options(
+                "ml",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_register_extensions(true),
+            )
+            .unwrap();
+            for &input in &cases {
+                let doc = bundled_nlp.call(input).unwrap();
+                assert_eq!(doc.text(), input);
+                for tok in doc.iter() {
+                    assert!(!tok.text().is_empty());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "lang-te")]
+#[test]
+fn telugu_obliques_and_sandhi_preserve_lossless_text_across_all_three_granularities() {
+    use morpheme_segmentation::{BlankOptions, TeluguOptions, blank_with_options};
+
+    let custom_stems = ["ఇల్లు", "కన్ను", "చేయి", "నీరు", "నది", "పుస్తకము"];
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  డా. రావు ఇంటిలో కంటికి నీటిలో నదియే చూశారు! ఇరవ\u{0C46}\u{0C56} ౨౦౨౬ 👨‍👩‍👧‍👦🦀\r\n\tయూ.కె. రూ. 100  ",
+        "చేతితో పుస్తకాలు చదివారు; అతనుకూడా వచ్చాడు.",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        let custom_nlp = blank_with_options(
+            "te",
+            BlankOptions::new()
+                .with_granularity(gran)
+                .with_register_extensions(true)
+                .with_telugu_options(TeluguOptions::new().with_replace_stems(custom_stems)),
+        )
+        .unwrap();
+        for &input in &cases {
+            let doc = custom_nlp.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+
+        #[cfg(feature = "bundled-dicts")]
+        {
+            let bundled_nlp = blank_with_options(
+                "te",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_register_extensions(true),
+            )
+            .unwrap();
+            for &input in &cases {
+                let doc = bundled_nlp.call(input).unwrap();
+                assert_eq!(doc.text(), input);
+                for tok in doc.iter() {
+                    assert!(!tok.text().is_empty());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "lang-kn")]
+#[test]
+fn kannada_zwnj_plurals_adesha_sandhi_and_oov_guesser_preserve_lossless_text_across_all_granularities()
+ {
+    use morpheme_segmentation::{BlankOptions, KannadaOptions, blank_with_options};
+
+    let custom_stems = ["ನುಡಿ", "ಮನೆ", "ಶಾಲೆ", "ಹೊಸ", "ಕನ್ನಡ", "ಮಾಡು"];
+    let cases = [
+        "",
+        " \t\r\n\u{3000} ",
+        "  ಯು.ಕೆ. ಶಾಲೆಯೇ ಮನೆಯಲ್ಲಿ ರೋಬೋಟ್\u{200C}ಗಳನ್ನು ಮತ್ತು ಹೊಣೆಗಾರಿಕೆಯನ್ನು ನೋಡುತ್ತಿದೆ! ೧೦೦ ೨೦೨೬ 👨‍👩‍👧‍👦🦀\r\n\tಹೊಸಗನ್ನಡ  ",
+        "ಡಾ. ಕುಮಾರ್ ಡಾಲರ್ಗಳಿಗೆ ಪುಸ್ತಕಗಳನ್ನು ಖರೀದಿಸಲು ಬಂದರು.",
+    ];
+
+    for gran in [
+        SegmentationGranularity::WordWithMorph,
+        SegmentationGranularity::CliticSplit,
+        SegmentationGranularity::MorphemeSplit,
+    ] {
+        let custom_nlp = blank_with_options(
+            "kn",
+            BlankOptions::new()
+                .with_granularity(gran)
+                .with_register_extensions(true)
+                .with_kannada_options(KannadaOptions::new().with_replace_stems(custom_stems)),
+        )
+        .unwrap();
+        for &input in &cases {
+            let doc = custom_nlp.call(input).unwrap();
+            assert_eq!(doc.text(), input);
+            for tok in doc.iter() {
+                assert!(!tok.text().is_empty());
+            }
+        }
+
+        #[cfg(feature = "bundled-dicts")]
+        {
+            let bundled_nlp = blank_with_options(
+                "kn",
+                BlankOptions::new()
+                    .with_granularity(gran)
+                    .with_register_extensions(true),
+            )
+            .unwrap();
+            for &input in &cases {
+                let doc = bundled_nlp.call(input).unwrap();
+                assert_eq!(doc.text(), input);
+                for tok in doc.iter() {
+                    assert!(!tok.text().is_empty());
+                }
+            }
+        }
+    }
 }

@@ -20,6 +20,9 @@
 // DD:DQ-77 — Benchmark Japanese JUMAN 7.0 + Sudachi hybrid lattice segmentation throughput when lang-ja and bundled-dicts are active.
 // DD:DQ-79 — Complete full 39-language-group throughput benchmark workload coverage including Japanese ("ja").
 // DD:DQ-93 — Benchmark Hindi ("hi") Devanagari rule-pack segmentation throughput when lang-hi is active.
+// DD:DQ-97 — Benchmark Sanskrit ("sa") Devanagari reverse-sandhi segmentation throughput when lang-sa and bundled-dicts are active.
+// DD:DQ-98 — Benchmark Tamil ("ta") Nannool reverse-punarchi segmentation throughput when lang-ta and bundled-dicts are active.
+// DD:DQ-99 — Benchmark Malayalam ("ml") mlmorph front-coded agglutinative segmentation throughput when lang-ml and bundled-dicts are active.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -315,6 +318,39 @@ fn main() {
             "राजेंद्र प्रसाद, भारत के पहले राष्ट्रपति, दो कार्यकाल के लिए कार्यालय रखने वाले एकमात्र व्यक्ति हैं।",
         ],
     );
+
+    #[cfg(all(feature = "lang-sa", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "sa-vidyut-sandhi",
+        "sa",
+        &[
+            "अभ्यावहति कल्याणं विविधं वाक् सुभाषिता । मनसि व्याकुले चक्षुः पश्यन्नपि न पश्यति ।",
+            "यस्य बुद्धिर्बलं तस्य निर्बुद्धेस्तु कुतो बलम्? चेति कोऽहम् इति विचारयति ।",
+            "परो अपि हितवान् बन्धुः बन्धुः अपि अहितः परः । अहितः देहजः व्याधिः हितम् आरण्यं औषधम् ॥",
+        ],
+    );
+
+    #[cfg(all(feature = "lang-ta", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "ta-punarchi",
+        "ta",
+        &[
+            "திரு. குமார் மரத்தில் மலையும் பார்த்தார். குழந்தைகள் புத்தகங்களைப் படிக்கிறார்கள்.",
+            "ஆப்பிள் நிறுவனம் யு.கே. தொடக்க நிறுவனத்தை ஒரு லட்சம் கோடிக்கு வாங்கப் பார்க்கிறது.",
+            "மட்டக்களப்பில் பல இடங்களில் வீட்டுத் திட்டங்களுக்கு இன்று அடிக்கல் நாட்டல்.",
+        ],
+    );
+
+    #[cfg(all(feature = "lang-ml", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "ml-mlmorph",
+        "ml",
+        &[
+            "അനാവശ്യമായി കണ്ണിലും മൂക്കിലും വായിലും സ്പർശിക്കാതിരിക്കുക.",
+            "കേരളത്തിലെ വിദ്യാലയത്തിൽ കുട്ടികൾക്ക് പുസ്തകങ്ങളും പഠനസഹായികളും ലഭിച്ചു.",
+            "പതിനൊന്നുപേർ വീതമുള്ള രണ്ടു ടീമുകൾ കളിക്കുന്ന സംഘകായിക വിനോദമാണു ക്രിക്കറ്റ്.",
+        ],
+    );
 }
 
 #[cfg(any(
@@ -334,6 +370,9 @@ fn main() {
             feature = "lang-tr",
             feature = "lang-fi",
             feature = "lang-hu",
+            feature = "lang-sa",
+            feature = "lang-ta",
+            feature = "lang-ml",
             feature = "lang-ko",
             feature = "lang-ja"
         )

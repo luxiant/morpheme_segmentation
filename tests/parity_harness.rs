@@ -42,6 +42,11 @@ use spacy_language::tokenizer::DocTokenizer;
 // DD:DQ-77 — Verify Japanese ("ja") blank pipeline default MorphemeSplit (SplitMode::A) hybrid JUMAN 7.0 + Sudachi segmentation and katuyou lemmas.
 // DD:DQ-79 — Verify >= 28 Japanese offline golden JSONL parity fixtures, Sentencizer, and DocBin round-trips, completing all 40 ISO parity suites.
 // DD:DQ-93 — Verify 7 Indo-Aryan rule-pack languages (hi, mr, gu, pa, or, as, ne) against >= 20 offline golden JSONL parity fixtures each.
+// DD:DQ-97 — Verify Sanskrit ("sa") blank pipeline against >= 25 Devanagari sandhi and sup/tin offline golden JSONL parity fixtures.
+// DD:DQ-98 — Verify Tamil ("ta") blank pipeline against >= 25 Nannool reverse-punarchi and clitic offline golden JSONL parity fixtures.
+// DD:DQ-99 — Verify Malayalam ("ml") blank pipeline against >= 25 smc/mlmorph + spaCy offline golden JSONL parity fixtures.
+// DD:DQ-100 — Verify Telugu ("te") and Kannada ("kn") blank pipelines against >= 25 Dravidian sandhi/oblique offline golden JSONL parity fixtures.
+// DD:DQ-101 — Verify simultaneous expected_tokens, expected_spaces, expected_lemmas, Sentencizer, and DocBin round-trips across all 52 active ISO codes.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParityFixture {
@@ -621,4 +626,38 @@ fn parity_as_matches_clean_room_indic_fixtures() {
 #[test]
 fn parity_ne_matches_spacy_indic_fixtures() {
     run_language_parity_suite_with_upstream("ne", 20, "spacy-3.8.14-indic-v1");
+}
+
+#[cfg(all(feature = "lang-sa", feature = "bundled-dicts"))]
+#[test]
+fn parity_sa_matches_vidyut_kaikki_spacy_sandhi_fixtures() {
+    run_language_parity_suite_with_upstream("sa", 25, "vidyut-mit-kaikki-spacy-3.8.14-clitic-v1");
+}
+
+#[cfg(all(feature = "lang-ta", feature = "bundled-dicts"))]
+#[test]
+fn parity_ta_matches_tamil_toolkit_thamizhi_kaikki_spacy_fixtures() {
+    run_language_parity_suite_with_upstream(
+        "ta",
+        25,
+        "tamil-toolkit-thamizhi-kaikki-spacy-3.8.14-clitic-v1",
+    );
+}
+
+#[cfg(all(feature = "lang-ml", feature = "bundled-dicts"))]
+#[test]
+fn parity_ml_matches_mlmorph_kaikki_spacy_fixtures() {
+    run_language_parity_suite_with_upstream("ml", 25, "mlmorph-mit-kaikki-spacy-3.8.14-clitic-v1");
+}
+
+#[cfg(all(feature = "lang-te", feature = "bundled-dicts"))]
+#[test]
+fn parity_te_matches_clean_room_kaikki_spacy_fixtures() {
+    run_language_parity_suite_with_upstream("te", 25, "kaikki-cc-by-sa-4.0-spacy-3.8.14-clitic-v1");
+}
+
+#[cfg(all(feature = "lang-kn", feature = "bundled-dicts"))]
+#[test]
+fn parity_kn_matches_clean_room_kaikki_spacy_fixtures() {
+    run_language_parity_suite_with_upstream("kn", 25, "kaikki-cc-by-sa-4.0-spacy-3.8.14-clitic-v1");
 }

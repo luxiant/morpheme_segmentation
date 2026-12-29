@@ -6,6 +6,7 @@
 // DD:DQ-16 — Provide dependency-free pure-Rust check-ledger, six-stage CI runner, and release-check gate via cargo xtask.
 // DD:DQ-18 — Read tracked docs/decisions/ registers so CI ledger checks reproduce identically in every clone.
 // DD:DQ-85 — Automate isolated feature sweeps, example/bench builds, doc hygiene, package whitelist, and <10 MiB dry-run release gate.
+// DD:DQ-101 — Expand release-check to 19 bundled .zlib resources, 20 dictionary-backed no-dict checks, and isolated sa/ta/ml profiles.
 // DD:F-4 — Enforce #![deny(unsafe_code)], edition 2024, and deterministic BTreeMap/BTreeSet collections.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -311,7 +312,7 @@ fn run_ci(workspace_root: &Path) -> Result<()> {
 
 const MAX_CRATE_ARCHIVE_BYTES: u64 = 10_485_760; // 10 MiB
 
-const EXPECTED_BUNDLED_ZLIB_RESOURCES: [&str; 14] = [
+const EXPECTED_BUNDLED_ZLIB_RESOURCES: [&str; 19] = [
     "resources/ar_words.zlib",
     "resources/fa_words.zlib",
     "resources/fi_words.zlib",
@@ -319,7 +320,12 @@ const EXPECTED_BUNDLED_ZLIB_RESOURCES: [&str; 14] = [
     "resources/hu_words.zlib",
     "resources/id_words.zlib",
     "resources/ja_words.zlib",
+    "resources/kn_words.zlib",
     "resources/ko_words.zlib",
+    "resources/ml_words.zlib",
+    "resources/sa_words.zlib",
+    "resources/ta_words.zlib",
+    "resources/te_words.zlib",
     "resources/th_words.zlib",
     "resources/tl_words.zlib",
     "resources/tr_words.zlib",
@@ -328,12 +334,15 @@ const EXPECTED_BUNDLED_ZLIB_RESOURCES: [&str; 14] = [
     "resources/zh_dict_small.zlib",
 ];
 
-const ISOLATED_LANG_PROFILES: [&str; 9] = [
+const ISOLATED_LANG_PROFILES: [&str; 12] = [
     "lang-en",
     "lang-hi",
     "lang-ms,bundled-dicts",
     "lang-ar,bundled-dicts",
     "lang-tr,bundled-dicts",
+    "lang-sa,bundled-dicts",
+    "lang-ta,bundled-dicts",
+    "lang-ml,bundled-dicts",
     "lang-zh,bundled-dicts",
     "lang-vi,bundled-dicts",
     "lang-ko,bundled-dicts",
@@ -368,7 +377,7 @@ fn run_release_check(workspace_root: &Path) -> Result<()> {
     )?;
 
     println!(
-        "--- [1c/5] cargo test --no-default-features (15 dictionary-backed languages without bundled-dicts) ---"
+        "--- [1c/5] cargo test --no-default-features (20 dictionary-backed languages without bundled-dicts) ---"
     );
     run_cargo_cmd(
         &cargo_bin,
@@ -377,10 +386,10 @@ fn run_release_check(workspace_root: &Path) -> Result<()> {
             "test",
             "--no-default-features",
             "--features",
-            "lang-ar,lang-fa,lang-fi,lang-he,lang-hu,lang-id,lang-ms,lang-tl,lang-tr,lang-ur,lang-th,lang-zh,lang-vi,lang-ko,lang-ja",
+            "lang-ar,lang-fa,lang-fi,lang-he,lang-hu,lang-id,lang-kn,lang-ml,lang-ms,lang-sa,lang-ta,lang-te,lang-tl,lang-tr,lang-ur,lang-th,lang-zh,lang-vi,lang-ko,lang-ja",
             "--test",
             "pipeline_determinism",
-            "all_15_dictionary_backed_languages_return_config_error_when_bundled_dicts_disabled",
+            "all_20_dictionary_backed_languages_return_config_error_when_bundled_dicts_disabled",
         ],
         &[],
     )?;
@@ -625,8 +634,9 @@ fn audit_package_file_list(cargo_bin: &OsString, workspace_root: &Path) -> Resul
     validate_packaged_paths(&entries)?;
 
     println!(
-        "package whitelist: OK ({} packaged files verified; 14 resources/*.zlib, >=3 examples/*.rs, and 0 internal/test files)",
-        entries.len()
+        "package whitelist: OK ({} packaged files verified; {} resources/*.zlib, >=3 examples/*.rs, and 0 internal/test files)",
+        entries.len(),
+        EXPECTED_BUNDLED_ZLIB_RESOURCES.len()
     );
     Ok(())
 }

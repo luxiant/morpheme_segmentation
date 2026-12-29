@@ -1,4 +1,4 @@
-//! Deterministic pure-Rust word and morpheme segmentation across 46 active language families (47
+//! Deterministic pure-Rust word and morpheme segmentation across 51 active language families (52
 //! active ISO codes out of 60 cataloged ISO features across 59 language families), with pluggable
 //! [`spacy-resf`](https://docs.rs/spacy-resf) pipeline adapters.
 //!
@@ -9,7 +9,7 @@
 //! [`LanguageRegistry`](spacy_language::LanguageRegistry), and
 //! [`RegistryHub`](spacy_infra::registry::RegistryHub)
 //! (`"morpheme_segmentation.SegmenterTokenizer.v1"`). All Rust source code is licensed under
-//! `Apache-2.0`, and the 14 optional compressed core lexicons (`bundled-dicts`) retain their
+//! `Apache-2.0`, and the 19 optional compressed core lexicons (`bundled-dicts`) retain their
 //! attributed upstream data licenses (`Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0`).
 //!
 //! # Design Guarantees
@@ -30,13 +30,13 @@
 //! | Feature | Default | Effect | Dependency Impact |
 //! | --- | --- | --- | --- |
 //! | `default` | Yes | Enables `all-languages` (all 60 cataloged `lang-*` flags, all four engine archetypes, and `bundled-dicts`) | Core `spacy-resf-*` crates only |
-//! | `all-languages` | Yes (via `default`) | Enables `bundled-dicts` and all 60 `lang-*` flags across 59 cataloged language families (47 active ISO codes + 13 planned Indic codes) | Core `spacy-resf-*` crates only |
-//! | `bundled-dicts` | Yes (via `all-languages`) | Embeds 14 compressed core lexicons (up to 2 MiB uncompressed per language) | None |
+//! | `all-languages` | Yes (via `default`) | Enables `bundled-dicts` and all 60 `lang-*` flags across 59 cataloged language families (52 active ISO codes + 8 planned Indic codes) | Core `spacy-resf-*` crates only |
+//! | `bundled-dicts` | Yes (via `all-languages`) | Embeds 19 compressed core lexicons (up to 2 MiB uncompressed per language) | None |
 //! | `archetype-a` | Yes (via `all-languages`) | Enables `engines::rule_pack` compiler (`RulePackSpec`, `RulePackLanguageSpec`, `MorphParadigmAnalyzer`) | None |
-//! | `archetype-b` | Yes (via `all-languages`) | Enables `engines::affix_fst` scanner, three-tier granularity projector, affix machine, three-slot clitic matrix engine, `.hfstol` morphotactic FST engine, and RTL normalizer | None |
+//! | `archetype-b` | Yes (via `all-languages`) | Enables `engines::affix_fst` abugida scanner, three-tier granularity projector, affix machine, three-slot clitic matrix engine, `.hfstol` morphotactic FST engine, `SandhiAgglutinativeEngine`, and RTL normalizer | None |
 //! | `archetype-c` | Yes (via `all-languages`) | Enables `engines::trie_dag` solvers (`DagShortestPathSolver`, `DagWeightedDpSolver`, `BiMmSolver`) and flat-arena `ScrdrTree` | None |
 //! | `archetype-d` | Yes (via `all-languages`) | Enables `engines::morph_lattice` dual `i64` scorers (`HeuristicProfileScorer`, `StaticMatrixScorer`), `CharCategoryOovProvider`, `JoinNumericPass`, `JoinKatakanaOovPass`, `JapaneseSplitMode`, and external MeCab/`mecab-ko`/UniDic/Sudachi static dictionary loader | None |
-//! | `lang-<iso>` | Yes (via `all-languages`) | Selects an individual language with `default-features = false` (`lang-en`, `lang-hi`, `lang-ja`, `lang-ko`, `lang-tr`, `lang-fi`, `lang-hu`, `lang-ar`, `lang-he`, `lang-th`, `lang-zh`, `lang-vi`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
+//! | `lang-<iso>` | Yes (via `all-languages`) | Selects an individual language with `default-features = false` (`lang-en`, `lang-hi`, `lang-sa`, `lang-ta`, `lang-ml`, `lang-te`, `lang-kn`, `lang-ja`, `lang-ko`, `lang-tr`, `lang-fi`, `lang-hu`, `lang-ar`, `lang-he`, `lang-th`, `lang-zh`, `lang-vi`, `lang-ms` -> `lang-id`, etc.) | Activates matching `archetype-*` |
 //!
 //! # Quick Start
 //!
@@ -189,6 +189,27 @@
 //!     assert_eq!(hi_doc.get(0).unwrap().lemma_()?.as_ref(), "लड़का");
 //! }
 //!
+//! #[cfg(all(feature = "lang-sa", feature = "bundled-dicts"))]
+//! {
+//!     let sa_nlp = morpheme_segmentation::blank("sa")?;
+//!     let sa_doc = sa_nlp.call("चेति कोऽहम् ।")?;
+//!     assert_eq!(sa_doc.text(), "चेति कोऽहम् ।");
+//! }
+//!
+//! #[cfg(all(feature = "lang-ta", feature = "bundled-dicts"))]
+//! {
+//!     let ta_nlp = morpheme_segmentation::blank("ta")?;
+//!     let ta_doc = ta_nlp.call("திரு. குமார் மரத்தில் பார்த்தார்.")?;
+//!     assert_eq!(ta_doc.text(), "திரு. குமார் மரத்தில் பார்த்தார்.");
+//! }
+//!
+//! #[cfg(all(feature = "lang-ml", feature = "bundled-dicts"))]
+//! {
+//!     let ml_nlp = morpheme_segmentation::blank("ml")?;
+//!     let ml_doc = ml_nlp.call("കേരളത്തിൽ ആനയും കുട്ടികൾക്ക്.")?;
+//!     assert_eq!(ml_doc.text(), "കേരളത്തിൽ ആനയും കുട്ടികൾക്ക്.");
+//! }
+//!
 //! let nlp = language_with_segmenter(
 //!     "xx",
 //!     std::sync::Arc::new(WhitespaceDemoSegmenter),
@@ -212,7 +233,7 @@
 //! | [`chunk`] | Linear-time paragraph, newline ([`line_chunk_ranges`]), and Unicode script-transition chunking ([`ScriptChunker`], including Brahmi, Ol Chiki, and Meetei Mayek) |
 //! | [`lexicon`] | Immutable [`SafeDoubleArrayTrie`], [`PrefixMatchIter`], [`FstRuntime`], and [`BoundedResourceLoader`] |
 //! | [`engines`] | [`RawSegmenter`] trait, [`SegmentationGranularity`], five-stage pipeline driver, and Archetypes A–D |
-//! | [`langs`] | Static 59-language-group (60 ISO code) catalog, 47 active language packs, ISO 639-2/3 alias resolution ([`resolve_segmenter_lang_alias`]), and explicit error routing |
+//! | [`langs`] | Static 59-language-group (60 ISO code) catalog, 52 active language packs, ISO 639-2/3 alias resolution ([`resolve_segmenter_lang_alias`]), and explicit error routing |
 //! | [`bridge`] | Lossless [`Doc`](spacy_core::Doc) builder, [`SegmenterDocTokenizer`], `Token._.morphemes`, and registry integration |
 //!
 //! # Compatibility and Integration Notes
@@ -224,34 +245,37 @@
 //!   [`register_segmenter_languages`] and [`register_segmenter_registries`], or call [`blank`] /
 //!   [`blank_with_options`] for self-contained pipeline construction (accepting both canonical
 //!   two- or three-letter ISO codes and ISO 639-2/3 aliases via [`resolve_segmenter_lang_alias`]).
-//! - **Active language packs (46 language families / 47 ISO codes):** 32 Archetype A rule-pack
+//! - **Active language packs (51 language families / 52 ISO codes):** 32 Archetype A rule-pack
 //!   languages (`as`, `bg`, `bn`, `ca`, `cs`, `da`, `de`, `el`, `en`, `es`, `fr`, `gu`, `hi`, `hr`,
 //!   `it`, `la`, `lt`, `mk`, `mr`, `nb`, `ne`, `nl`, `or`, `pa`, `pl`, `pt`, `ro`, `ru`, `sk`,
 //!   `sl`, `sv`, and `uk`, including optional [`HindiMorphOptions`], [`LatinEncliticOptions`], and
-//!   [`bn_normalize_view`]), 10 Archetype B agglutinative, affix, clitic, RTL, and FST languages
-//!   (`ar`, `fa`, `fi`, `he`, `hu`, `id`, `ms`, `tl`, `tr`, and `ur`), 3 Archetype C unspaced or
+//!   [`bn_normalize_view`]), 15 Archetype B agglutinative, affix, clitic, reverse-sandhi, RTL, and
+//!   FST ISO language codes across 14 language families (`ar`, `fa`, `fi`, `he`, `hu`, `id`, `kn`,
+//!   `ml`, `ms`, `sa`, `ta`, `te`, `tl`, `tr`, and `ur`), 3 Archetype C unspaced or
 //!   syllable-combining dictionary-graph languages (`th`, `zh`, and `vi`), and 2 Archetype D
 //!   morphological lattice languages (`ko` and `ja`) instantiate validated `spacy-resf` pipelines
 //!   directly via [`blank`], [`blank_with_options`], or [`register_segmenter_languages`] when
 //!   their corresponding `lang-<iso>` Cargo features are enabled. Embedded vocabulary files retain
 //!   their attributed upstream data licenses (`Apache-2.0` for Zemberek-NLP tables in
 //!   `resources/tr_words.zlib` and Open Korean Text core lexicons in `resources/ko_words.zlib`,
-//!   composite `BSD-3-Clause` plus `Apache-2.0` for `JUMAN 7.0` grammar/inflection/connection-matrix/
-//!   stem tables and `Sudachi` character/rewrite definitions in `resources/ja_words.zlib`,
-//!   `CC0-1.0` for `resources/th_words.zlib`, `MIT` for `resources/zh_dict_small.zlib`,
+//!   composite `Apache-2.0` plus `CC BY-SA 4.0` for `tamil-toolkit`, `thamizhi-morph`, and
+//!   Wiktionary Tamil tables in `resources/ta_words.zlib`, composite `BSD-3-Clause` plus
+//!   `Apache-2.0` for `JUMAN 7.0` grammar/inflection/connection-matrix/stem tables and `Sudachi`
+//!   character/rewrite definitions in `resources/ja_words.zlib`, `CC0-1.0` for
+//!   `resources/th_words.zlib`, `MIT` for `resources/zh_dict_small.zlib`,
 //!   `resources/id_words.zlib`, and `resources/fa_words.zlib`, `CC BY 4.0` for NYUAD Camel Morph
 //!   MSA v1.0 tables in `resources/ar_words.zlib` and Kotus `Nykysuomen sanalista 2024` headwords
 //!   in `resources/fi_words.zlib`, `CC BY-SA 4.0` for Wiktionary headwords in
-//!   `resources/vi_words.zlib`, `resources/tl_words.zlib`, `resources/he_words.zlib`, and
-//!   `resources/hu_words.zlib`, and composite `MIT` plus `CC BY-SA 4.0` for
-//!   `resources/ur_words.zlib`). When `bundled-dicts` is disabled, dictionary-backed segmenters
-//!   (`ar`, `fa`, `fi`, `he`, `hu`, `id`, `ja`, `ko`, `ms`, `tl`, `tr`, `ur`, `th`, `zh`, and `vi`)
-//!   require an explicit custom or external lexicon through [`BlankOptions`] rather than degrading
-//!   silently to character or whitespace splitting.
-//! - **Planned Indic catalog entries (13 ISO codes):** The remaining 13 scheduled Indic languages
-//!   registered in [`LANGUAGE_CATALOG`] (`brx`, `doi`, `gom`, `kn`, `ks`, `mai`, `ml`, `mni`, `sa`,
-//!   `sat`, `sd`, `ta`, and `te`) never fall back silently to whitespace splitting; calling an
-//!   enabled planned entry returns
+//!   `resources/vi_words.zlib`, `resources/tl_words.zlib`, `resources/he_words.zlib`,
+//!   `resources/hu_words.zlib`, `resources/te_words.zlib`, and `resources/kn_words.zlib`, and
+//!   composite `MIT` plus `CC BY-SA 4.0` for `resources/ur_words.zlib`, `resources/sa_words.zlib`,
+//!   and `resources/ml_words.zlib`). When `bundled-dicts` is disabled, dictionary-backed
+//!   segmenters (`ar`, `fa`, `fi`, `he`, `hu`, `id`, `ja`, `kn`, `ko`, `ml`, `ms`, `sa`, `ta`,
+//!   `te`, `tl`, `tr`, `ur`, `th`, `zh`, and `vi`) require an explicit custom or external lexicon
+//!   through [`BlankOptions`] rather than degrading silently to character or whitespace splitting.
+//! - **Planned Indic catalog entries (8 ISO codes):** The remaining 8 scheduled Indic languages
+//!   registered in [`LANGUAGE_CATALOG`] (`brx`, `doi`, `gom`, `ks`, `mai`, `mni`, `sat`, and `sd`)
+//!   never fall back silently to whitespace splitting; calling an enabled planned entry returns
 //!   [`SpacyError::Unimplemented`](spacy_infra::error::SpacyError::Unimplemented), while calling a
 //!   disabled `lang-<iso>` feature or an unregistered ISO code returns
 //!   [`SpacyError::Domain`](spacy_infra::error::SpacyError::Domain) (`E048`).
@@ -269,6 +293,8 @@
 // DD:DQ-81 — Unify package and library identifier as morpheme_segmentation v1.0.0.
 // DD:DQ-82 — Enable all-languages (including bundled-dicts) by default while supporting opt-out minimal builds.
 // DD:DQ-83 — Freeze SemVer 1.0 public API surface, isolate internal lexicon helpers, and enforce missing_docs = "deny".
+// DD:DQ-95 — Expose active Sanskrit (sa) and Dravidian (ta, ml, te, kn) Archetype B segmenter types behind lang-* features.
+// DD:DQ-101 — Re-export only public Segmenter, Options, STOP_WORDS, and *_like_num items while keeping *_lex.rs private.
 // DD:rej:copyleft-crate-license — Reject GPL/LGPL crate licensing.
 
 pub mod bridge;
@@ -300,12 +326,16 @@ pub use engines::affix_fst::{
     AnalyzedWord, AppliedAffixStep, CliticAnalysisCandidate, CliticCompatibilityEngine,
     CliticEngineSpec, CliticPrefixEntry, CliticStemEntry, CliticSubPiece, CliticSuffixEntry,
     DEFAULT_MAX_AFFIX_BRANCH_CANDIDATES, DEFAULT_MAX_AFFIX_STRIP_DEPTH,
-    DEFAULT_MAX_CLITIC_CANDIDATES, FstAnalysisFormat, MonotonicEditBuilder, MorphemeRole,
-    MorphotacticCandidate, MorphotacticFstEngine, MorphotacticRootEntry, MorphotacticSuffixRule,
-    ParsedFstAnalysis, RtlCharNormalizer, ScannedToken, ScannedTokenKind, StaticExceptionPiece,
-    StaticWordException, WordPunctScanner, WordPunctScannerConfig, decode_buckwalter_to_arabic,
-    fold_arabic_lookup_char, is_supported_digit, parse_fst_analysis, project_analyzed_word,
-    project_analyzed_words,
+    DEFAULT_MAX_CLITIC_CANDIDATES, DEFAULT_MAX_SANDHI_BRANCH_CANDIDATES,
+    DEFAULT_MAX_SANDHI_DECOMP_DEPTH, EndingMatchKind, FstAnalysisFormat, MonotonicEditBuilder,
+    MorphemeRole, MorphotacticCandidate, MorphotacticFstEngine, MorphotacticRootEntry,
+    MorphotacticSuffixRule, ParsedFstAnalysis, PhonologicalSuffixGuesser, RtlCharNormalizer,
+    SandhiAffixRule, SandhiAgglutinativeEngine, SandhiAnalysisCandidate, SandhiBoundaryKind,
+    SandhiConstituent, SandhiOovCandidate, SandhiOovGuesser, SandhiRewriteRule, SandhiStemEntry,
+    ScannedToken, ScannedTokenKind, StaticExceptionPiece, StaticWordException,
+    SuffixEndingGuesserRule, WordPunctScanner, WordPunctScannerConfig, decode_buckwalter_to_arabic,
+    fold_arabic_lookup_char, is_abugida_combining_mark, is_supported_digit, parse_fst_analysis,
+    project_analyzed_word, project_analyzed_words, project_sandhi_candidate_atomically,
 };
 #[cfg(feature = "archetype-d")]
 pub use engines::morph_lattice::{
@@ -375,6 +405,16 @@ pub use langs::b::id::{
     ID_STOP_WORDS, MS_STOP_WORDS, MalayIndonesianOptions, MalayIndonesianSegmenter, id_is_currency,
     id_like_num, is_invalid_affix_pair, is_precedence_adjusted, ms_is_currency, ms_like_num,
 };
+#[cfg(feature = "lang-kn")]
+pub use langs::b::kn::{KN_STOP_WORDS, KannadaOptions, KannadaSegmenter, kn_like_num};
+#[cfg(feature = "lang-ml")]
+pub use langs::b::ml::{ML_STOP_WORDS, MalayalamOptions, MalayalamSegmenter, ml_like_num};
+#[cfg(feature = "lang-sa")]
+pub use langs::b::sa::{SA_STOP_WORDS, SanskritOptions, SanskritSegmenter, sa_like_num};
+#[cfg(feature = "lang-ta")]
+pub use langs::b::ta::{TA_STOP_WORDS, TamilOptions, TamilSegmenter, ta_like_num};
+#[cfg(feature = "lang-te")]
+pub use langs::b::te::{TE_STOP_WORDS, TeluguOptions, TeluguSegmenter, te_like_num};
 #[cfg(feature = "lang-tl")]
 pub use langs::b::tl::{TL_STOP_WORDS, TagalogAffixOptions, TagalogAffixSegmenter, tl_like_num};
 #[cfg(feature = "lang-tr")]

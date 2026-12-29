@@ -19,12 +19,12 @@ rust-version = "1.95"
 # DD:DQ-48 — Permit <= 2 MiB CC-BY-4.0 vocabulary data in bundled-dicts while isolating copyleft sources.
 # DD:DQ-58 — Expand package SPDX expression with CC-BY-4.0 for bundled Camel Morph Arabic lexicon data.
 license = "Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0"
-repository = "https://github.com/luxiant/morpheme_segmenter"
-homepage = "https://github.com/luxiant/morpheme_segmenter"
+repository = "https://github.com/luxiant/morpheme_segmentation"
+homepage = "https://github.com/luxiant/morpheme_segmentation"
 # DD:DQ-82 — Provide complete crates.io metadata and explicit package file whitelist.
 readme = "README.md"
 documentation = "https://docs.rs/morpheme_segmentation"
-description = "Deterministic pure-Rust word and morpheme segmentation across 39 language families, with pluggable spacy-resf pipeline adapters."
+description = "Deterministic pure-Rust word and morpheme segmentation across 51 active language families, with pluggable spacy-resf pipeline adapters."
 keywords = ["nlp", "tokenization", "morphology", "segmentation", "multilingual"]
 categories = ["text-processing", "internationalization", "science"]
 include = ["/src/**", "/resources/**", "/examples/**", "/Cargo.toml", "/LICENSE", "/NOTICE", "/README.md", "/CHANGELOG.md"]

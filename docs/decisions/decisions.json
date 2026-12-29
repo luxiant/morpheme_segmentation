@@ -753,6 +753,62 @@
       "basis": "6-1 STOP-0·STOP-1·STOP-2에서 실측한 로컬 spaCy 3.8.14·Indic NLP Library·Indic NLP Resources·kaikki Wiktionary 원천 데이터의 오타 보정과 음운 비트벡터 스키마, 7개 인도아리아어 규칙 팩·불용어·픽스처 계수, 그리고 패키징 파일 목록과 아카이브 바이트 크기가 실제 코드 및 배포 게이트와 1:1로 일치하도록 고정하기 위함이다.",
       "source": "6-1 (2026-12-29)",
       "status": "active"
+    },
+    {
+      "id": "DQ-95",
+      "title": "6-2 페이즈 판별선 확정, 아키타입 B 산스크리트·드라비다 5종(sa, ta, ml, te, kn) 활성화 및 O-5 발화 유지",
+      "statement": "6-2 페이즈의 구현 범위를 L3 인도계 역산디·드라비다 후치 교착 공통 서브엔진(SandhiAgglutinativeEngine) 확장, L4 아키타입 B 인도 지정어 5종(산스크리트어 sa, 타밀어 ta, 말라얄람어 ml, 텔루구어 te, 칸나다어 kn) 분절기 및 5종 압축 내장 사전(resources/{sa,ta,ml,te,kn}_words.zlib) 구축, L5 BlankOptions 통합·어휘 속성 바인딩·무사전 에러 계약 20종 확장 및 오프라인 골든 Parity 검증으로 확정하여 누적 활성 범위를 51개 언어군(52개 ISO 코드, 내장 사전 19종)으로 확장한다. 결정 원장의 이연 항목 O-5는 발화 상태를 유지하며, 차기 6-3 대상 다중 스크립트·저자원 8종(sd, ks, gom, sat, mni, mai, doi, brx)만 6-2 완료 시점까지 무음 공백 폴백 없이 Err(SpacyError::Unimplemented { deferred_id: \"O-5\" })를 반환한다.",
+      "basis": "내장 사전과 역산디·교착 분절 엔진이 필요한 인도 고전·드라비다 5종을 수직 완결하여 패키지 용량 예산 안에서 검증한 뒤 잔여 다중 스크립트·저자원 8종 페이즈(6-3)로 넘어가기 위함이다.",
+      "source": "6-2 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-96",
+      "title": "L3 SandhiAgglutinativeEngine 유계 정수 탐색 및 모음 융합 산디의 원자적 바이트 역투영 규격",
+      "statement": "L0~L3 비순환 경계(DQ-9) 안에서 아키타입 B 인도어 5종의 RawSegmenter는 line_chunk_ranges 개행 청킹과 브라흐미 종속 모음·결합 부호·아바그라하(ऽ)·타밀 풀리(்)·말라얄람 원자 칠루(ൺ..ൿ)·ZWNJ/ZWJ를 어절 내부에 보존하는 아부기다 WordPunctScanner 및 L1 indic_normalize_view를 공유한다. L3 src/engines/affix_fst.rs에는 기존 아키타입 B 10개 언어의 하위 호환성을 보존하면서 어간·접어·굴절 어미 트라이와 역산디 경계 전이 규칙(표면 접합부 -> 좌측 말미 복원 + 우측 선두 복원 + 경계 분할 가능 여부)을 고정소수점 i64 정수 비용과 유계 탐색(최대 깊이 6, 분기 64, 결정론적 전순서 타이브레이크)으로 풀이하는 SandhiAgglutinativeEngine을 구현한다. 3단 SegmentationGranularity(WordWithMorph, 기본값 CliticSplit, MorphemeSplit) 투영 시 원문 UTF-8 문자 경계가 나뉘는 담화 접어·자음/비사르가 연음·교착 접사만 독립 토큰으로 분할하고, 단일 아크샤라 또는 종속 모음 부호 내부에서 모음이 융합되어 원문 바이트 절단이 불가능한 구간(예: 산스크리트어 \"चेति\" = \"च\" + \"इति\")은 project_pieces_atomically 규칙으로 원문 바이트 스팬을 단일 토큰으로 유지한 채 분해된 형태소 열을 lemma, UD Morphology, RawMorphemeSpan::sub_morphemes(Token._.morphemes)에 기록한다.",
+      "basis": "브라흐미 아부기다 문자의 종속 모음 융합 연음에서도 빈 토큰 에러(E031)나 UTF-8 코드포인트 중간 절단 없이 F-3 무손실 원문 복원(Doc::text() == input)과 결정론적 형태소 분해를 동시에 보장하기 위함이다.",
+      "source": "6-2 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-97",
+      "title": "산스크리트어(sa) 데바나가리 직접 역산디·어간 분절기 및 sa_words.zlib(MIT + CC BY-SA 4.0) 규격",
+      "statement": "산스크리트어(sa)는 외부 vidyut-* 크레이트 의존성과 vidyut-cheda의 부동소수점(f32) 선형 가중치 모델을 배제하고, 런타임 SLP1 로마자 음역 왕복으로 인한 UTF-8 바이트 오프셋 불일치를 차단하기 위해 데바나가리 UTF-8 직접 매칭 기반 SanskritSegmenter(SanskritOptions)로 구현한다. 기본 내장 사전(resources/sa_words.zlib, MIT + CC BY-SA 4.0 복합 귀속)은 vidyut-prakriya/data/(MIT: dhatupatha.tsv, shabdapatha.tsv 등 어근·명사간·대명사·불변화사)와 vidyut-sandhi 참조 역산디 전이표(ac-sandhi 모음 융합·반모음화, hal-sandhi 자음 동화, visarga-sandhi 비사르가 변이, 아바그라하 ऽ 전모음 복원), 그리고 kaikki.org-dictionary-Sanskrit.jsonl(CC BY-SA 4.0)에서 정제한 비파생 명사간(pratipadika)·불변화사(avyaya)·핵심 체언/용언 굴절 어미(sup/tin)를 비압축 1,800,000B 이하로 직렬화하여 구축하며, 외부 대용량 어휘표 및 .hfstol 주입을 위한 BoundedResourceLoader 슬롯을 제공한다.",
+      "basis": "대용량 부동소수점 모델 없이도 산스크리트어의 대표적 모음·자음·비사르가·아바그라하 산디와 기본 굴절 어간을 데바나가리 원문 바이트 위에서 직접 결정론적으로 분석하기 위함이다.",
+      "source": "6-2 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-98",
+      "title": "타밀어(ta) 나눌(Nannool) 역푸나르치·교착 분절기 및 ta_words.zlib(Apache-2.0 + CC BY-SA 4.0) 규격",
+      "statement": "타밀어(ta)는 tamil-hyphen 및 외부 Foma 바이너리(flookup) 프로세스 실행기를 배제하고 순수 안전 Rust TamilSegmenter(TamilOptions)로 구현한다. 기본 내장 사전(resources/ta_words.zlib, Apache-2.0 + CC BY-SA 4.0 복합 귀속)은 tamil-toolkit(Apache-2.0: tamil-punarchi 나눌 연음 규칙, tamil-morph 접어·명사·동사 TOML 어휘·패러다임, tamil-tokenize 불용어, tamil-numerals 수사), thamizhi-morph(Apache-2.0: 출처 검증된 고유 어간 및 18동사류·명사 굴절 체계), 그리고 kaikki.org-dictionary-Tamil.jsonl(CC BY-SA 4.0) 비파생 어간을 비압축 1,800,000B 이하로 정제해 구축하며, 나눌(Nannool) 역푸나르치(경음 க்/ச்/த்/ப் 중복 제거, ய்/வ் 활음 삽입 복원, குற்றியலுகரம் உ 탈락 복원, ம்/ல்/ள் 자음 동화 복원), 담화 접어(-உம், -ஆ, -ஏ, -ஓ, -தான்), 사격·복수(-கள்/-க்கள்)·격조사 및 동사 시제·인칭 어미를 처리한다.",
+      "basis": "카피레프트 하이픈 사전과 외부 C 바이너리 의존성을 격리하면서도 타밀어 전통 나눌 연음법과 체언·용언 교착 패러다임을 순수 Rust에서 충실히 재현하기 위함이다.",
+      "source": "6-2 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-99",
+      "title": "말라얄람어(ml) smc/mlmorph(MIT) 어휘·형태음운 규칙 기반 교착 분절기 및 ml_words.zlib 규격",
+      "statement": "말라얄람어(ml)는 smc/mlmorph(MIT)를 주력 정본으로 채택하되, rust/ 하위의 C++ GPL-2.0 sfst 래퍼 코드와 tests/coverage/ 하위의 신문(deshabhimani-*)·위키(mlwiki-*) 코퍼스 단어 덤프는 F-1 및 rej:indic-morfessor-and-copyleft-fst에 따라 완전 배제하고 순수 안전 Rust MalayalamSegmenter(MalayalamOptions)로 구현한다. 기본 내장 사전(resources/ml_words.zlib, MIT + CC BY-SA 4.0 복합 귀속)은 mlmorph의 순수 MIT 평문 어휘(lexicon/*.lex 22종)·명사 굴절(ninfl/ 복수 및 10대 격변화)·동사 굴절(vinfl/ 시제·상·태·부동사·14서법)·파생(deriv/)·다중 산디 결합 수사(num.fst)·형태음운 및 칠루·동사 부정 연음(phon/ 12종)·태그 매핑(tags.json)과 kaikki.org-dictionary-Malayalam.jsonl(CC BY-SA 4.0) 비파생 어간을 병합하여 비압축 1,800,000B 이하로 정제해 구축하며, L1 구형/원자 칠루 정칙화 위에서 담화 접어(-ഉം, -ഓ, -ഏ), 복수(-കൾ/-മാർ), 사격·격어미, 동사 시제·서법·부정 융합 및 복합 수사를 분해한다.",
+      "basis": "GPL-2.0 sfst 런타임과 출처 미검증 신문·위키 코퍼스 덤프를 격리하면서 mlmorph가 구축한 MIT 품사별 어간 사전과 10격·14서법·칠루 연음·복합 수사 교착 규칙을 손실 없이 활용하기 위함이다.",
+      "source": "6-2 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-100",
+      "title": "텔루구어(te)·칸나다어(kn) 드라비다 역산디·후치 교착 분절기, 칸나다 OOV 어간 추론기 및 내장 사전 규격",
+      "statement": "텔루구어(te)와 칸나다어(kn)는 L3 공통 드라비다 역산디·후치 교착 엔진 위에 TeluguSegmenter(TeluguOptions)와 KannadaSegmenter(KannadaOptions)를 구현한다. 텔루구어 내장 사전(resources/te_words.zlib, CC BY-SA 4.0)은 kaikki.org-dictionary-Telugu.jsonl에서 비파생 어간과 불규칙 사격 결합어간(ఇల్లు -> ఇంటి-, కన్ను -> కంటి-, చేయి -> చేతి- 등)을 비압축 1,800,000B 이하로 정제해 수록하고, 모음 탈락 산디(అత్వ/ఇత్వ/ఉత్వ సంధి), 활음 삽입(యడాగమ), 자음 유성화(గసడదవాదేశ/సరళాదేశ), 담화 접어(-కూడా, -ఏ, -ఆ, -ఓ), 복수(-లు/-ళ్ళు), 격·후치 어미 및 동사 활용을 처리한다. 칸나다어 내장 사전(resources/kn_words.zlib, CC BY-SA 4.0)은 kaikki.org-dictionary-Kannada.jsonl 비파생 어간을 비압축 1,800,000B 이하로 정제해 수록하되 상대적으로 작은 Wiktionary 등재 규모를 보완하기 위해 음운 어말 유형별 결정론적 접미 패러다임 OOV 어간 추론기(Guesser)를 결합하고, 칸나다 3대 역산디(ಲೋಪ 모음 탈락, ಆಗಮ -ಯ್-/-ವ್- 활음 삽입, ಆದೇಶ ಕ/ತ/ಪ -> ಗ/ದ/ಬ 유성화), 담화 접어(-ಊ, -ಆ, -ಏ, -ಓ), 복수(-ಗಳು/-ಅರು), 사격·격어미 및 동사 활용을 처리한다.",
+      "basis": "단일 공개 Rust 형태소 크레이트가 부재한 텔루구어와 Wiktionary 등재 어휘가 적은 칸나다어에서도 사격 변이, 3대 드라비다 산디, 미등록 어간 격변화 박리의 정확도를 균형 있게 확보하기 위함이다.",
+      "source": "6-2 (2026-12-29)",
+      "status": "active"
+    },
+    {
+      "id": "DQ-101",
+      "title": "6-2 내장 사전 5종 합산 1.8 MiB 압축 예산 가드, L5 BlankOptions·무사전 계약 20종 확장 및 골든 Parity 검증",
+      "statement": "crates.io 10 MiB 아카이브 상한(6-1 종결 시점 5,226,445B)을 수호하기 위해 신규 5종 압축 사전(resources/{sa,ta,ml,te,kn}_words.zlib)은 개별 비압축 1,800,000B 이하 상한과 함께 5종 합산 zlib-9 압축 크기 1,887,436B(1.8 MiB) 이하 예산 가드를 적용하여 전체 .crate 크기를 7.5 MiB 미만으로 유지하고, 모든 *_lex.rs 내부 데이터 심볼을 pub(crate) 이하로 비공개 격리한다. L5 BlankOptions에 sanskrit_options, tamil_options, malayalam_options, telugu_options, kannada_options 슬롯 5종과 각 언어 STOP_WORDS·고유 숫자(타밀 전통 숫자 기호 ௰/௱/௲, 말라얄람 전통 숫자·분수 기호 ൰/൱/൲..൸ 포함) *_like_num을 바인딩하며, 무사전 빌드(bundled-dicts 비활성) 시 SpacyError::Config 반환 검증 대상을 기존 15개에서 20개 사전 기반 언어로 확장하고, 외부 파일/.hfstol 주입 시 is_serializable() == false 계약, crates/xtask release-check의 EXPECTED_BUNDLED_ZLIB_RESOURCES 19종 확장, 그리고 오프라인 골든 JSONL Parity 픽스처(tests/fixtures/parity/{sa,ta,ml,te,kn}.jsonl, 언어당 25건 이상)를 통합 검증한다.",
+      "basis": "내장 압축 사전이 14종에서 19종으로 늘어나는 상황에서도 패키지 크기 여유와 무사전·단독 피처 격리 계약을 배포 게이트 수준에서 자동 검증하기 위함이다.",
+      "source": "6-2 (2026-12-29)",
+      "status": "active"
     }
   ]
 }

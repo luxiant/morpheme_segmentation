@@ -77,6 +77,13 @@ use spacy_rules::{Matcher, TokenPattern};
 // DD:DQ-85 — Validate all active ISO catalog entries end-to-end across blank, LanguageRegistry/RegistryHub, Sentencizer, Matcher, Token._.morphemes, DocBin round-trips, multithreaded determinism, and no-dict SpacyError::Config contracts.
 // DD:DQ-87 — Verify 60-entry catalog active vs deferred O-5 SpacyError::Unimplemented { deferred_id: "O-5" } contracts.
 // DD:DQ-92 — Verify ISO 639-2/3 three-letter Indic alias routing across lookup_catalog_entry, blank, LanguageRegistry, and SegmenterTokenizer.v1.
+// DD:DQ-95 — Confirm 51 language families (52 ISO codes, including sa, ta, ml, te, kn) are active while 8 Indic codes remain deferred under O-5.
+// DD:DQ-96 — Validate SandhiAgglutinativeEngine Token._.morphemes projection, external TSV stem files, and synthetic .hfstol overrides across sa, ta, ml, te, and kn.
+// DD:DQ-97 — Validate Sanskrit BlankOptions, SA_STOP_WORDS (329), sa_like_num, fused ac-sandhi vs splittable avagraha/visarga sandhi, and san alias routing.
+// DD:DQ-98 — Validate Tamil BlankOptions, TA_STOP_WORDS (125), ta_like_num (decomposed/NFC + ௰/௱/௲), Nannool punarchi, and tam alias routing.
+// DD:DQ-99 — Validate Malayalam BlankOptions, ML_STOP_WORDS (9), ml_like_num (cleaned typos + ൰..൸ + num.fst), 10 cases, and mal alias routing.
+// DD:DQ-100 — Validate Telugu and Kannada BlankOptions, STOP_WORDS, like_num, irregular obliques, OOV stem guesser, and tel/kan alias routing.
+// DD:DQ-101 — Validate 20 dictionary-backed languages return SpacyError::Config without bundled-dicts and language-mismatch BlankOptions return SpacyError::Config.
 // DD:O-5 — Verify deferred scheduled Indic languages return explicit SpacyError::Unimplemented { deferred_id: "O-5" } without silent fallback.
 
 #[test]
@@ -316,8 +323,8 @@ fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
         .iter()
         .filter(|e| !e.is_implemented)
         .count();
-    assert_eq!(implemented_count, 47);
-    assert_eq!(deferred_o5_count, 13);
+    assert_eq!(implemented_count, 52);
+    assert_eq!(deferred_o5_count, 8);
 
     let factory_reg = spacy_rules::builtin_factory_registry().unwrap();
 
@@ -461,8 +468,16 @@ fn registries_deferred_o3_to_o4_and_disabled_or_unknown_e048_contracts_hold() {
             assert_eq!(reg_spec.lang_code(), canon);
 
             if entry.is_implemented {
-                let nlp = blank(alias).unwrap();
-                assert_eq!(nlp.lang(), canon);
+                if entry.archetype != EngineArchetype::ArchetypeA
+                    && !cfg!(feature = "bundled-dicts")
+                {
+                    let err = blank(alias).unwrap_err();
+                    assert!(matches!(err, SpacyError::Config(_)));
+                    assert!(!err.to_string().contains("DD:"));
+                } else {
+                    let nlp = blank(alias).unwrap();
+                    assert_eq!(nlp.lang(), canon);
+                }
             } else {
                 let err1 = blank(alias).unwrap_err();
                 assert!(matches!(
@@ -1429,8 +1444,8 @@ fn vietnamese_pipeline_covers_compounds_morphemes_stopwords_like_num_rdr_and_nod
 
 #[test]
 fn all_10_archetype_b_languages_eliminate_o3_unimplemented_errors() {
-    let active_b = ["ar", "fa", "fi", "he", "hu", "id", "ms", "tl", "tr", "ur"];
-    let deferred_o5_b = ["kn", "ml", "sa", "ta", "te"];
+    let baseline_o3_b = ["ar", "fa", "fi", "he", "hu", "id", "ms", "tl", "tr", "ur"];
+    let indic_active_b = ["kn", "ml", "sa", "ta", "te"];
 
     let all_b: Vec<_> = LANGUAGE_CATALOG
         .iter()
@@ -1438,13 +1453,17 @@ fn all_10_archetype_b_languages_eliminate_o3_unimplemented_errors() {
         .collect();
     assert_eq!(all_b.len(), 15);
 
-    for iso in active_b {
+    for (iso, expected_deferred_id) in baseline_o3_b
+        .into_iter()
+        .map(|c| (c, "O-3"))
+        .chain(indic_active_b.into_iter().map(|c| (c, "O-5")))
+    {
         let entry = lookup_catalog_entry(iso).unwrap();
         assert!(
             entry.is_implemented,
             "expected Archetype B '{iso}' to be active"
         );
-        assert_eq!(entry.deferred_id, "O-3");
+        assert_eq!(entry.deferred_id, expected_deferred_id);
         if entry.is_feature_enabled {
             if cfg!(feature = "bundled-dicts") {
                 let seg = create_raw_segmenter(iso).unwrap();
@@ -1474,22 +1493,14 @@ fn all_10_archetype_b_languages_eliminate_o3_unimplemented_errors() {
         }
     }
 
-    for iso in deferred_o5_b {
-        let entry = lookup_catalog_entry(iso).unwrap();
-        assert!(!entry.is_implemented);
-        assert_eq!(entry.deferred_id, "O-5");
-        if entry.is_feature_enabled {
-            let err = blank(iso).unwrap_err();
-            assert!(matches!(
-                err,
-                SpacyError::Unimplemented { deferred_id: "O-5" }
-            ));
-        } else {
-            assert_eq!(blank(iso).unwrap_err().code(), Some("E048"));
-        }
-    }
+    // Zero unimplemented entries anywhere in the 60-entry catalog belong to Archetype B or reference closed `O-1`..`O-4`.
+    let unimplemented_b: Vec<&str> = all_b
+        .iter()
+        .filter(|e| !e.is_implemented)
+        .map(|e| e.lang_code)
+        .collect();
+    assert!(unimplemented_b.is_empty());
 
-    // Zero unimplemented entries anywhere in the 60-entry catalog reference closed `O-1`..`O-4`.
     let non_o5_unimplemented: Vec<&str> = LANGUAGE_CATALOG
         .iter()
         .filter(|e| !e.is_implemented && e.deferred_id != "O-5")
@@ -2401,7 +2412,16 @@ fn arabic_pipeline_covers_rtl_camel_morph_clitics_lil_fusion_units_exceptions_ba
 /// Serializes a self-contained weighted `HFST_OLW` `.hfstol` binary mapping whole-word input
 /// symbols (`(surface, analysis_output, weight)`) from indexed start state `0` to final direct
 /// state `1` without any GPL transducer binary dependencies.
-#[cfg(any(feature = "lang-tr", feature = "lang-fi", feature = "lang-hu"))]
+#[cfg(any(
+    feature = "lang-tr",
+    feature = "lang-fi",
+    feature = "lang-hu",
+    feature = "lang-sa",
+    feature = "lang-ta",
+    feature = "lang-ml",
+    feature = "lang-te",
+    feature = "lang-kn"
+))]
 fn serialize_synthetic_word_hfstol(mappings: &[(&str, &str, f32)]) -> Vec<u8> {
     use morpheme_segmentation::{
         HFSTOL_MAGIC, HFSTOL_NO_SYMBOL_NUMBER, HFSTOL_NO_TABLE_INDEX,
@@ -3240,8 +3260,8 @@ fn all_40_catalog_iso_codes_across_39_language_groups_eliminate_all_unimplemente
         .iter()
         .filter(|e| !e.is_implemented)
         .collect();
-    assert_eq!(active_entries.len(), 47);
-    assert_eq!(deferred_entries.len(), 13);
+    assert_eq!(active_entries.len(), 52);
+    assert_eq!(deferred_entries.len(), 8);
 
     for entry in active_entries {
         assert!(matches!(
@@ -3633,9 +3653,10 @@ fn catalog_marks_active_40_and_deferred_o5_20_iso_codes_without_closed_o1_to_o4_
 
 #[cfg(not(feature = "bundled-dicts"))]
 #[test]
-fn all_15_dictionary_backed_languages_return_config_error_when_bundled_dicts_disabled() {
-    const DICT_BACKED_ISOS: [&str; 15] = [
-        "ar", "fa", "fi", "he", "hu", "id", "ja", "ko", "ms", "th", "tl", "tr", "ur", "vi", "zh",
+fn all_20_dictionary_backed_languages_return_config_error_when_bundled_dicts_disabled() {
+    const DICT_BACKED_ISOS: [&str; 20] = [
+        "ar", "fa", "fi", "he", "hu", "id", "ja", "kn", "ko", "ml", "ms", "sa", "ta", "te", "th",
+        "tl", "tr", "ur", "vi", "zh",
     ];
     for iso in DICT_BACKED_ISOS {
         let entry = lookup_catalog_entry(iso).expect("registered catalog ISO");
@@ -3667,13 +3688,13 @@ fn all_15_dictionary_backed_languages_return_config_error_when_bundled_dicts_dis
 
 #[cfg(all(feature = "all-languages", feature = "bundled-dicts"))]
 #[test]
-fn all_47_active_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes_docbin_and_multithread_matrix()
+fn all_52_active_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes_docbin_and_multithread_matrix()
  {
     use spacy_core::tokens::{DEFAULT_DOCBIN_ATTRS, token::Token};
     use spacy_infra::config::ConfigValue;
     use spacy_rules::builtin_factory_registry;
 
-    const SAMPLES: [(&str, &str); 47] = [
+    const SAMPLES: [(&str, &str); 52] = [
         ("ar", "قرأ الطالب الكتاب! ذهب المعلم إلى المدرسة."),
         ("as", "ড° শইকীয়া গুৱাহাটীলৈ গৈছিল। আমি অসমীয়া কিতাপ পঢ়োঁ॥"),
         ("bg", "Това е първото изречение! Второто изречение работи."),
@@ -3699,6 +3720,7 @@ fn all_47_active_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes
             "ja",
             "東京タワーの近くに住んでいます。明日は晴れるでしょう！",
         ),
+        ("kn", "ಯು.ಕೆ. ಶಾಲೆಯೇ ಮನೆಯಲ್ಲಿ ಇದೆ! ಡಾ. ಕುಮಾರ್ ಪುಸ್ತಕಗಳನ್ನು ಓದುತ್ತಾರೆ."),
         (
             "ko",
             "서울 타워 근처에 살고 있습니다! 오늘 날씨가 좋습니다.",
@@ -3706,6 +3728,10 @@ fn all_47_active_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes
         ("la", "Senatus populusque Romanus! Alea iacta est."),
         ("lt", "Tai yra pirmas sakinys! Šiandien šviečia saulė."),
         ("mk", "Ова е првата реченица! Денес е убав ден."),
+        (
+            "ml",
+            "കേരളത്തിൽ ആനയും മരങ്ങളും ഉണ്ട്! കുട്ടികൾ പുസ്തകം പഠിച്ചുകൊണ്ടിരുന്നു.",
+        ),
         ("mr", "प्रा. देशमुख पुण्याला गेले। महाराष्ट्र सुंदर राज्य आहे."),
         (
             "ms",
@@ -3723,9 +3749,15 @@ fn all_47_active_iso_languages_pass_blank_registry_sentencizer_matcher_morphemes
             "Acesta este primul exemplu! Soarele strălucește astăzi.",
         ),
         ("ru", "Это первое предложение! Сегодня светит солнце."),
+        ("sa", "मनसि व्याकुले चक्षुः पश्यन्नपि न पश्यति। हितम् आरण्यं औषधम्॥"),
         ("sk", "Toto je prvá veta! Dnes svieti slnko."),
         ("sl", "To je prvi stavek! Danes sije sonce."),
         ("sv", "Detta är den första meningen! Solen skiner i dag."),
+        (
+            "ta",
+            "திரு. குமார் மரத்தில் மலையும் பார்த்தார்! குழந்தைகள் புத்தகம் படிக்கிறார்கள்.",
+        ),
+        ("te", "డా. రావు ఇంటిలో పుస్తకాలు చదివారు! నువ్వు ఎక్కడ ఉన్నావ్?"),
         ("th", "ฉันรักภาษาไทย! วันนี้อากาศดีมาก."),
         ("tl", "Maganda ang panahon ngayon! Nagbabasa sila ng libro."),
         (
@@ -4078,4 +4110,406 @@ fn hindi_pipeline_covers_morph_options_lemmas_morphology_external_lexicon_and_li
         Err(e) => e,
     };
     assert!(matches!(missing_err, SpacyError::Io(_)));
+}
+
+#[cfg(feature = "lang-sa")]
+#[test]
+fn sanskrit_pipeline_covers_sandhi_morphemes_stopwords_like_num_external_dict_and_hfstol() {
+    use morpheme_segmentation::{FstAnalysisFormat, SanskritOptions};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        let err = blank("sa").unwrap_err();
+        assert!(matches!(err, SpacyError::Config(_)));
+        assert!(!err.to_string().contains("DD:"));
+    }
+
+    // Language mismatch returns SpacyError::Config.
+    let mismatch = match blank_with_options(
+        "zz_non_sa",
+        BlankOptions::new().with_sanskrit_options(SanskritOptions::new()),
+    ) {
+        Ok(_) => panic!("expected SpacyError::Config on language mismatch"),
+        Err(e) => e,
+    };
+    assert!(matches!(mismatch, SpacyError::Config(_)));
+
+    let mut custom_nlp = blank_with_options(
+        "san",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_sanskrit_options(
+                SanskritOptions::new().with_replace_stems(["धर्म\tधर्म\tN", "वन\tवन\tN"]),
+            ),
+    )
+    .unwrap();
+    assert_eq!(custom_nlp.lang(), "sa");
+    assert!(custom_nlp.tokenizer().is_serializable());
+    assert!(custom_nlp.vocab().is_stop_word("अपि").unwrap());
+    assert!(custom_nlp.vocab().is_stop_word("एव").unwrap());
+    assert!(custom_nlp.vocab().get_str("१०८").unwrap().like_num());
+    assert!(custom_nlp.vocab().get_str("पञ्चविंशति").unwrap().like_num());
+    assert!(!custom_nlp.vocab().get_str("धर्म").unwrap().like_num());
+
+    custom_nlp
+        .add_pipe("sentencizer", AddPipeOptions::default())
+        .unwrap();
+    let d = custom_nlp.call("धर्मेण वने। धर्मस्य॥").unwrap();
+    assert_eq!(d.text(), "धर्मेण वने। धर्मस्य॥");
+    assert_eq!(d.sents().unwrap().len(), 2);
+    assert_eq!(d.get(0).unwrap().lemma_().unwrap().as_ref(), "धर्म");
+
+    // External user stem TSV file + synthetic `.hfstol` override (`is_serializable() == false`):
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|dur| dur.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let tmp_dict = std::env::temp_dir().join(format!("morpheme_seg_sa_dict_{pid}_{stamp}.tsv"));
+    let tmp_fst = std::env::temp_dir().join(format!("morpheme_seg_sa_fst_{pid}_{stamp}.hfstol"));
+    fs::write(&tmp_dict, "ग्रन्थशाला\tग्रन्थशाला\tNOUN\n").unwrap();
+    let fst_bytes = serialize_synthetic_word_hfstol(&[("राजपुरुषः", "राजन्+Noun+पुरुष+Nom+Sg", 0.2)]);
+    fs::write(&tmp_fst, fst_bytes).unwrap();
+
+    let ext_nlp = blank_with_options(
+        "sa",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_sanskrit_options(
+                SanskritOptions::new()
+                    .with_replace_dict_path(&tmp_dict)
+                    .with_external_hfstol_path(&tmp_fst)
+                    .with_fst_format(FstAnalysisFormat::PlusSeparated),
+            ),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp_dict);
+    let _ = fs::remove_file(&tmp_fst);
+    assert!(!ext_nlp.tokenizer().is_serializable());
+    assert!(matches!(
+        ext_nlp.tokenizer().to_bytes(&[]),
+        Err(SpacyError::Serialization { .. })
+    ));
+    let ext_doc = ext_nlp.call("ग्रन्थशालायां राजपुरुषः।").unwrap();
+    assert_eq!(ext_doc.text(), "ग्रन्थशालायां राजपुरुषः।");
+    assert_eq!(
+        ext_doc.get(0).unwrap().lemma_().unwrap().as_ref(),
+        "ग्रन्थशाला"
+    );
+    assert_eq!(ext_doc.get(1).unwrap().lemma_().unwrap().as_ref(), "राजन्");
+
+    #[cfg(feature = "bundled-dicts")]
+    {
+        let bundled =
+            blank_with_options("sa", BlankOptions::new().with_register_extensions(true)).unwrap();
+        let cheti = bundled.call("चेति कोऽहम्।").unwrap();
+        assert_eq!(cheti.text(), "चेति कोऽहम्।");
+        assert_eq!(cheti.get(0).unwrap().text(), "चेति");
+        let m0 = get_token_morphemes(cheti.get(0).unwrap()).unwrap();
+        assert_eq!(m0.len(), 2);
+        assert_eq!(m0[0].lemma.as_deref(), Some("च"));
+        assert_eq!(m0[1].lemma.as_deref(), Some("इति"));
+    }
+}
+
+#[cfg(feature = "lang-ta")]
+#[test]
+fn tamil_pipeline_covers_punarchi_traditional_numerals_external_dict_and_hfstol() {
+    use morpheme_segmentation::{FstAnalysisFormat, TamilOptions};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        assert!(matches!(blank("ta").unwrap_err(), SpacyError::Config(_)));
+    }
+    assert!(matches!(
+        blank_with_options(
+            "zz_non_ta",
+            BlankOptions::new().with_tamil_options(TamilOptions::new()),
+        ),
+        Err(SpacyError::Config(_))
+    ));
+
+    let nlp = blank_with_options(
+        "tam",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_tamil_options(TamilOptions::new().with_replace_stems(["மரம்", "மலை"])),
+    )
+    .unwrap();
+    assert_eq!(nlp.lang(), "ta");
+    assert!(nlp.tokenizer().is_serializable());
+    assert!(nlp.vocab().is_stop_word("மற்றும்").unwrap());
+    assert!(nlp.vocab().get_str("பத்தெ\u{0BBE}ன்பது").unwrap().like_num());
+    assert!(nlp.vocab().get_str("பத்தொன்பது").unwrap().like_num());
+    assert!(nlp.vocab().get_str("௲").unwrap().like_num());
+    assert!(!nlp.vocab().get_str("மரம்").unwrap().like_num());
+
+    let doc = nlp.call("மரத்தில் மலையும்.").unwrap();
+    assert_eq!(doc.text(), "மரத்தில் மலையும்.");
+    assert_eq!(doc.get(0).unwrap().lemma_().unwrap().as_ref(), "மரம்");
+    assert_eq!(doc.get(1).unwrap().text(), "மலை");
+    assert_eq!(doc.get(2).unwrap().text(), "யும்");
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|dur| dur.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let tmp_dict = std::env::temp_dir().join(format!("morpheme_seg_ta_dict_{pid}_{stamp}.tsv"));
+    let tmp_fst = std::env::temp_dir().join(format!("morpheme_seg_ta_fst_{pid}_{stamp}.hfstol"));
+    fs::write(&tmp_dict, "நூலகம்\tநூலகம்\tNOUN\n").unwrap();
+    let fst_bytes = serialize_synthetic_word_hfstol(&[("கணினியில்", "கணினி+Noun+Loc", 0.1)]);
+    fs::write(&tmp_fst, fst_bytes).unwrap();
+
+    let ext_nlp = blank_with_options(
+        "ta",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_tamil_options(
+                TamilOptions::new()
+                    .with_replace_dict_path(&tmp_dict)
+                    .with_external_hfstol_path(&tmp_fst)
+                    .with_fst_format(FstAnalysisFormat::PlusSeparated),
+            ),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp_dict);
+    let _ = fs::remove_file(&tmp_fst);
+    assert!(!ext_nlp.tokenizer().is_serializable());
+    let ext_doc = ext_nlp.call("நூலகத்தில் கணினியில்").unwrap();
+    assert_eq!(ext_doc.get(0).unwrap().lemma_().unwrap().as_ref(), "நூலகம்");
+    assert_eq!(ext_doc.get(1).unwrap().lemma_().unwrap().as_ref(), "கணினி");
+}
+
+#[cfg(feature = "lang-ml")]
+#[test]
+fn malayalam_pipeline_covers_chillus_traditional_numerals_external_dict_and_hfstol() {
+    use morpheme_segmentation::{FstAnalysisFormat, MalayalamOptions};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        assert!(matches!(blank("ml").unwrap_err(), SpacyError::Config(_)));
+    }
+    assert!(matches!(
+        blank_with_options(
+            "zz_non_ml",
+            BlankOptions::new().with_malayalam_options(MalayalamOptions::new()),
+        ),
+        Err(SpacyError::Config(_))
+    ));
+
+    let nlp = blank_with_options(
+        "mal",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_malayalam_options(MalayalamOptions::new().with_replace_stems(["കേരളം", "ആന"])),
+    )
+    .unwrap();
+    assert_eq!(nlp.lang(), "ml");
+    assert!(nlp.tokenizer().is_serializable());
+    assert!(nlp.vocab().is_stop_word("ആണ്").unwrap());
+    assert!(nlp.vocab().get_str("പതിമൂന്ന്").unwrap().like_num());
+    assert!(nlp.vocab().get_str("൲").unwrap().like_num());
+    assert!(!nlp.vocab().get_str("മലയാളം").unwrap().like_num());
+
+    let archaic = "കേരളത്തി\u{0D32}\u{0D4D}\u{200D} ആനയും.";
+    let doc = nlp.call(archaic).unwrap();
+    assert_eq!(doc.text(), archaic);
+    assert_eq!(doc.get(0).unwrap().lemma_().unwrap().as_ref(), "കേരളം");
+    assert_eq!(doc.get(1).unwrap().text(), "ആന");
+    assert_eq!(doc.get(2).unwrap().text(), "യും");
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|dur| dur.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let tmp_dict = std::env::temp_dir().join(format!("morpheme_seg_ml_dict_{pid}_{stamp}.tsv"));
+    let tmp_fst = std::env::temp_dir().join(format!("morpheme_seg_ml_fst_{pid}_{stamp}.hfstol"));
+    fs::write(&tmp_dict, "വിദ്യാലയം\tവിദ്യാലയം\tNOUN\n").unwrap();
+    let fst_bytes = serialize_synthetic_word_hfstol(&[("ഗ്രന്ഥശാലയിൽ", "ഗ്രന്ഥശാല+Noun+Loc", 0.1)]);
+    fs::write(&tmp_fst, fst_bytes).unwrap();
+
+    let ext_nlp = blank_with_options(
+        "ml",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_malayalam_options(
+                MalayalamOptions::new()
+                    .with_replace_dict_path(&tmp_dict)
+                    .with_external_hfstol_path(&tmp_fst)
+                    .with_fst_format(FstAnalysisFormat::PlusSeparated),
+            ),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp_dict);
+    let _ = fs::remove_file(&tmp_fst);
+    assert!(!ext_nlp.tokenizer().is_serializable());
+    let ext_doc = ext_nlp.call("വിദ്യാലയത്തിൽ ഗ്രന്ഥശാലയിൽ").unwrap();
+    assert_eq!(
+        ext_doc.get(0).unwrap().lemma_().unwrap().as_ref(),
+        "വിദ്യാലയം"
+    );
+    assert_eq!(ext_doc.get(1).unwrap().lemma_().unwrap().as_ref(), "ഗ്രന്ഥശാല");
+}
+
+#[cfg(feature = "lang-te")]
+#[test]
+fn telugu_pipeline_covers_irregular_obliques_numerals_external_dict_and_hfstol() {
+    use morpheme_segmentation::{FstAnalysisFormat, TeluguOptions};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        assert!(matches!(blank("te").unwrap_err(), SpacyError::Config(_)));
+    }
+    assert!(matches!(
+        blank_with_options(
+            "zz_non_te",
+            BlankOptions::new().with_telugu_options(TeluguOptions::new()),
+        ),
+        Err(SpacyError::Config(_))
+    ));
+
+    let nlp = blank_with_options(
+        "tel",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_telugu_options(TeluguOptions::new().with_replace_stems(["పుస్తకము", "నది"])),
+    )
+    .unwrap();
+    assert_eq!(nlp.lang(), "te");
+    assert!(nlp.tokenizer().is_serializable());
+    assert!(nlp.vocab().is_stop_word("మరియు").unwrap());
+    assert!(
+        nlp.vocab()
+            .get_str("ఇరవ\u{0C46}\u{0C56}")
+            .unwrap()
+            .like_num()
+    );
+    assert!(nlp.vocab().get_str("ఇరవై").unwrap().like_num());
+    assert!(!nlp.vocab().get_str("నది").unwrap().like_num());
+
+    let doc = nlp.call("పుస్తకాలు నదియే.").unwrap();
+    assert_eq!(doc.text(), "పుస్తకాలు నదియే.");
+    assert_eq!(doc.get(0).unwrap().lemma_().unwrap().as_ref(), "పుస్తకము");
+    assert_eq!(doc.get(1).unwrap().text(), "నది");
+    assert_eq!(doc.get(2).unwrap().text(), "యే");
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|dur| dur.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let tmp_dict = std::env::temp_dir().join(format!("morpheme_seg_te_dict_{pid}_{stamp}.tsv"));
+    let tmp_fst = std::env::temp_dir().join(format!("morpheme_seg_te_fst_{pid}_{stamp}.hfstol"));
+    fs::write(&tmp_dict, "గ్రంథాలయం\tగ్రంథాలయం\tNOUN\n").unwrap();
+    let fst_bytes = serialize_synthetic_word_hfstol(&[("పాఠశాలలో", "పాఠశాల+Noun+Loc", 0.1)]);
+    fs::write(&tmp_fst, fst_bytes).unwrap();
+
+    let ext_nlp = blank_with_options(
+        "te",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_telugu_options(
+                TeluguOptions::new()
+                    .with_replace_dict_path(&tmp_dict)
+                    .with_external_hfstol_path(&tmp_fst)
+                    .with_fst_format(FstAnalysisFormat::PlusSeparated),
+            ),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp_dict);
+    let _ = fs::remove_file(&tmp_fst);
+    assert!(!ext_nlp.tokenizer().is_serializable());
+    let ext_doc = ext_nlp.call("గ్రంథాలయంలో పాఠశాలలో").unwrap();
+    assert_eq!(
+        ext_doc.get(0).unwrap().lemma_().unwrap().as_ref(),
+        "గ్రంథాలయం"
+    );
+    assert_eq!(ext_doc.get(1).unwrap().lemma_().unwrap().as_ref(), "పాఠశాల");
+}
+
+#[cfg(feature = "lang-kn")]
+#[test]
+fn kannada_pipeline_covers_oov_guesser_numerals_external_dict_and_hfstol() {
+    use morpheme_segmentation::{FstAnalysisFormat, KannadaOptions};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[cfg(not(feature = "bundled-dicts"))]
+    {
+        assert!(matches!(blank("kn").unwrap_err(), SpacyError::Config(_)));
+    }
+    assert!(matches!(
+        blank_with_options(
+            "zz_non_kn",
+            BlankOptions::new().with_kannada_options(KannadaOptions::new()),
+        ),
+        Err(SpacyError::Config(_))
+    ));
+
+    let nlp = blank_with_options(
+        "kan",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_kannada_options(KannadaOptions::new().with_replace_stems(["ಶಾಲೆ"])),
+    )
+    .unwrap();
+    assert_eq!(nlp.lang(), "kn");
+    assert!(nlp.tokenizer().is_serializable());
+    assert!(nlp.vocab().is_stop_word("ಮತ್ತು").unwrap());
+    assert!(nlp.vocab().get_str("೨೦೨೬").unwrap().like_num());
+    assert!(nlp.vocab().get_str("ಶತಕೋಟಿ").unwrap().like_num());
+    assert!(!nlp.vocab().get_str("ಶಾಲೆ").unwrap().like_num());
+
+    // OOV stem guesser recovers `ಹೊಣೆಗಾರಿಕೆ` from `ಹೊಣೆಗಾರಿಕೆಯನ್ನು` even with a 1-word lexicon!
+    let doc = nlp.call("ಶಾಲೆಯೇ ಹೊಣೆಗಾರಿಕೆಯನ್ನು.").unwrap();
+    assert_eq!(doc.text(), "ಶಾಲೆಯೇ ಹೊಣೆಗಾರಿಕೆಯನ್ನು.");
+    assert_eq!(doc.get(0).unwrap().text(), "ಶಾಲೆ");
+    assert_eq!(doc.get(1).unwrap().text(), "ಯೇ");
+    assert_eq!(doc.get(2).unwrap().lemma_().unwrap().as_ref(), "ಹೊಣೆಗಾರಿಕೆ");
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|dur| dur.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let tmp_dict = std::env::temp_dir().join(format!("morpheme_seg_kn_dict_{pid}_{stamp}.tsv"));
+    let tmp_fst = std::env::temp_dir().join(format!("morpheme_seg_kn_fst_{pid}_{stamp}.hfstol"));
+    fs::write(&tmp_dict, "ಗ್ರಂಥಾಲಯ\tಗ್ರಂಥಾಲಯ\tNOUN\n").unwrap();
+    let fst_bytes = serialize_synthetic_word_hfstol(&[("ವಿಶ್ವವಿದ್ಯಾಲಯದಲ್ಲಿ", "ವಿಶ್ವವಿದ್ಯಾಲಯ+Noun+Loc", 0.1)]);
+    fs::write(&tmp_fst, fst_bytes).unwrap();
+
+    let ext_nlp = blank_with_options(
+        "kn",
+        BlankOptions::new()
+            .with_register_extensions(true)
+            .with_kannada_options(
+                KannadaOptions::new()
+                    .with_replace_dict_path(&tmp_dict)
+                    .with_external_hfstol_path(&tmp_fst)
+                    .with_fst_format(FstAnalysisFormat::PlusSeparated),
+            ),
+    )
+    .unwrap();
+    let _ = fs::remove_file(&tmp_dict);
+    let _ = fs::remove_file(&tmp_fst);
+    assert!(!ext_nlp.tokenizer().is_serializable());
+    let ext_doc = ext_nlp.call("ಗ್ರಂಥಾಲಯದಲ್ಲಿ ವಿಶ್ವವಿದ್ಯಾಲಯದಲ್ಲಿ").unwrap();
+    assert_eq!(
+        ext_doc.get(0).unwrap().lemma_().unwrap().as_ref(),
+        "ಗ್ರಂಥಾಲಯ"
+    );
+    assert_eq!(
+        ext_doc.get(1).unwrap().lemma_().unwrap().as_ref(),
+        "ವಿಶ್ವವಿದ್ಯಾಲಯ"
+    );
 }
