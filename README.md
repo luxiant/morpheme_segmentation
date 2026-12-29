@@ -29,14 +29,14 @@ The default configuration (`default = ["all-languages"]`) enables all 60 active 
 
 ```toml
 [dependencies]
-morpheme_segmentation = "1.0"
+morpheme_segmentation = "1.1"
 ```
 
 For minimal binary footprints, disable default features and select only the required `lang-*` flags (adding `bundled-dicts` when using built-in lexicons for dictionary-backed languages, or omitting `bundled-dicts` when supplying external dictionaries at runtime):
 
 ```toml
 [dependencies]
-morpheme_segmentation = { version = "1.0", default-features = false, features = ["lang-en", "lang-ko", "lang-ja", "bundled-dicts"] }
+morpheme_segmentation = { version = "1.1", default-features = false, features = ["lang-en", "lang-ko", "lang-ja", "bundled-dicts"] }
 ```
 
 ### Feature Flags
@@ -84,6 +84,46 @@ fn main() -> Result<()> {
     assert_eq!(doc.text(), "서울 타워 근처에 살고 있습니다.");
     let first = doc.get(0).expect("non-empty segmented document");
     assert!(!get_token_morphemes(first)?.is_empty());
+
+    // 3. Indic reverse-sandhi atomic vowel coalescence and ISO 639-2/3 alias routing:
+    let sa = blank_with_options("san", BlankOptions::new().with_register_extensions(true))?;
+    let sa_doc = sa.call("चेति कोऽहम् ।")?;
+    assert_eq!(sa_doc.text(), "चेति कोऽहम् ।");
+    assert_eq!(sa_doc.get(0).expect("fused sandhi token").lemma_()?.as_ref(), "च+इति");
+    Ok(())
+}
+```
+
+### Indic Normalization, Syllabification, and Paradigm Options
+
+Use `indic_normalize_view` (or dual-script `sd_normalize_view` / `ks_normalize_view`) and `orthographic_syllabify` directly at Layer 1, or attach optional stem-verified morphological paradigm analyzers (`HindiMorphOptions` for `hi` and `IndicLowResourceMorphOptions` across Indo-Aryan, Tibeto-Burman, and Munda rule packs) without splitting original surface spans:
+
+```rust
+use morpheme_segmentation::{
+    BlankOptions, IndicLowResourceMorphOptions, IndicMorphFamily, IndicNormOptions, IndicScript,
+    blank_with_options, indic_normalize_view, orthographic_syllabify,
+};
+use spacy_infra::error::Result;
+
+fn main() -> Result<()> {
+    let view = indic_normalize_view(
+        "അവ\u{0D28}\u{0D4D}\u{200D}",
+        IndicScript::Malayalam,
+        &IndicNormOptions::default(),
+    );
+    assert_eq!(view.as_str(), "അവൻ");
+    assert_eq!(orthographic_syllabify("नमस्ते", IndicScript::Devanagari).len(), 3);
+
+    let sat = blank_with_options(
+        "sat",
+        BlankOptions::new().with_low_resource_indic_morph_options(
+            IndicLowResourceMorphOptions::new()
+                .with_family(IndicMorphFamily::Munda)
+                .with_extra_stems(["ᱚᱲᱟᱜ\tᱚᱲᱟᱜ\tNOUN"]),
+        ),
+    )?;
+    let doc = sat.call("ᱚᱲᱟᱜᱨᱮ ᱵᱤᱨᱫᱟᱹᱜᱟᱲᱨᱮ᱾")?;
+    assert_eq!(doc.get(0).expect("locative noun").lemma_()?.as_ref(), "ᱚᱲᱟᱜ");
     Ok(())
 }
 ```
@@ -176,7 +216,7 @@ factory = "sentencizer"
 The workspace comprises one publishable library crate (`morpheme_segmentation`) organized into six unidirectional layers (`L0` through `L5`) and one internal verification runner (`crates/xtask`). Layers `L0` through `L3` remain independent of `spacy_language::Language`. See [docs/architecture.md](docs/architecture.md) for invariants, data flow, and dependency isolation boundaries.
 
 ```text
-morpheme_segmentation (src/lib.rs, resources/*.zlib)
+morpheme_segmentation (src/lib.rs, examples/*.rs, resources/*.zlib)
   └── L5 bridge (doc_builder, tokenizer, extensions, registry)
         └── L4 langs (60 active ISO codes across langs/a/*, langs/b/*, langs/c/*, langs/d/*; internal *_lex and paradigm tables crate-private)
               └── L3 engines (RawSegmenter, rule_pack, affix_fst, trie_dag, morph_lattice)
@@ -205,6 +245,7 @@ Run the bundled offline examples, canonical six-stage CI suite, five-stage relea
 cargo run --example basic_segmentation
 cargo run --example morpheme_granularity
 cargo run --example pipeline_integration
+cargo run --example indic_languages
 cargo xtask ci
 cargo xtask release-check
 cargo bench --bench throughput

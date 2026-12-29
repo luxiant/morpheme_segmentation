@@ -25,6 +25,7 @@
 // DD:DQ-99 — Benchmark Malayalam ("ml") mlmorph front-coded agglutinative segmentation throughput when lang-ml and bundled-dicts are active.
 // DD:DQ-105 — Benchmark Sindhi ("sd") dual-script RTL rule-pack segmentation throughput when lang-sd is active.
 // DD:DQ-106 — Benchmark Santali ("sat") Ol Chiki and Manipuri ("mni") Meetei Mayek rule-pack segmentation throughput when lang-sat and lang-mni are active.
+// DD:DQ-111 — Expand throughput benchmark suite to 25 profiles across all four archetypes and Indic script families by adding en, te, and kn.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -154,6 +155,17 @@ fn main() {
     println!(
         "morpheme_segmentation throughput [core-dummy]: docs={total_docs}, tokens={total_words}, elapsed_ms={:.2}, DPS={dps:.1}, WPS={wps:.1}",
         secs * 1000.0
+    );
+
+    #[cfg(feature = "lang-en")]
+    bench_language_pipeline(
+        "en-rule-pack",
+        "en",
+        &[
+            "Apple Inc. is considering buying a U.K. startup for $1 billion on Jan. 15, 2026!",
+            "Autonomous vehicles shift insurance liability toward manufacturers across 50 U.S. states.",
+            "Dr. Smith wasn't expecting 1,024 high-throughput NLP pipelines to finish in 3.5 ms.",
+        ],
     );
 
     #[cfg(all(feature = "lang-th", feature = "bundled-dicts"))]
@@ -354,6 +366,28 @@ fn main() {
         ],
     );
 
+    #[cfg(all(feature = "lang-te", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "te-sandhi",
+        "te",
+        &[
+            "డా. రావు ఇంటిలో పుస్తకాలు చదివారు మరియు నీటిలో చేపలు ఈదుతున్నాయి.",
+            "కంటికి నీరు మంచిది, చేతితో పని చేశారు, ఊరిలో పండుగ జరిగింది.",
+            "అతనుకూడా పాఠశాలకు వచ్చాడు మరియు నదియే జీవనాధారం.",
+        ],
+    );
+
+    #[cfg(all(feature = "lang-kn", feature = "bundled-dicts"))]
+    bench_language_pipeline(
+        "kn-sandhi-guesser",
+        "kn",
+        &[
+            "ಆಪಲ್ ಒಂದು ಯು.ಕೆ. ಸ್ಟಾರ್ಟ್ಅಪ್ ಅನ್ನು ೧ ಶತಕೋಟಿ ಡಾಲರ್ಗಳಿಗೆ ಖರೀದಿಸಲು ನೋಡುತ್ತಿದೆ.",
+            "ಸ್ವಾಯತ್ತ ಕಾರುಗಳು ವಿಮಾ ಹೊಣೆಗಾರಿಕೆಯನ್ನು ತಯಾರಕರ ಕಡೆಗೆ ಬದಲಾಯಿಸುತ್ತವೆ.",
+            "ಕಾಲುದಾರಿ ವಿತರಣಾ ರೋಬೋಟ್\u{200C}ಗಳನ್ನು ನಿಷೇಧಿಸುವುದನ್ನು ಸ್ಯಾನ್ ಫ್ರಾನ್ಸಿಸ್ಕೊ ಪರಿಗಣಿಸುತ್ತದೆ.",
+        ],
+    );
+
     #[cfg(feature = "lang-sd")]
     bench_language_pipeline(
         "sd-dual-rtl",
@@ -389,6 +423,7 @@ fn main() {
 }
 
 #[cfg(any(
+    feature = "lang-en",
     feature = "lang-hi",
     feature = "lang-sd",
     feature = "lang-sat",
@@ -411,6 +446,8 @@ fn main() {
             feature = "lang-sa",
             feature = "lang-ta",
             feature = "lang-ml",
+            feature = "lang-te",
+            feature = "lang-kn",
             feature = "lang-ko",
             feature = "lang-ja"
         )

@@ -10,8 +10,9 @@ spacy-resf-rules = { version = "1", default-features = false }
 
 [package]
 # DD:DQ-81 — Rename publishable package and library identifier to morpheme_segmentation v1.0.0.
+# DD:DQ-109 — Promote package version to 1.1.0 covering 59 language families (60 ISO codes) and 19 bundled dictionaries.
 name = "morpheme_segmentation"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.95"
 # DD:DQ-1 — Declare composite SPDX license covering Apache-2.0 Rust code and bundled lexicon resources.

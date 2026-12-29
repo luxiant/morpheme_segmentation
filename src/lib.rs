@@ -2,15 +2,17 @@
 //! ISO codes, including all 22 Eighth Schedule languages of India), with pluggable
 //! [`spacy-resf`](https://docs.rs/spacy-resf) pipeline adapters.
 //!
-//! `morpheme_segmentation` provides standalone non-neural multilingual tokenization, Indic
-//! multi-script normalization and abugida syllabification, and morphological analysis whose core
-//! segmentation layers (`L0`–`L3`) execute independently of any pipeline runtime, while Layer 5
-//! (`bridge`) mounts into `spacy-resf` via [`SegmenterDocTokenizer`],
+//! `morpheme_segmentation` (`v1.1.0`) provides standalone non-neural multilingual tokenization,
+//! Indic multi-script normalization and abugida syllabification, and morphological analysis whose
+//! core segmentation layers (`L0`–`L3`) execute independently of any pipeline runtime, while
+//! Layer 5 (`bridge`) mounts into `spacy-resf` via [`SegmenterDocTokenizer`],
 //! [`LanguageRegistry`](spacy_language::LanguageRegistry), and
 //! [`RegistryHub`](spacy_infra::registry::RegistryHub)
 //! (`"morpheme_segmentation.SegmenterTokenizer.v1"`). All Rust source code is licensed under
 //! `Apache-2.0`, and the 19 optional compressed core lexicons (`bundled-dicts`) retain their
-//! attributed upstream data licenses (`Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0`).
+//! attributed upstream data licenses (`Apache-2.0 AND CC-BY-4.0 AND CC-BY-SA-4.0`). Four standalone
+//! offline examples (`basic_segmentation`, `morpheme_granularity`, `pipeline_integration`, and
+//! `indic_languages`) accompany the crate.
 //!
 //! # Design Guarantees
 //!
@@ -210,6 +212,31 @@
 //!     assert_eq!(ml_doc.text(), "കേരളത്തിൽ ആനയും കുട്ടികൾക്ക്.");
 //! }
 //!
+//! #[cfg(feature = "lang-sat")]
+//! {
+//!     use morpheme_segmentation::{
+//!         IndicLowResourceMorphOptions, IndicMorphFamily, blank_with_options,
+//!     };
+//!
+//!     let sat_nlp = blank_with_options(
+//!         "sat",
+//!         BlankOptions::new().with_low_resource_indic_morph_options(
+//!             IndicLowResourceMorphOptions::new()
+//!                 .with_family(IndicMorphFamily::Munda)
+//!                 .with_extra_stems(["ᱚᱲᱟᱜ\tᱚᱲᱟᱜ\tNOUN"]),
+//!         ),
+//!     )?;
+//!     let sat_doc = sat_nlp.call("ᱚᱲᱟᱜᱨᱮ ᱵᱤᱨᱫᱟᱹᱜᱟᱲᱨᱮ᱾")?;
+//!     assert_eq!(sat_doc.text(), "ᱚᱲᱟᱜᱨᱮ ᱵᱤᱨᱫᱟᱹᱜᱟᱲᱨᱮ᱾");
+//!     assert_eq!(sat_doc.get(0).unwrap().lemma_()?.as_ref(), "ᱚᱲᱟᱜ");
+//! }
+//!
+//! let syllables = morpheme_segmentation::orthographic_syllabify(
+//!     "नमस्ते",
+//!     morpheme_segmentation::IndicScript::Devanagari,
+//! );
+//! assert_eq!(syllables.len(), 3);
+//!
 //! let nlp = language_with_segmenter(
 //!     "xx",
 //!     std::sync::Arc::new(WhitespaceDemoSegmenter),
@@ -300,6 +327,8 @@
 // DD:DQ-105 — Re-export sd_normalize_view, ks_normalize_view, and dual-script Sindhi/Kashmiri rule-pack specs behind lang-sd and lang-ks.
 // DD:DQ-106 — Re-export Santali (sat) Ol Chiki and Manipuri (mni) Meetei Mayek rule-pack specs, stop words, and like_num behind lang-sat and lang-mni.
 // DD:DQ-107 — Re-export Konkani (gom), Maithili (mai), Dogri (doi), and Bodo (brx) rule-pack specs, stop words, and like_num behind their lang-* features.
+// DD:DQ-109 — Preserve SemVer 1.0 public API compatibility under morpheme_segmentation v1.1.0 across 59 language families (60 ISO codes) and 19 bundled dictionaries.
+// DD:DQ-112 — Document v1.1.0 60-ISO coverage, Indic normalization/syllabification/paradigm options, and four standalone examples in root Rustdoc.
 // DD:rej:copyleft-crate-license — Reject GPL/LGPL crate licensing.
 
 pub mod bridge;

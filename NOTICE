@@ -598,6 +598,18 @@ permissively licensed projects:
   `src/langs/b/ml_lex.rs` without `sfst` (`mlmorph/rust/` and
   `mlmorph/tests/coverage/` are excluded).
 
+- brahmai-tokenizer-eval (https://github.com/zenteiq-research/brahmai-tokenizer-eval)
+  Copyright 2026 ZenteiQ AiTech Innovations Pvt. Ltd.
+  License: Apache License, Version 2.0 (Apache-2.0)
+  Scope: Reference for the seven-dimension Indic tokenizer silent-failure probe
+  evaluation methodology (`bte probes`: Unicode script and assigned codepoint
+  coverage, UTF-8 boundary and orphan combining-mark integrity, Indic native and
+  traditional digit sets, normalization and joiner stability, special-token
+  collision immunity and native sentence delimiters, lexicon/sandhi/paradigm
+  reachability, and multi-script code-switching length scaling) implemented
+  clean-room in offline pure safe Rust in `tests/indic_probes.rs` without
+  upstream Python runtime dependencies or datasets.
+
 - pragmatic_segmenter (https://github.com/diasks2/pragmatic_segmenter)
   Copyright (c) 2016 Kevin Dias
   License: MIT License (Dutch abbreviation entries incorporated via

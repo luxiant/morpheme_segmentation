@@ -8,6 +8,8 @@
 // DD:DQ-85 — Automate isolated feature sweeps, example/bench builds, doc hygiene, package whitelist, and <10 MiB dry-run release gate.
 // DD:DQ-101 — Expand release-check to 19 bundled .zlib resources, 20 dictionary-backed no-dict checks, and isolated sa/ta/ml profiles.
 // DD:DQ-107 — Expand release-check isolated feature sweep to 15 profiles by adding lang-sd, lang-sat, and lang-mni.
+// DD:DQ-111 — Parse root Cargo.toml [package] version dynamically in release-check to validate morpheme_segmentation-<version>.crate size limits.
+// DD:DQ-112 — Enforce presence and public-doc hygiene of all four standalone runnable examples including examples/indic_languages.rs.
 // DD:F-4 — Enforce #![deny(unsafe_code)], edition 2024, and deterministic BTreeMap/BTreeSet collections.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -311,7 +313,15 @@ fn run_ci(workspace_root: &Path) -> Result<()> {
     Ok(())
 }
 
+const SOFT_TARGET_CRATE_ARCHIVE_BYTES: u64 = 7_864_320; // 7.5 MiB
 const MAX_CRATE_ARCHIVE_BYTES: u64 = 10_485_760; // 10 MiB
+
+const EXPECTED_EXAMPLE_FILES: [&str; 4] = [
+    "examples/basic_segmentation.rs",
+    "examples/indic_languages.rs",
+    "examples/morpheme_granularity.rs",
+    "examples/pipeline_integration.rs",
+];
 
 const EXPECTED_BUNDLED_ZLIB_RESOURCES: [&str; 19] = [
     "resources/ar_words.zlib",
@@ -489,13 +499,21 @@ fn audit_public_docs_and_rustdoc(workspace_root: &Path) -> Result<()> {
     }
 
     let examples_dir = workspace_root.join("examples");
+    for req_example in EXPECTED_EXAMPLE_FILES {
+        if !workspace_root.join(req_example).is_file() {
+            return Err(err(format!(
+                "missing required runnable example file '{req_example}'"
+            )));
+        }
+    }
     let mut example_files = Vec::new();
     if examples_dir.is_dir() {
         collect_rs_files(&examples_dir, &mut example_files)?;
     }
-    if example_files.len() < 3 {
+    if example_files.len() < EXPECTED_EXAMPLE_FILES.len() {
         return Err(err(format!(
-            "expected at least 3 runnable example files under examples/, found {}",
+            "expected at least {} runnable example files under examples/, found {}",
+            EXPECTED_EXAMPLE_FILES.len(),
             example_files.len()
         )));
     }
@@ -638,9 +656,10 @@ fn audit_package_file_list(cargo_bin: &OsString, workspace_root: &Path) -> Resul
     validate_packaged_paths(&entries)?;
 
     println!(
-        "package whitelist: OK ({} packaged files verified; {} resources/*.zlib, >=3 examples/*.rs, and 0 internal/test files)",
+        "package whitelist: OK ({} packaged files verified; {} resources/*.zlib, >={} examples/*.rs, and 0 internal/test files)",
         entries.len(),
-        EXPECTED_BUNDLED_ZLIB_RESOURCES.len()
+        EXPECTED_BUNDLED_ZLIB_RESOURCES.len(),
+        EXPECTED_EXAMPLE_FILES.len()
     );
     Ok(())
 }
@@ -707,6 +726,13 @@ fn validate_packaged_paths(entries: &BTreeSet<String>) -> Result<()> {
         )));
     }
 
+    for req_example in EXPECTED_EXAMPLE_FILES {
+        if !entries.contains(req_example) {
+            return Err(err(format!(
+                "required example file '{req_example}' is missing from `cargo package --list`"
+            )));
+        }
+    }
     let example_rs_count = entries
         .iter()
         .filter(|p| {
@@ -714,19 +740,131 @@ fn validate_packaged_paths(entries: &BTreeSet<String>) -> Result<()> {
                 && Path::new(p.as_str()).extension().and_then(|e| e.to_str()) == Some("rs")
         })
         .count();
-    if example_rs_count < 3 {
+    if example_rs_count < EXPECTED_EXAMPLE_FILES.len() {
         return Err(err(format!(
-            "expected at least 3 examples/*.rs files in `cargo package --list`, found {example_rs_count}"
+            "expected at least {} examples/*.rs files in `cargo package --list`, found {example_rs_count}",
+            EXPECTED_EXAMPLE_FILES.len()
         )));
     }
 
     Ok(())
 }
 
+fn read_root_package_version(workspace_root: &Path) -> Result<String> {
+    let manifest_path = workspace_root.join("Cargo.toml");
+    let raw = fs::read_to_string(&manifest_path).map_err(|e| {
+        err(format!(
+            "failed to read root manifest '{}': {e}",
+            manifest_path.display()
+        ))
+    })?;
+    parse_root_package_version(&raw).map_err(|e| err(format!("{}: {e}", manifest_path.display())))
+}
+
+fn strip_toml_line_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if in_quotes {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_quotes = false;
+            }
+        } else if b == b'"' {
+            in_quotes = true;
+        } else if b == b'#' {
+            return &line[..idx];
+        }
+    }
+    line
+}
+
+fn is_valid_semver_version(version: &str) -> bool {
+    let core_and_meta = version.split_once('+').map_or(version, |(lhs, rhs)| {
+        if rhs.is_empty()
+            || !rhs
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+        {
+            return "";
+        }
+        lhs
+    });
+    if core_and_meta.is_empty() {
+        return false;
+    }
+    let core = core_and_meta
+        .split_once('-')
+        .map_or(core_and_meta, |(lhs, rhs)| {
+            if rhs.is_empty()
+                || !rhs
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+            {
+                return "";
+            }
+            lhs
+        });
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    parts
+        .iter()
+        .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn parse_root_package_version(manifest_toml: &str) -> Result<String> {
+    let mut in_package_section = false;
+
+    for (line_idx, raw_line) in manifest_toml.lines().enumerate() {
+        let stripped = strip_toml_line_comment(raw_line).trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        if stripped.starts_with('[') && stripped.ends_with(']') {
+            in_package_section = stripped == "[package]";
+            continue;
+        }
+        if !in_package_section {
+            continue;
+        }
+        if let Some((lhs, rhs)) = stripped.split_once('=')
+            && lhs.trim() == "version"
+        {
+            let val = rhs.trim();
+            if val.len() < 2 || !val.starts_with('"') || !val.ends_with('"') {
+                return Err(err(format!(
+                    "line {}: [package] version must be a double-quoted string literal, found '{val}'",
+                    line_idx + 1
+                )));
+            }
+            let version = &val[1..val.len() - 1];
+            if !is_valid_semver_version(version) {
+                return Err(err(format!(
+                    "line {}: invalid SemVer [package] version '{version}'",
+                    line_idx + 1
+                )));
+            }
+            return Ok(String::from(version));
+        }
+    }
+
+    Err(err(
+        "missing 'version = \"<MAJOR.MINOR.PATCH>\"' under [package] section",
+    ))
+}
+
 fn verify_publish_dry_run_and_archive_size(
     cargo_bin: &OsString,
     workspace_root: &Path,
 ) -> Result<()> {
+    let pkg_version = read_root_package_version(workspace_root)?;
+
     run_cargo_cmd(
         cargo_bin,
         workspace_root,
@@ -753,7 +891,9 @@ fn verify_publish_dry_run_and_archive_size(
         &[],
     )?;
 
-    let crate_archive = workspace_root.join("target/package/morpheme_segmentation-1.0.0.crate");
+    let crate_archive = workspace_root.join(format!(
+        "target/package/morpheme_segmentation-{pkg_version}.crate"
+    ));
     let meta = fs::metadata(&crate_archive).map_err(|e| {
         err(format!(
             "expected packaged archive '{}' after dry-run: {e}",
@@ -768,14 +908,22 @@ fn verify_publish_dry_run_and_archive_size(
             archive_bytes
         )));
     }
+    if archive_bytes >= SOFT_TARGET_CRATE_ARCHIVE_BYTES {
+        return Err(err(format!(
+            "crate archive '{}' is {} bytes, exceeding the 7.5 MiB ({SOFT_TARGET_CRATE_ARCHIVE_BYTES} B) soft archive budget",
+            crate_archive.display(),
+            archive_bytes
+        )));
+    }
 
     println!(
-        "publish dry-run: OK (archive='{}', size={} bytes < {} bytes [10 MiB])",
+        "publish dry-run: OK (version='{pkg_version}', archive='{}', size={} bytes < {} bytes [7.5 MiB soft target] < {} bytes [10 MiB])",
         crate_archive
             .strip_prefix(workspace_root)
             .unwrap_or(crate_archive.as_path())
             .display(),
         archive_bytes,
+        SOFT_TARGET_CRATE_ARCHIVE_BYTES,
         MAX_CRATE_ARCHIVE_BYTES
     );
     Ok(())
@@ -1737,6 +1885,7 @@ mod tests {
             "CHANGELOG.md",
             "src/lib.rs",
             "examples/basic_segmentation.rs",
+            "examples/indic_languages.rs",
             "examples/morpheme_granularity.rs",
             "examples/pipeline_integration.rs",
         ]
@@ -1752,8 +1901,48 @@ mod tests {
         with_test.insert(String::from("tests/parity_harness.rs"));
         assert!(validate_packaged_paths(&with_test).is_err());
 
+        let mut missing_indic_example = valid.clone();
+        missing_indic_example.remove("examples/indic_languages.rs");
+        assert!(validate_packaged_paths(&missing_indic_example).is_err());
+
         let mut missing_changelog = valid;
         missing_changelog.remove("CHANGELOG.md");
         assert!(validate_packaged_paths(&missing_changelog).is_err());
+    }
+
+    #[test]
+    fn package_version_parser_extracts_root_manifest_version_and_rejects_malformed_inputs() {
+        let root = locate_workspace_root().unwrap();
+        assert_eq!(read_root_package_version(&root).unwrap(), "1.1.0");
+
+        let sample = r#"
+[workspace]
+members = [".", "crates/xtask"]
+
+[workspace.dependencies]
+spacy-resf-core = { version = "1", default-features = false }
+
+[package]
+# version = "0.0.0"
+name = "morpheme_segmentation"
+version = "1.1.0" # inline comment
+
+[dependencies]
+foo = { version = "2.3.4" }
+"#;
+        assert_eq!(parse_root_package_version(sample).unwrap(), "1.1.0");
+
+        let prerelease = "[package]\nname = \"x\"\nversion = \"1.2.0-rc.1+build.7\"\n";
+        assert_eq!(
+            parse_root_package_version(prerelease).unwrap(),
+            "1.2.0-rc.1+build.7"
+        );
+
+        assert!(parse_root_package_version("[workspace]\nmembers = []\n").is_err());
+        assert!(parse_root_package_version("[package]\nname = \"x\"\n").is_err());
+        assert!(parse_root_package_version("[package]\nversion = \"\"\n").is_err());
+        assert!(parse_root_package_version("[package]\nversion = \"1.1\"\n").is_err());
+        assert!(parse_root_package_version("[package]\nversion = \"../1.1.0\"\n").is_err());
+        assert!(parse_root_package_version("[package]\nversion = 110\n").is_err());
     }
 }
